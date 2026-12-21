@@ -687,6 +687,9 @@ pub struct ViewTemplate {
     /// Categories its views leave out, besides their own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden: Vec<Category>,
+    /// Categories they show though the table of drawing kinds does not.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shown: Vec<Category>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub overrides: Vec<Override>,
     /// Pens of its own, whatever the scale.
@@ -708,6 +711,7 @@ impl ViewTemplate {
             scale: None,
             style: None,
             hidden: vec![],
+            shown: vec![],
             overrides: vec![],
             weights: None,
             below_fill: None,
@@ -761,6 +765,10 @@ pub struct StylePack {
     /// The template a view without one of its own takes, by kind.
     #[serde(default, skip_serializing_if = "KindTemplates::is_empty")]
     pub default_templates: KindTemplates,
+    /// The table of drawing kinds, where it is not as it comes
+    /// ([`crate::drawingkinds`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drawings: Vec<crate::drawingkinds::DrawingRule>,
     /// How every room tag in the project is laid out.
     #[serde(default, skip_serializing_if = "RoomTagStyle::is_default")]
     pub room_tags: RoomTagStyle,
@@ -1251,7 +1259,10 @@ impl StylePack {
                     }
             })
         };
-        material.and_then(|m| of(Some(m))).or_else(|| of(None))
+        let own = material.and_then(|m| of(Some(m))).or_else(|| of(None));
+        // one split from a wider category is styled as that one, till
+        // styled itself
+        own.or_else(|| self.object_style(c.parent()?, material))
     }
 }
 
@@ -1435,8 +1446,14 @@ pub fn resolved<'a>(model: &Model, v: &'a View) -> Cow<'a, View> {
         out.style = s;
     }
     for c in &t.hidden {
-        if !out.hidden.hides_category(*c) {
-            out.hidden.set_category(*c, true);
+        // what the view itself shows stays
+        if !out.hidden.hides_category(*c) && !v.hidden.shown.contains(c) {
+            out.hidden.categories.push(*c);
+        }
+    }
+    for c in &t.shown {
+        if !out.hidden.hides_category(*c) && !out.hidden.shown.contains(c) {
+            out.hidden.shown.push(*c);
         }
     }
     let mut overrides = t.overrides.clone();

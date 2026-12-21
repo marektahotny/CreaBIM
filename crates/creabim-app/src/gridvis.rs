@@ -108,6 +108,15 @@ const BUBBLE_OUT_3D: f64 = 1.0;
 /// A grid bubble's radius in the 3D view, points, for one or two characters.
 const BUBBLE_R_3D: f32 = 11.0;
 
+/// A category's name in a list, one split from a wider one set in under it.
+pub(super) fn part_label(c: Category) -> String {
+    let name = crate::i18n::tr(c.label());
+    match c.parent() {
+        Some(_) if c != Category::Networks => format!("– {name}"),
+        _ => name.to_string(),
+    }
+}
+
 pub(super) fn color32(c: [f32; 3]) -> Color32 {
     let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     Color32::from_rgb(b(c[0]), b(c[1]), b(c[2]))
@@ -120,7 +129,9 @@ impl CreaBimApp {
     pub(super) fn view_hidden(&self, t: VisTarget) -> Option<ViewHidden> {
         match t {
             // with what is off by default in it, as it draws
-            VisTarget::View(id) => self.view(id).map(|v| ViewHidden::of_view(v).into_owned()),
+            VisTarget::View(id) => self
+                .view(id)
+                .map(|v| ViewHidden::of_view(self.doc.model(), v).into_owned()),
             VisTarget::Window3d => Some(self.vis3d.clone()),
         }
     }
@@ -529,9 +540,16 @@ impl CreaBimApp {
         }
         items.push(Item::Separator);
         items.push(Item::Header("Categories".into()));
+        if !in_3d {
+            items.push(
+                Item::new("graphicstyles.drawings", "Table of drawing kinds…")
+                    .icon("table-2")
+                    .hint("Which categories each kind of drawing shows in the whole project. A tick below counts for this view only and wins over the table."),
+            );
+        }
         for (i, c) in Category::ALL.iter().enumerate() {
             items.push(
-                Item::new(format!("{p}.cat:{i}"), c.label())
+                Item::new(format!("{p}.cat:{i}"), part_label(*c))
                     .checked(!h.hides_category(*c))
                     .keep_open(),
             );
@@ -785,7 +803,11 @@ impl CreaBimApp {
                         let label = format!("{} {name}", if hide { "Hide" } else { "Show" });
                         self.set_view_hidden(t, &label, |h| {
                             for c in group {
-                                h.set_category(c, hide);
+                                if hide {
+                                    h.set_category(c, true)
+                                } else {
+                                    h.show_category(c)
+                                }
                             }
                         });
                         if arg == "all" && t == VisTarget::Window3d {
@@ -820,7 +842,13 @@ impl CreaBimApp {
                             let hide = !h.hides_category(c);
                             let label =
                                 format!("{} {}", if hide { "Hide" } else { "Show" }, c.label());
-                            self.set_view_hidden(t, &label, |h| h.set_category(c, hide));
+                            self.set_view_hidden(t, &label, |h| {
+                                if hide {
+                                    h.set_category(c, true)
+                                } else {
+                                    h.show_category(c)
+                                }
+                            });
                         }
                     }
                     "grp" => {
@@ -1150,7 +1178,7 @@ impl CreaBimApp {
                     .show(ui, |ui| {
                         for (i, c) in Category::ALL.iter().enumerate() {
                             let mut shown = !h.hides_category(*c);
-                            if crate::props::tick(ui, &mut shown, c.label(), cw).changed() {
+                            if crate::props::tick(ui, &mut shown, &part_label(*c), cw).changed() {
                                 let c = *c;
                                 let label = format!(
                                     "{} {}",
@@ -1158,7 +1186,7 @@ impl CreaBimApp {
                                     c.label()
                                 );
                                 change =
-                                    Some((label, Box::new(move |h| h.set_category(c, !shown))));
+                                    Some((label, Box::new(move |h| if shown { h.show_category(c) } else { h.set_category(c, true) })));
                             }
                             if i % cols == cols - 1 {
                                 ui.end_row();

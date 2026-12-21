@@ -5294,7 +5294,7 @@ fn pick_scene(doc: &Document, view: ElementId) -> Vec<SceneItem> {
     // model its drawing was made from
     let (hidden, axo) = match doc.model().get(view).map(|e| &e.kind) {
         Some(ElementKind::View(v)) => (
-            creabim_core::visibility::ViewHidden::of_view(v).hidden_set(doc.model()),
+            creabim_core::visibility::ViewHidden::of_view(doc.model(), v).hidden_set(doc.model()),
             matches!(v.kind, creabim_core::ViewKind::Axonometric { .. }),
         ),
         _ => Default::default(),
@@ -7697,14 +7697,17 @@ pub fn view_overrides(model: &creabim_core::Model, view: ElementId) -> HashMap<E
             .overrides
             .iter()
             .filter(|o| match o.target {
-                Target::Category(c) => c == cat,
+                Target::Category(c) => cat.is_in(c),
                 Target::Element(id) => id == e.id,
             })
             .collect();
         if list.is_empty() {
             continue;
         }
-        list.sort_by_key(|o| matches!(o.target, Target::Element(_)));
+        list.sort_by_key(|o| match o.target {
+            Target::Category(c) => u8::from(c == cat),
+            Target::Element(_) => 2,
+        });
         let mut r = Ovr::default();
         for o in list {
             if let Some(x) = o.weight {
@@ -7816,7 +7819,9 @@ pub fn view_overrides(model: &creabim_core::Model, view: ElementId) -> HashMap<E
             let cutters = creabim_core::visibility::cutters(model);
             for e in model.iter() {
                 if creabim_core::visibility::Category::of(e, &cutters).is_some_and(|c| {
-                    creabim_core::viewmodes::BUILDING.contains(&c)
+                    creabim_core::viewmodes::BUILDING
+                        .iter()
+                        .any(|b| c.is_in(*b))
                         || c == creabim_core::visibility::Category::RoofFraming
                 }) {
                     out.entry(e.id).or_default().thin = true;

@@ -2606,6 +2606,10 @@ impl CreaBimApp {
             "marks" => self.marks.open = true,
             "dss" => self.dss.open = true,
             "graphicstyles" => self.gstyles.open = true,
+            "graphicstyles.drawings" => {
+                self.gstyles.page = super::stylesui::Page::Drawings;
+                self.gstyles.open = true;
+            }
             "underlay" => {
                 if let Some((view, level)) = self.active_plan() {
                     let u = match arg {

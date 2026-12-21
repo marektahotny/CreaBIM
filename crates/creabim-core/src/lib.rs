@@ -22,6 +22,7 @@ pub mod detail;
 pub mod divide;
 pub mod document;
 pub mod dormer;
+pub mod drawingkinds;
 pub mod drywall;
 pub mod dss;
 pub mod earthworks;

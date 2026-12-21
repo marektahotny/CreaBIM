@@ -6,6 +6,7 @@
 //! transaction, so it undoes like any edit.
 
 use super::*;
+use creabim_core::drawingkinds::{self, DrawingKind};
 use creabim_core::graphics::{PlanRange, RangeLimit};
 use creabim_core::styles::{
     self, DepthCues, HatchLine, HatchPattern, LinePattern, ObjectStyle, Override, PatternUnits,
@@ -21,6 +22,7 @@ pub(super) enum Page {
     Pens,
     Patterns,
     Templates,
+    Drawings,
     Marks,
 }
 
@@ -43,10 +45,16 @@ pub(super) struct StylesUi {
 const PREVIEW: &str = "Preview style";
 
 /// The categories object styles are set for: those with linework.
-pub(super) const STYLED: [Category; 21] = [
+pub(super) const STYLED: [Category; 33] = [
     Category::Walls,
     Category::Slabs,
     Category::Roofs,
+    Category::Gutters,
+    Category::Downpipes,
+    Category::Flashing,
+    Category::RoofOutlets,
+    Category::RoofWindows,
+    Category::Soffits,
     Category::Columns,
     Category::Beams,
     Category::RoofFraming,
@@ -57,9 +65,15 @@ pub(super) const STYLED: [Category; 21] = [
     Category::Railings,
     Category::Ceilings,
     Category::Objects,
+    Category::Terminals,
+    Category::Valves,
     Category::FreeMeshes,
     Category::Parts,
     Category::Site,
+    Category::Terrain,
+    Category::Paving,
+    Category::Earthworks,
+    Category::Networks,
     Category::Planting,
     Category::Openings,
     Category::Rooms,
@@ -994,6 +1008,7 @@ impl CreaBimApp {
                         (Page::Pens, "Pens"),
                         (Page::Patterns, "Patterns"),
                         (Page::Templates, "View templates"),
+                        (Page::Drawings, "Drawing kinds"),
                         (Page::Marks, "Tags and marks"),
                     ] {
                         ui.selectable_value(&mut self.gstyles.page, p, crate::i18n::tw(text));
@@ -1025,6 +1040,11 @@ impl CreaBimApp {
                             label = "Tags and marks";
                         }
                         hover = h;
+                    }
+                    Page::Drawings => {
+                        if drawings_page(ui, &mut pack) {
+                            label = "Drawing kinds";
+                        }
                     }
                     Page::Templates => {
                         if templates_page(ui, &mut pack, &mut self.gstyles.template, &views, &mut give_template) {
@@ -1199,6 +1219,99 @@ fn objects_page(ui: &mut egui::Ui, pack: &mut StylePack) -> bool {
         )
         .weak(),
     );
+    changed
+}
+
+/// The table of drawing kinds: a row a category, a column a kind of
+/// drawing, ticked where it shows (George 2026-12-21). True when a cell
+/// changed.
+fn drawings_page(ui: &mut egui::Ui, pack: &mut StylePack) -> bool {
+    let mut changed = false;
+    ui.label(crate::i18n::t("Which categories each kind of drawing shows. A setting of the view or of its template wins over the table. The table is kept in the style pack, so it goes to other projects with it. A cell changed from its default is in colour."));
+    ui.add_enabled_ui(!pack.drawings.is_empty(), |ui| {
+        if ui.button(crate::i18n::t("Back to the defaults")).clicked() {
+            pack.drawings.clear();
+            changed = true;
+        }
+    });
+    let mut heads = vec![];
+    let table = egui::Grid::new("drawing_kinds")
+        .striped(true)
+        .num_columns(DrawingKind::ALL.len() + 1)
+        .min_col_width(26.0)
+        .spacing(egui::vec2(9.0, 3.0))
+        .show(ui, |ui| {
+            let mut head = |ui: &mut egui::Ui, text: String| {
+                let r = ui.label(egui::RichText::new(&text).strong());
+                heads.push((r.rect, text));
+                r
+            };
+            head(ui, crate::i18n::t("Category").into());
+            for k in DrawingKind::ALL {
+                head(ui, crate::i18n::tr(k.short())).on_hover_text(crate::i18n::tr(k.label()));
+            }
+            ui.end_row();
+            for c in Category::ALL {
+                ui.label(crate::app::gridvis::part_label(c));
+                for k in DrawingKind::ALL {
+                    let what = format!(
+                        "{} · {}",
+                        crate::i18n::tr(c.label()),
+                        crate::i18n::tr(k.label())
+                    );
+                    if k.leaves_to_trades(c) {
+                        ui.add_enabled(false, egui::Checkbox::without_text(&mut false))
+                            .on_disabled_hover_text(format!(
+                                "{what}\n{}",
+                                crate::i18n::t("Only the trades' drawings show it")
+                            ));
+                        continue;
+                    }
+                    let mut on = drawingkinds::shown(&pack.drawings, k, c);
+                    ui.scope(|ui| {
+                        if on != k.shows(c) {
+                            let accent = ui.visuals().hyperlink_color;
+                            let w = &mut ui.visuals_mut().widgets;
+                            for s in [&mut w.inactive, &mut w.hovered, &mut w.active] {
+                                s.bg_stroke = egui::Stroke::new(1.5, accent);
+                                s.fg_stroke.color = accent;
+                            }
+                        }
+                        if ui
+                            .add(egui::Checkbox::without_text(&mut on))
+                            .on_hover_text(what)
+                            .changed()
+                        {
+                            drawingkinds::set(&mut pack.drawings, k, c, on);
+                            changed = true;
+                        }
+                    });
+                }
+                ui.end_row();
+            }
+        })
+        .response
+        .rect;
+    // the headings stay in sight while the rows scroll under them
+    let top = ui.clip_rect().top();
+    if heads.first().is_some_and(|(r, _)| r.top() < top) {
+        let height = heads[0].0.height() + 6.0;
+        let band = egui::Rect::from_min_size(
+            egui::pos2(table.left(), top),
+            egui::vec2(table.width(), height),
+        );
+        ui.painter()
+            .rect_filled(band, 0.0, ui.visuals().window_fill());
+        for (r, text) in heads {
+            ui.painter().text(
+                egui::pos2(r.left(), band.center().y),
+                egui::Align2::LEFT_CENTER,
+                text,
+                egui::TextStyle::Body.resolve(ui.style()),
+                ui.visuals().strong_text_color(),
+            );
+        }
+    }
     changed
 }
 
@@ -1538,6 +1651,29 @@ fn templates_page(
                     t.hidden.retain(|x| *x != c);
                     if on {
                         t.hidden.push(c);
+                        t.shown.retain(|x| *x != c);
+                    }
+                    changed = true;
+                }
+            }
+        });
+        ui.label(
+            egui::RichText::new(crate::i18n::t(
+                "Shows even if the table of drawing kinds does not",
+            ))
+            .strong(),
+        );
+        crate::props::flow(ui, |ui| {
+            for c in Category::ALL
+                .into_iter()
+                .filter(|c| DrawingKind::ALL.iter().any(|k| !k.shows(*c)))
+            {
+                let mut on = t.shown.contains(&c);
+                if ui.checkbox(&mut on, crate::i18n::tr(c.label())).changed() {
+                    t.shown.retain(|x| *x != c);
+                    if on {
+                        t.shown.push(c);
+                        t.hidden.retain(|x| *x != c);
                     }
                     changed = true;
                 }

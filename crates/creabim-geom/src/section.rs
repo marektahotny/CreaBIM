@@ -1398,7 +1398,7 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
     // what the view leaves out: gone from the model it is drawn from, and
     // from the drawing (for what has to stay in that model, like levels)
     // (with what is off by default in it: the krov in a storey's plan)
-    let mut hidden = creabim_core::visibility::ViewHidden::of_view(v).hidden_set(model);
+    let (mut hidden, undrawn) = creabim_core::visibility::ViewHidden::split(model, v);
     // a section never hides its own drawing, even with section marks off
     hidden.remove(&view);
     // a trade's plan marks the sections cut in it, its own, though its
@@ -1949,9 +1949,6 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
             d.items
                 .extend(crate::sitefoot::footprint(model, *level, *cut_height));
         } else if v.graphics.range.from_above {
-            // a roof plan: no terrain from the map under the roofs
-            d.items
-                .retain(|it| !crate::sitefoot::is_terrain(model, it.id()));
             crate::roofplan::apply(model, &mut d.items, v.structural);
             // the gutters and downpipes by their own outlines (their
             // swept surfaces read as a black band at 1:100), their marks,
@@ -1997,20 +1994,26 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
             crate::krovplan::apply(model, full, v, &mut d.items);
         }
     }
-    // the earthworks, the building pit and the platforms, are drawn in
-    // the excavation plan alone (sections keep them); the terrain in the
-    // site plan alone (George 2026-12-04: "vsetky vykopy ... do podorysu
-    // vykopov ... nezobrazovat na inom podoryse ... teren iba v situacii")
-    if let creabim_core::ViewKind::Plan { level, cut_height } = kind {
-        let r = v.graphics.range;
-        // (and in the plan of the site's own level, "3D terén", where it
-        // is modelled)
-        let terrain = r.is_site() || full.site_level() == Some(*level);
+    // what the table of drawing kinds leaves out of such a drawing, and a
+    // gutter the view hides
+    if !(undrawn.is_empty() && hidden.is_empty()) {
         d.items.retain(|it| {
-            !crate::sitefoot::is_earthwork(model, it.id())
-                && (terrain || !crate::sitefoot::is_terrain(model, it.id()))
+            let id = it.id();
+            !undrawn.contains(&id)
+                && !(hidden.contains(&id)
+                    && matches!(
+                        full.get(id).map(|e| &e.kind),
+                        Some(ElementKind::Flashing(_))
+                    ))
         });
-        if r.excavation {
+    }
+    // the earthworks, the building pit and the platforms, in the
+    // excavation plan (which other drawing shows them, and the terrain, is
+    // in the table of drawing kinds)
+    if let creabim_core::ViewKind::Plan { cut_height, .. } = kind {
+        if v.graphics.range.excavation {
+            d.items
+                .retain(|it| !crate::sitefoot::is_earthwork(model, it.id()));
             // whatever level they stand on (the view leaves out what it
             // hides)
             for e in model
@@ -2022,21 +2025,10 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
             }
         }
     }
-    // utility networks and the site's symbols belong to the site plan
-    // alone (George: a network drawn there showed in the 1st floor plan);
-    // there, each network dashed with its symbols and code, each symbol
-    // in place of its sketch
+    // utility networks and the site's symbols: each network dashed with
+    // its symbols and code, each symbol in place of its sketch (which
+    // drawing shows them is in the table of drawing kinds)
     if matches!(kind, creabim_core::ViewKind::Plan { .. }) && v.graphics.range.is_site() {
-        // the roof's sheet metal (gutters, downpipes, chimney flashing,
-        // capping…) belongs to the roof plan, not the site plan (George
-        // 2026-12-20: "lemovanie komína… aj odkvapový žľab… vypni pre
-        // situáciu")
-        d.items.retain(|it| {
-            !matches!(
-                model.get(it.id()).map(|e| &e.kind),
-                Some(ElementKind::Flashing(_))
-            )
-        });
         crate::netlines::net_lines(model, &mut d.items, v.scale / 1000.0);
         crate::turningplan::turning_lines(model, &mut d.items, v.scale / 1000.0);
         crate::roadplan::road_lines(model, &mut d.items, v.scale / 1000.0);
@@ -2046,16 +2038,8 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
         {
             crate::netlines::ground_lines(model, &mut d.items, v.scale / 1000.0);
         }
-    } else {
-        // hard landscape too, in a plan (George 2026-12-03: "spevnene
-        // plochy chcem kreslit a vidiet iba v situacii")
-        let plan = matches!(kind, creabim_core::ViewKind::Plan { .. });
-        d.items.retain(|it| {
-            !crate::netlines::is_site_only(model, it.id())
-                && !(plan
-                    && matches!(model.get(it.id()).map(|e| &e.kind),
-                        Some(ElementKind::Site(s)) if matches!(s.form, creabim_core::site::SiteForm::Area { .. })))
-        });
+    } else if matches!(kind, creabim_core::ViewKind::Plan { .. }) {
+        crate::netlines::net_lines(model, &mut d.items, v.scale / 1000.0);
     }
     // pipes, ducts and wiring are the trades' to draw: the architect's
     // plans, sections and elevations leave them out, whatever the view
