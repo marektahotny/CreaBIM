@@ -922,7 +922,9 @@ fn check_page(
         } else if r.error.is_some() {
             // the frame could not be solved (the red line above says why):
             // no forces, so nothing to check, the tables are not at fault
-            ui.label(t("The members are checked once the frame can be computed (see the message above)."));
+            ui.label(t(
+                "The members are checked once the frame can be computed (see the message above).",
+            ));
         }
         return;
     }
