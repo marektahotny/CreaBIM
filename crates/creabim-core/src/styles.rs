@@ -769,6 +769,10 @@ pub struct StylePack {
     /// ([`crate::drawingkinds`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub drawings: Vec<crate::drawingkinds::DrawingRule>,
+    /// How whole categories draw their lines and fills, by state
+    /// ([`crate::display`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub display: Vec<crate::display::CategoryDisplay>,
     /// How every room tag in the project is laid out.
     #[serde(default, skip_serializing_if = "RoomTagStyle::is_default")]
     pub room_tags: RoomTagStyle,
@@ -1391,6 +1395,10 @@ pub struct ViewLook {
     /// Applied after the template's, so the view's own win.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub overrides: Vec<Override>,
+    /// How elements, types and categories are drawn in this view alone,
+    /// by state ([`crate::display`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub display: Vec<crate::display::ViewDisplay>,
     #[serde(default, skip_serializing_if = "DepthCues::is_default")]
     pub cues: DepthCues,
     /// Set on the copy [`resolved`] makes, which has its template laid in

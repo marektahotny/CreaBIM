@@ -69,6 +69,7 @@ impl Importer<'_> {
         };
         let element = Element {
             locked: false,
+            display: vec![],
             mark: None,
             reno: None,
             source: None,

@@ -5301,7 +5301,7 @@ fn pick_scene(doc: &Document, view: ElementId) -> Vec<SceneItem> {
     // model its drawing was made from
     let (hidden, axo) = match doc.model().get(view).map(|e| &e.kind) {
         Some(ElementKind::View(v)) => (
-            creabim_core::visibility::ViewHidden::of_view(doc.model(), v).hidden_set(doc.model()),
+            creabim_core::visibility::ViewHidden::left_out(doc.model(), v),
             matches!(v.kind, creabim_core::ViewKind::Axonometric { .. }),
         ),
         _ => Default::default(),
@@ -7652,6 +7652,53 @@ pub struct Ovr {
     pub thin: bool,
     /// A see-through fill (Výplň): its hatch alone, nothing under it.
     pub clear: bool,
+    /// What is set by state, over all the above: cut, seen, covered and
+    /// over the cut, as [`creabim_core::display::LineState::ALL`].
+    pub states: [StateOvr; 4],
+}
+
+/// How the lines and fills of one state are set for an element.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct StateOvr {
+    /// Pixels.
+    pub width: Option<f32>,
+    pub colour: Option<Color32>,
+    /// Its dashes and gaps, as many as are not zero after the last;
+    /// `Some(None)` solid.
+    pub dashes: Option<Option<[f64; DASHES]>>,
+    /// `Some(None)` neither colour nor hatch.
+    pub fill: Option<Option<[f32; 3]>>,
+}
+
+/// The most dashes and gaps of a line type the working view keeps apart.
+const DASHES: usize = 8;
+
+impl StateOvr {
+    fn of(l: &creabim_core::display::StateLook, px: impl Fn(f64) -> f64) -> StateOvr {
+        use creabim_core::display::StateFill;
+        StateOvr {
+            width: l.weight.map(|w| match w {
+                creabim_core::styles::Weight::Mm(mm) => px(mm) as f32,
+                // (resolved to millimetres by the caller)
+                creabim_core::styles::Weight::Pen(_) => 1.0,
+            }),
+            colour: l.colour.map(|c| crate::annotate::color32(c.0)),
+            dashes: l.pattern.as_ref().map(|p| {
+                p.dashes().map(|d| {
+                    let mut a = [0.0; DASHES];
+                    // whole pairs only, so a dash is never read as a gap
+                    for (k, x) in d.iter().take(DASHES).enumerate() {
+                        a[k] = *x;
+                    }
+                    a
+                })
+            }),
+            fill: l.fill.map(|f| match f {
+                StateFill::None => None,
+                StateFill::Colour(c) => Some(c.0),
+            }),
+        }
+    }
 }
 
 impl Default for Ovr {
@@ -7665,6 +7712,7 @@ impl Default for Ovr {
             dashed: false,
             thin: false,
             clear: false,
+            states: Default::default(),
         }
     }
 }
@@ -7895,6 +7943,25 @@ pub fn view_overrides(model: &creabim_core::Model, view: ElementId) -> HashMap<E
         r.dashed = false;
         r.proj = (creabim_geom::siteobjects::weight(e) / w.projection.max(1e-6)) as f32;
     }
+    // what is set for elements, types and categories by state (George
+    // 2026-12-21), over all of it
+    let resolved = creabim_core::styles::resolved(model, v);
+    for (id, look) in creabim_geom::looks::state_looks(model, &resolved) {
+        use creabim_core::display::LineState;
+        let r = out.entry(id).or_default();
+        for (k, s) in LineState::ALL.into_iter().enumerate() {
+            let mut l = look.state(s).clone();
+            l.weight = l.weight.map(|x| creabim_core::styles::Weight::Mm(x.mm(&w)));
+            r.states[k] = StateOvr::of(&l, |mm| {
+                // the widths the view gives its own pens
+                if s == LineState::Cut {
+                    (1.8 * mm / w.cut.max(1e-6)).clamp(0.4, 12.0)
+                } else {
+                    (mm / w.projection.max(1e-6)).clamp(0.4, 12.0)
+                }
+            });
+        }
+    }
     out
 }
 
@@ -7926,6 +7993,120 @@ fn selected_pnp(
 
 pub fn draw_item(painter: &egui::Painter, xf: &Xf, item: &PlanItem, selected: bool, mm: f64) {
     draw_item_with(painter, xf, item, selected, mm, &Ovr::default());
+}
+
+/// An item in the state look set for it: its line in the weight, type and
+/// colour chosen, what is not chosen as its pen has it, and its fill.
+/// None when it has no line or fill of its own.
+fn draw_state(
+    painter: &egui::Painter,
+    xf: &Xf,
+    item: &PlanItem,
+    s: &StateOvr,
+    mm: f64,
+    o: &Ovr,
+) -> Option<()> {
+    let plain = Ovr {
+        states: Default::default(),
+        ..*o
+    };
+    let (pen, pts) = match item {
+        PlanItem::Fill {
+            id, points, hatch, ..
+        } => {
+            match s.fill {
+                Some(None) => {}
+                Some(Some(rgb)) => {
+                    let it = PlanItem::Fill {
+                        id: *id,
+                        points: points.clone(),
+                        hatch: *hatch,
+                        rgb: Some(rgb),
+                    };
+                    draw_item_with(painter, xf, &it, false, mm, &plain);
+                }
+                None => draw_item_with(painter, xf, item, false, mm, &plain),
+            }
+            return Some(());
+        }
+        PlanItem::Shade { points, rgb, .. } => {
+            if let Some(c) = s.fill.unwrap_or(Some(*rgb)) {
+                fill_polygon(painter, xf, points, crate::annotate::color32(c));
+            }
+            return Some(());
+        }
+        PlanItem::Line { pen, a, b, .. } => (pen, vec![xf.to_screen(*a), xf.to_screen(*b)]),
+        PlanItem::Arc {
+            pen,
+            center,
+            radius,
+            start,
+            end,
+            ..
+        } => (pen, arc_points(xf, *center, *radius, *start, *end)),
+        PlanItem::Polygon { pen, points, .. } => {
+            if *pen == Pen::Cut && s.fill != Some(None) {
+                let c = s
+                    .fill
+                    .flatten()
+                    .map_or(Color32::from_gray(150), crate::annotate::color32);
+                fill_polygon(painter, xf, points, c);
+            }
+            let mut pts: Vec<Pos2> = points.iter().map(|p| xf.to_screen(*p)).collect();
+            pts.extend(pts.first().copied());
+            (pen, pts)
+        }
+        _ => return None,
+    };
+    let dark = matches!(pen, Pen::Cut | Pen::Overhead) || o.thin;
+    let ink = s.colour.or(o.colour).unwrap_or(if dark {
+        Color32::BLACK
+    } else {
+        Color32::from_gray(120)
+    });
+    let width = match (s.width, pen) {
+        (Some(_), _) if thin_lines() => 1.0,
+        (Some(w), _) => w,
+        (None, _) if o.thin => 0.6,
+        (None, Pen::Cut) => 1.8 * o.cut,
+        (None, Pen::Projection | Pen::StairAbove { .. }) => o.proj,
+        (None, _) => 1.0,
+    };
+    let screen = |d: &[f64]| d.iter().map(|d| d * 2.5).collect::<Vec<f64>>();
+    let dashes = match (s.dashes, pen) {
+        (Some(None), _) => None,
+        (Some(Some(d)), _) => {
+            let n = d.iter().rposition(|x| *x > 0.0).map_or(0, |k| k + 1);
+            Some(screen(&d[..n]))
+        }
+        (None, Pen::Overhead) => Some(screen(&creabim_geom::paper::OVERHEAD_DASHES)),
+        (None, Pen::StairAbove { hidden }) => {
+            Some(screen(creabim_geom::paper::stair_above_dashes(*hidden)))
+        }
+        (None, Pen::Hidden | Pen::HiddenCut) => Some(vec![6.0, 4.0]),
+        (None, Pen::Projection | Pen::Cut) if o.dashed => Some(vec![6.0, 4.0]),
+        _ => None,
+    };
+    let stroke = Stroke::new(width, ink);
+    match dashes {
+        None => {
+            painter.add(egui::Shape::line(pts, stroke));
+        }
+        Some(d) => {
+            let v: Vec<DVec2> = pts
+                .iter()
+                .map(|p| DVec2::new(p.x as f64, p.y as f64))
+                .collect();
+            for piece in creabim_geom::looks::dash_polyline(&v, &d, width as f64) {
+                let q: Vec<Pos2> = piece
+                    .iter()
+                    .map(|p| egui::pos2(p.x as f32, p.y as f32))
+                    .collect();
+                painter.add(egui::Shape::line(q, stroke));
+            }
+        }
+    }
+    Some(())
 }
 
 /// [`draw_item`] with a view's overrides for the element.
@@ -8023,6 +8204,15 @@ pub fn draw_item_with(
         ..*o
     };
     let o = if thin_lines() { &thin } else { o };
+    // set for this state of the element by hand
+    if let Some(k) = creabim_geom::looks::item_state(item) {
+        let s = &o.states[k as usize];
+        if !selected && *s != StateOvr::default() {
+            if let Some(done) = draw_state(painter, xf, item, s, mm, o) {
+                return done;
+            }
+        }
+    }
     // the building under a trade's drawing: every line in one thin pen,
     // its line type kept
     if o.thin && !selected {

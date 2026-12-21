@@ -5,6 +5,7 @@
 
 use crate::paper::{pen_stroke_with, Canvas, PaperMap, Stroke};
 use crate::plan::{Hatch, Pen, PlanItem};
+use creabim_core::display::{LineState, StateFill, StateLook};
 use creabim_core::styles::{self, HatchPattern, PatternUnits, Target};
 use creabim_core::visibility::Category;
 use creabim_core::{ElementId, ElementKind, LineWeights, Model, View, ViewKind};
@@ -42,6 +43,87 @@ struct Look {
     order: i32,
     /// A see-through fill (Výplň): its hatch alone, nothing under it.
     clear: bool,
+    /// What is set for it by state, over all the above.
+    states: Option<Box<creabim_core::display::Display>>,
+}
+
+/// The state (cut, seen, covered, over the cut) a pen draws; none for
+/// annotation, grids and what is drafted by hand.
+pub fn state_of(pen: Pen) -> Option<LineState> {
+    match pen {
+        Pen::Cut => Some(LineState::Cut),
+        Pen::Projection | Pen::Symbol | Pen::Fine => Some(LineState::Visible),
+        Pen::Hidden | Pen::HiddenCut => Some(LineState::Covered),
+        Pen::Overhead | Pen::StairAbove { .. } => Some(LineState::Above),
+        Pen::Grid | Pen::Guide | Pen::Underlay | Pen::Working | Pen::Drafted(_) => None,
+    }
+}
+
+/// The state an item of a drawing is drawn in.
+pub fn item_state(it: &PlanItem) -> Option<LineState> {
+    match it {
+        PlanItem::Fill { .. } => Some(LineState::Cut),
+        PlanItem::Shade { .. } => Some(LineState::Visible),
+        PlanItem::Line { pen, .. } | PlanItem::Polygon { pen, .. } | PlanItem::Arc { pen, .. } => {
+            state_of(*pen)
+        }
+        _ => None,
+    }
+}
+
+/// How each element's lines and fills are set by state in view `v` (as
+/// [`styles::resolved`] gives it): the element's, its type's and its
+/// category's settings laid together. The category's in the style pack
+/// give way to the view's own overrides of the same thing.
+pub fn state_looks(model: &Model, v: &View) -> HashMap<ElementId, creabim_core::display::Display> {
+    let all = creabim_core::display::looks(model, v);
+    if all.is_empty() {
+        return HashMap::new();
+    }
+    let kinds = creabim_core::visibility::cutters(model);
+    let mut out: HashMap<ElementId, creabim_core::display::Display> = all
+        .into_iter()
+        .map(|(id, r)| {
+            let mut weak = r.weak;
+            let cat = model.get(id).and_then(|e| Category::of(e, &kinds));
+            for o in v.look.overrides.iter().filter(|o| match o.target {
+                Target::Category(c) => cat.is_some_and(|x| x.is_in(c)),
+                Target::Element(x) => x == id,
+            }) {
+                if o.weight.is_some() {
+                    weak.visible.weight = None;
+                }
+                if o.cut_weight.is_some() {
+                    weak.cut.weight = None;
+                }
+                for s in LineState::ALL {
+                    let l = weak.state_mut(s);
+                    if o.colour.is_some() {
+                        l.colour = None;
+                    }
+                    if o.pattern.is_some() {
+                        l.pattern = None;
+                    }
+                }
+            }
+            let mut d = r.strong;
+            for s in LineState::ALL {
+                d.state_mut(s).under(weak.state(s));
+            }
+            (id, d)
+        })
+        .collect();
+    // a hole draws as what it is in, unless set itself
+    for e in model.iter() {
+        if let ElementKind::Opening(o) = &e.kind {
+            if o.kind == creabim_core::OpeningKind::Hole && !out.contains_key(&e.id) {
+                if let Some(l) = out.get(&o.host).cloned() {
+                    out.insert(e.id, l);
+                }
+            }
+        }
+    }
+    out
 }
 
 fn mix(fade: &mut f32, by: f32) {
@@ -112,6 +194,7 @@ impl Looks {
         let is_section = matches!(v.kind, ViewKind::Section { .. });
         let mut by_id = HashMap::new();
         let mut areas = vec![];
+        let mut states = state_looks(model, v);
         for e in model.iter() {
             if e.id == view {
                 continue;
@@ -447,6 +530,7 @@ impl Looks {
                     areas.push((e.id, loops, named));
                 }
             }
+            l.states = states.remove(&e.id).map(Box::new);
             if l != Look::default() {
                 by_id.insert(e.id, l);
             }
@@ -523,6 +607,11 @@ impl Looks {
         self.by_id.get(&id)
     }
 
+    /// What is set for element `id` in `state`.
+    fn state(&self, id: ElementId, state: LineState) -> Option<&StateLook> {
+        Some(self.look(id)?.states.as_ref()?.state(state))
+    }
+
     /// A pattern by name: the pack's, else a built-in one.
     pub fn pattern(&self, name: &str) -> Option<HatchPattern> {
         if let Some(p) = self.patterns.get(&name.to_lowercase()) {
@@ -592,7 +681,24 @@ impl Looks {
         if rgb.is_none() {
             s.gray += (1.0 - s.gray) * l.fade as f64;
         }
-        (s, rgb, long)
+        let Some(own) = state_of(pen).and_then(|x| self.state(id, x)) else {
+            return (s, rgb, long);
+        };
+        if let Some(w) = own.weight {
+            s.width = w.mm(&self.weights);
+        }
+        match own.pattern.as_ref().map(|p| p.dashes()) {
+            Some(Some(d)) if d.len() == 2 && d[0] > 0.0 => {
+                s.dash = Some([d[0], d[1]]);
+                long = None;
+            }
+            Some(d) => {
+                s.dash = None;
+                long = d;
+            }
+            None => {}
+        }
+        (s, own.colour.map(|c| c.0).or(rgb), long)
     }
 
     /// Draw a polyline (paper mm) of element `id` in `pen`.
@@ -655,7 +761,15 @@ impl Looks {
         rgb: Option<[f32; 3]>,
         map: &PaperMap,
     ) {
+        let own = self.state(id, LineState::Cut).and_then(|s| s.fill);
+        if own == Some(StateFill::None) {
+            return;
+        }
         let (fill, pattern) = self.cut_pattern(id, hatch);
+        let rgb = match own {
+            Some(StateFill::Colour(c)) => Some(c.0),
+            _ => rgb,
+        };
         let pts: Vec<DVec2> = points.iter().map(|p| map.to_paper(*p)).collect();
         // Colour and hatch: the material's colour under its hatch (MU32);
         // a see-through fill's hatch alone
@@ -684,7 +798,13 @@ impl Looks {
         rgb: [f32; 3],
         map: &PaperMap,
     ) {
+        let own = self.state(id, LineState::Visible).and_then(|s| s.fill);
         let pts: Vec<DVec2> = points.iter().map(|p| map.to_paper(*p)).collect();
+        match own {
+            Some(StateFill::None) => return,
+            Some(StateFill::Colour(c)) => return canvas.fill_rgb(&pts, c.0),
+            None => {}
+        }
         let l = self.look(id);
         let fill = l.and_then(|l| l.surface_fill).unwrap_or(rgb);
         canvas.fill_rgb(&pts, fill);

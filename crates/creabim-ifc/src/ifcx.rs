@@ -802,6 +802,7 @@ pub fn import_ifcx(json: &str) -> Result<ImportResult, ImportError> {
         };
         list.push(Element {
             locked: false,
+            display: vec![],
             mark: None,
             reno: None,
             id,
@@ -863,6 +864,7 @@ impl Builder {
         let element = match ours {
             Some((name, kind @ ElementKind::Material(_))) => Element {
                 locked: false,
+                display: vec![],
                 mark: None,
                 reno: None,
                 id,
@@ -890,6 +892,7 @@ impl Builder {
                     .unwrap_or([0.75; 3]);
                 Element {
                     locked: false,
+                    display: vec![],
                     mark: None,
                     reno: None,
                     source: None,
@@ -945,6 +948,7 @@ impl Builder {
             };
             self.levels.push(Element {
                 locked: false,
+                display: vec![],
                 mark: None,
                 reno: None,
                 source: None,
@@ -1009,6 +1013,7 @@ impl Builder {
                 let id = self.id(&o.path.clone());
                 let e = Element {
                     locked: false,
+                    display: vec![],
                     mark: None,
                     reno: None,
                     id,
@@ -1079,6 +1084,7 @@ impl Builder {
                         let id = self.id(&o.path.clone());
                         self.main.push(Element {
                             locked: false,
+                            display: vec![],
                             mark: None,
                             reno: None,
                             source: None,
@@ -1112,6 +1118,7 @@ impl Builder {
                     );
                     self.main.push(Element {
                         locked: false,
+                        display: vec![],
                         mark: None,
                         reno: None,
                         source: None,
@@ -1153,6 +1160,7 @@ impl Builder {
                         let id = self.id(&o.path.clone());
                         self.main.push(Element {
                             locked: false,
+                            display: vec![],
                             mark: None,
                             reno: None,
                             source: None,
@@ -1196,6 +1204,7 @@ impl Builder {
                     };
                     self.openings.push(Element {
                         locked: false,
+                        display: vec![],
                         mark: None,
                         reno: None,
                         source: None,
@@ -1242,6 +1251,7 @@ impl Builder {
             let id = self.id(&o.path.clone());
             self.main.push(Element {
                 locked: false,
+                display: vec![],
                 mark: None,
                 reno: None,
                 source: None,

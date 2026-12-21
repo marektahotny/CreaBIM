@@ -80,6 +80,17 @@ A view can change how a category or one element draws in it only, over the objec
 - In a view's *Properties*, under *Template and overrides*, *Add a category…* adds an override: *Halftone*, *No hatch*, a *Weight*, a *Line* pattern or a *Colour*.
 - For one element, select it with the view open: *In <view>* in its *Properties* has the same fields, for example the boundary wall dashed in the site plan only.
 
+## Own display
+
+When a drawing's own rules do not suit an element, select it and open *Own display* on the *Graphics* tab of *Properties*. The first line says whether the view in front shows it and what decided, for example *Hidden: table of drawing kinds, Site plan*.
+
+- *Set for*: this element, every element of its type, or its whole category.
+- *Where*: this view, every drawing of this kind, or everywhere.
+- *Show*: an element can show even when its category is off. Where a plan has no lines of its own for it, its real outline is drawn; set for more than one view, on the storeys its body passes through.
+- For each state (cut, seen under the cut, covered under the cut, over the cut): whether it is drawn, its line's weight, type and colour, and its fill.
+
+What is set first wins: the element, its type, the view, its template, the table of drawing kinds, the drawing's own rules. *Back to automatic* drops the setting; every change undoes.
+
 ## Depth cues
 
 Under *Template and overrides*:

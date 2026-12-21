@@ -1399,6 +1399,10 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
     // from the drawing (for what has to stay in that model, like levels)
     // (with what is off by default in it: the krov in a storey's plan)
     let (mut hidden, undrawn) = creabim_core::visibility::ViewHidden::split(model, v);
+    // what is set to show whatever its category or profession, and what is
+    // set not to (George 2026-12-21)
+    let own = creabim_core::display::own(model, Some(v));
+    let by_choice = |id: ElementId| own.shown.contains_key(&id);
     // a section never hides its own drawing, even with section marks off
     hidden.remove(&view);
     // a trade's plan marks the sections cut in it, its own, though its
@@ -1410,6 +1414,7 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
     {
         hidden.retain(|id| {
             v.hidden.elements.contains(id)
+                || own.hidden.contains(id)
                 || !matches!(model.get(*id).map(|e| &e.kind),
                     Some(ElementKind::View(s)) if s.trade == Some(trade)
                         && matches!(s.kind, creabim_core::ViewKind::Section { .. }))
@@ -1427,6 +1432,7 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
         };
         hidden.retain(|id| {
             v.hidden.elements.contains(id)
+                || own.hidden.contains(id)
                 || !(shown_site(*id)
                     // and its abbreviation's tag with it (George 2026-12-03)
                     || matches!(model.get(*id).map(|e| &e.kind),
@@ -1514,7 +1520,8 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
             // a trade's plan (ZTI, VYK, VZT, ELI, medical gases) shows no
             // ring beams, lintels or suspended ceilings (George 2026-11-25)
             if v.trade.is_some() && !v.coordination {
-                d.items.retain(|it| !trade_plan_leaves_out(model, it));
+                d.items
+                    .retain(|it| by_choice(it.id()) || !trade_plan_leaves_out(model, it));
             }
             // another level traced underneath, under the linework but
             // (over the fills, so a footing's or a slab's doesn't hide it)
@@ -1572,8 +1579,7 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
                     !i.ghost
                         && !i.is_lining()
                         && !hidden.contains(&i.id)
-                        && carries(i.id)
-                        && bearing(i)
+                        && (by_choice(i.id) || carries(i.id) && bearing(i))
                 })
                 .collect();
             // a trade's or the coordination section: its pipes, ducts and
@@ -1829,7 +1835,8 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
                         .is_some_and(creabim_core::masonry::is_lintel)
                 })
         };
-        d.items.retain(|it| !model.get(it.id()).is_some_and(lintel));
+        d.items
+            .retain(|it| by_choice(it.id()) || !model.get(it.id()).is_some_and(lintel));
         // the structural drawing: only what carries, lintels and ring
         // beams by their positions, its own sections' marks
         let ring = |e: &creabim_core::Element| {
@@ -1945,7 +1952,8 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
     // a site plan: the building as its outer walls only, filled grey
     if let creabim_core::ViewKind::Plan { level, cut_height } = kind {
         if v.graphics.range.from_above && v.graphics.range.footprint {
-            d.items.retain(|it| !crate::sitefoot::hides(model, it.id()));
+            d.items
+                .retain(|it| by_choice(it.id()) || !crate::sitefoot::hides(model, it.id()));
             d.items
                 .extend(crate::sitefoot::footprint(model, *level, *cut_height));
         } else if v.graphics.range.from_above {
@@ -2063,6 +2071,7 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
     if !services && !site {
         d.items.retain(|it| {
             outlets.contains(&it.id())
+                || by_choice(it.id())
                 || !creabim_core::viewmodes::belongs_id(model, it.id())
                     .off_building_drawing(v.fire_zones)
         });
@@ -2071,8 +2080,11 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
     // trades' (only the coordination and all the trades' show them all)
     if services && !v.coordination {
         if let Some(trade) = v.trade {
-            d.items
-                .retain(|it| outlets.contains(&it.id()) || trade.shows_element(model, it.id()));
+            d.items.retain(|it| {
+                outlets.contains(&it.id())
+                    || by_choice(it.id())
+                    || trade.shows_element(model, it.id())
+            });
         }
     }
     if v.hidden
@@ -2083,7 +2095,8 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
             .hidden
             .hides_category(creabim_core::visibility::Category::Pipes);
         d.items.retain(|it| {
-            (!hides_pipes && outlets.contains(&it.id()))
+            by_choice(it.id())
+                || (!hides_pipes && outlets.contains(&it.id()))
                 || !matches!(
                     model.get(it.id()).map(|e| &e.kind),
                     Some(ElementKind::Pipe(_) | ElementKind::Valve(_))
@@ -2163,7 +2176,8 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
     {
         // one trade's drawing leaves the other trades' pipes out
         if let Some(trade) = v.trade {
-            d.items.retain(|it| trade.shows_element(model, it.id()));
+            d.items
+                .retain(|it| by_choice(it.id()) || trade.shows_element(model, it.id()));
             // and marks only the connectors of its own media: a heat
             // pump in ZTI its water and waste, in VYK its heating
             // (George 2026-11-23)
@@ -2802,6 +2816,17 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
     // dimension lines whose style says so break where tags and notes
     // finally sit
     crate::annotate::break_dimensions(&mut d.items, v.scale / 1000.0);
+    // what is set to show and has no lines in such a drawing: its real
+    // outline, so nothing set to show is missing without a word
+    let mut real = Drawing {
+        items: crate::statedraw::outlines(model, v, kind, &own, &d.items),
+    };
+    if !real.items.is_empty() {
+        if let Some(c) = v.callout {
+            real = crate::crop::crop(&real, c.lo, c.hi);
+        }
+        d.items.append(&mut real.items);
+    }
     apply_drawing_style(model, &mut d.items, v.graphics.drawing_style);
     // the ground under cut hatches; a renovation stage keeps its own
     if v.reno.is_none() {
@@ -2867,6 +2892,22 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
                 d.items = under;
             }
         }
+    }
+    // the elements' own fills under their lines, and the states set not
+    // to be drawn left out (George 2026-12-21)
+    let looks = crate::looks::state_looks(model, v);
+    if !looks.is_empty() {
+        let mut fills = Drawing {
+            items: crate::statedraw::fills(model, v, kind, &d.items, &looks),
+        };
+        if let Some(c) = v.callout {
+            fills = crate::crop::crop(&fills, c.lo, c.hi);
+        }
+        if matches!(v.kind, creabim_core::ViewKind::Section { .. }) {
+            fills = crop_heights(model, fills, v.heights);
+        }
+        crate::statedraw::lay_under(&mut d.items, fills.items);
+        crate::statedraw::leave_out(&mut d.items, &looks);
     }
     if let Some(items) = view_underlay {
         splice_underlay(&mut d.items, items);

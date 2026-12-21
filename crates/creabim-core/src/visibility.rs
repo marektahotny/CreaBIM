@@ -384,6 +384,7 @@ impl ViewHidden {
     /// rest: the ground under a house's plan, a gutter its downpipe hangs
     /// from, a network that sets how wide a section is.
     pub fn split(model: &Model, view: &crate::View) -> (HashSet<ElementId>, HashSet<ElementId>) {
+        let own = crate::display::own(model, Some(view));
         let all = Self::of_view(model, view);
         let kind = crate::drawingkinds::DrawingKind::of(model, view);
         let undrawn: Vec<Category> = all
@@ -394,7 +395,7 @@ impl ViewHidden {
             .filter(|c| kind.is_some_and(|k| !k.shows(*c)))
             .collect();
         if undrawn.is_empty() {
-            return (all.hidden_set(model), HashSet::new());
+            return (all.hidden_set_with(model, &own), HashSet::new());
         }
         let mut gone = all.into_owned();
         gone.categories.retain(|c| !undrawn.contains(c));
@@ -404,7 +405,21 @@ impl ViewHidden {
             categories: undrawn,
             ..ViewHidden::default()
         };
-        (gone.hidden_set(model), only.hidden_set(model))
+        (
+            gone.hidden_set_with(model, &own),
+            only.hidden_set_with(
+                model,
+                &crate::display::Own {
+                    hidden: HashSet::new(),
+                    ..own.clone()
+                },
+            ),
+        )
+    }
+
+    /// Every element `view` leaves out, whatever the reason.
+    pub fn left_out(model: &Model, view: &crate::View) -> HashSet<ElementId> {
+        Self::of_view(model, view).hidden_set_with(model, &crate::display::own(model, Some(view)))
     }
 
     /// What `view` leaves out with what the project's table of drawing
@@ -454,14 +469,21 @@ impl ViewHidden {
     /// a hidden category or grid group, and what hangs on them (a hidden
     /// wall's doors and windows, the tags of hidden elements).
     pub fn hidden_set(&self, model: &Model) -> HashSet<ElementId> {
-        let mut out = HashSet::new();
-        if self.is_empty() {
+        self.hidden_set_with(model, &crate::display::Own::default())
+    }
+
+    /// [`ViewHidden::hidden_set`] with what the elements' own settings
+    /// show and hide.
+    pub fn hidden_set_with(&self, model: &Model, own: &crate::display::Own) -> HashSet<ElementId> {
+        let mut out = own.hidden.clone();
+        if self.is_empty() && out.is_empty() {
             return out;
         }
         let cutters = cutters(model);
         for e in model.iter() {
             let listed = self.elements.contains(&e.id);
-            let category = Category::of(e, &cutters).is_some_and(|c| self.hides_category(c));
+            let category = !own.shown.contains_key(&e.id)
+                && Category::of(e, &cutters).is_some_and(|c| self.hides_category(c));
             let group = match &e.kind {
                 ElementKind::Grid(g) => g.group.is_some_and(|g| self.grid_groups.contains(&g)),
                 _ => false,
