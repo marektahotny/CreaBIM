@@ -12,6 +12,7 @@ creabim-services.workspace = true
 glam.workspace = true
 miniz_oxide = "0.8"
 ttf-parser = "0.25"
+serde.workspace = true
 serde_json.workspace = true
 rust_xlsxwriter = { version = "0.96", default-features = false }
 # Ubuntu, the face paper falls back to for letters the drawings' face lacks

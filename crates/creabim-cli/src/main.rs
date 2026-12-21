@@ -51,6 +51,13 @@ usage: (<model> is a .creabim project or a legacy .creabim.json file)
                                        draw a level's plan at 1:100
   creabim view <model> <view-name> <out.svg>
                                        draw any view (plan, section, elevation)
+  creabim record <model> <out.json>    note what every view, sheet, schedule,
+                                       report, calculation and IFC entity of
+                                       the project holds, element by element
+  creabim compare <before.json> <after.json> [--allow]
+                                       list which drawings changed between two
+                                       such notes and with which elements;
+                                       fails if any did, unless --allow
   creabim views <model>                list the model's views
   creabim drawing-set <model> <out>    add the views and sheets still missing
                                        from the drawing set and save
@@ -369,6 +376,35 @@ fn main() -> ExitCode {
                 }
                 creabim_store::save(out, &doc).map_err(|e| format!("{out}: {e}"))
             }),
+        ["record", input, out] => record(input).and_then(|r| {
+            let text = serde_json::to_string(&r).map_err(|e| e.to_string())?;
+            std::fs::write(out, text).map_err(|e| format!("{out}: {e}"))?;
+            println!(
+                "{} drawings, {} tables, {} IFC entities",
+                r.drawings.len(),
+                r.tables.len(),
+                r.ifc.len()
+            );
+            Ok(())
+        }),
+        ["compare", before, after] | ["compare", before, after, "--allow"] => {
+            slovak_words();
+            let read = |p: &str| {
+                read_text(p).and_then(|t| {
+                    serde_json::from_str::<creabim_geom::drawcompare::Record>(&t)
+                        .map_err(|e| format!("{p}: {e}"))
+                })
+            };
+            read(before).and_then(|a| {
+                let d = creabim_geom::drawcompare::compare(&a, &read(after)?)?;
+                print!("{}", creabim_geom::drawcompare::report(&d));
+                if d.is_empty() || args.len() == 4 {
+                    Ok(())
+                } else {
+                    Err("the drawings or tables differ".into())
+                }
+            })
+        }
         ["views", input] => load(input).map(|m| {
             for e in m.iter() {
                 if let creabim_core::ElementKind::View(v) = &e.kind {
@@ -471,7 +507,7 @@ fn main() -> ExitCode {
         }),
         // the roof trusses laid out on each roof (and saved), and their
         // reactions as the statics finds them
-        ["trusses", input] => load(input).map(|m| print_trusses(&m, None)),
+        ["trusses", input] => load(input).map(|m| print!("{}", trusses_text(&m, None))),
         // the take-down's lintels, beams, columns and footings, with the
         // norms' table files given (George 2026-12-10)
         ["statics", input, rest @ ..] => load(input).map(|m| {
@@ -484,11 +520,11 @@ fn main() -> ExitCode {
             if !app.is_empty() {
                 creabim_core::fireparams::set_app_tables(app);
             }
-            print_statics(&m)
+            print!("{}", statics_text(&m))
         }),
         // each ceiling's and roof's build-up: R and U, with the timber
         // set into its insulation (STN EN ISO 6946, 6.7.2)
-        ["thermal", input] => load(input).map(|m| print_thermal(&m)),
+        ["thermal", input] => load(input).map(|m| print!("{}", thermal_text(&m))),
         // the ceilings' metal substructure as the take-off lists it
         ["ceiling-grid", input] => load(input).map(|m| {
             for l in creabim_core::takeoff::grid_lines(&m) {
@@ -514,7 +550,7 @@ fn main() -> ExitCode {
                 t.push('\n');
             }
             creabim_core::fireparams::set_app_tables(creabim_core::fireparams::parse(&t));
-            print_trusses(&m, Some((zone.to_string(), terrain.to_string())))
+            print!("{}", trusses_text(&m, Some((zone.to_string(), terrain.to_string()))))
         }),
         ["trusses", input, "layout", spacing, out] => creabim_store::load(input)
             .map_err(|e| format!("{input}: {e}"))
@@ -541,7 +577,7 @@ fn main() -> ExitCode {
                         Err(e) => println!("roof: {e}"),
                     }
                 }
-                print_trusses(doc.model(), None);
+                print!("{}", trusses_text(doc.model(), None));
                 creabim_store::save(out, &doc).map_err(|e| format!("{out}: {e}"))
             }),
         ["report-docx", input, which, out] => load(input).and_then(|m| {
@@ -1125,7 +1161,16 @@ fn is_json(path: &str) -> bool {
 }
 
 /// The trusses' reactions, one line a support.
-fn print_thermal(m: &Model) {
+/// `println!` into a text: the calculations are printed and compared.
+macro_rules! say {
+    ($out:expr, $($arg:tt)*) => {{
+        use std::fmt::Write;
+        let _ = writeln!($out, $($arg)*);
+    }};
+}
+
+fn thermal_text(m: &Model) -> String {
+    let mut out = String::new();
     use creabim_core::thermal;
     for e in m.iter() {
         let creabim_core::ElementKind::Assembly(a) = &e.kind else {
@@ -1136,7 +1181,8 @@ fn print_thermal(m: &Model) {
             continue;
         }
         let th = thermal::of_assembly(m, a, None);
-        println!(
+        say!(
+            out,
             "{}: R {:.3} RT {:.3} U {} (Rsi {:.2} Rse {:.2}), {} prvkov, požadované R {}",
             e.name,
             th.r,
@@ -1148,7 +1194,8 @@ fn print_thermal(m: &Model) {
             a.r_required.map_or("—".into(), |r| format!("{r:.2}"))
         );
         for t in &timbers {
-            println!(
+            say!(
+                out,
                 "    {:?} {} ×{} {} λ {} hĺbka {:.0}–{:.0} mm podiel {:.2} %{}",
                 t.role,
                 t.section,
@@ -1166,7 +1213,8 @@ fn print_thermal(m: &Model) {
             );
         }
         if let Some(b) = thermal::bridged(&th, &timbers) {
-            println!(
+            say!(
+                out,
                 "    s drevom: R'T {:.3} R''T {:.3} RT {:.3} R {:.3} U {:.4} e {:.1} %",
                 b.r_upper,
                 b.r_lower,
@@ -1177,9 +1225,11 @@ fn print_thermal(m: &Model) {
             );
         }
     }
+    out
 }
 
-fn print_statics(m: &Model) {
+fn statics_text(m: &Model) -> String {
+    let mut out = String::new();
     use creabim_services::statics;
     let mut s = creabim_geom::statics::settings(m);
     // a soil to try the footings' check with (`CREABIM_SOIL=<json>`)
@@ -1204,9 +1254,10 @@ fn print_statics(m: &Model) {
         ("Prievlaky", &td.beams),
         ("Základové pásy", &td.footings),
     ] {
-        println!("== {title}");
+        say!(out, "== {title}");
         for r in rows {
-            println!(
+            say!(
+                out,
                 "{} | {} | L {:.2} | g {:.2} q {} s {} kN/m | b {:.2} | {}",
                 r.name,
                 r.storey,
@@ -1220,9 +1271,10 @@ fn print_statics(m: &Model) {
         }
     }
     for (title, rows) in [("Stĺpy", &td.columns), ("Základové pätky", &td.pads)] {
-        println!("== {title}");
+        say!(out, "== {title}");
         for r in rows {
-            println!(
+            say!(
+                out,
                 "{} | {} | {} | zhora G {:.2} | vl. {:.2} | G {:.2} Q {} S {} kN | σ {} | {}",
                 r.name,
                 r.storey,
@@ -1238,62 +1290,71 @@ fn print_statics(m: &Model) {
         }
     }
     let fc = creabim_services::foundation::check(m, &td, &t, &s);
-    println!("== Základy (STN 73 1001), {}. GK", fc.category);
+    say!(out, "== Základy (STN 73 1001), {}. GK", fc.category);
     for r in &fc.rows {
-        println!("{}: {}", r.name, r.verdict);
+        say!(out, "{}: {}", r.name, r.verdict);
         for (k, v) in &r.lines {
-            println!("   {k}: {v}");
+            say!(out, "   {k}: {v}");
         }
     }
     for (k, v) in &fc.summary {
-        println!("{k}: {v}");
+        say!(out, "{k}: {v}");
     }
     for x in &fc.missing {
-        println!("  chýba: {x}");
+        say!(out, "  chýba: {x}");
     }
     for x in &fc.notes {
-        println!("  · {x}");
+        say!(out, "  · {x}");
     }
     if let Some(text) = creabim_services::foundation::report_text(&s.soil, s.ground_rd, &fc, &t) {
-        println!("== Správa B, 7) Základy – základová pôda\n{text}");
+        say!(out, "== Správa B, 7) Základy – základová pôda\n{text}");
     }
     let cc = creabim_services::rccolumn::check_columns(m, &td, &t, &s);
     if !cc.missing.is_empty() {
-        println!("== ŽB stĺpy: chýba {}", cc.missing.join(", "));
+        say!(out, "== ŽB stĺpy: chýba {}", cc.missing.join(", "));
     }
-    println!("== Rám ŽB prievlakov");
+    say!(out, "== Rám ŽB prievlakov");
     for b in &cc.beams {
-        println!(
+        say!(
+            out,
             "{} | L {:.2} | konce: {} / {}",
-            b.name, b.length, b.ends[0], b.ends[1]
+            b.name,
+            b.length,
+            b.ends[0],
+            b.ends[1]
         );
         for (model, mp, mn, v) in &b.cases {
-            println!("   {model}: M+ {mp:.2} kNm, M− {mn:.2} kNm, V {v:.2} kN");
+            say!(
+                out,
+                "   {model}: M+ {mp:.2} kNm, M− {mn:.2} kNm, V {v:.2} kN"
+            );
         }
         match &b.check {
             Some(Ok(c)) => {
-                println!(
+                say!(
+                    out,
                     "   výstuž: {} | využitie {:.2}",
                     c.reinforcement(),
                     c.utilisation()
                 );
                 for i in &c.items {
-                    println!("   {}: {} [{:.2}]", i.0, i.1, i.2);
+                    say!(out, "   {}: {} [{:.2}]", i.0, i.1, i.2);
                 }
                 for n in &c.notes {
-                    println!("   · {n}");
+                    say!(out, "   · {n}");
                 }
             }
-            Some(Err(e)) => println!("   chyba: {e}"),
+            Some(Err(e)) => say!(out, "   chyba: {e}"),
             None => {}
         }
     }
-    println!("== ŽB stĺpy");
+    say!(out, "== ŽB stĺpy");
     for (_, c) in &cc.columns {
         match c {
-            Err(e) => println!("  chyba: {e}"),
+            Err(e) => say!(out, "  chyba: {e}"),
             Ok(c) => {
-                println!(
+                say!(
+                    out,
                     "{} | {} | l {:.2} l0 {:.2} | {} | využitie {:.2} | {}",
                     c.name,
                     c.shape.label(),
@@ -1304,23 +1365,25 @@ fn print_statics(m: &Model) {
                     if c.braced { "stužený" } else { "nestužený" }
                 );
                 for i in &c.items {
-                    println!("   {}: {} [{:.2}]", i.0, i.1, i.2);
+                    say!(out, "   {}: {} [{:.2}]", i.0, i.1, i.2);
                 }
                 for n in &c.notes {
-                    println!("   · {n}");
+                    say!(out, "   · {n}");
                 }
             }
         }
     }
     for n in &cc.notes {
-        println!("· {n}");
+        say!(out, "· {n}");
     }
     for w in &td.warnings {
-        println!("! {w}");
+        say!(out, "! {w}");
     }
+    out
 }
 
-fn print_trusses(m: &Model, wind: Option<(String, String)>) {
+fn trusses_text(m: &Model, wind: Option<(String, String)>) -> String {
+    let mut out = String::new();
     use creabim_services::statics;
     let mut s = creabim_geom::statics::settings(m);
     if let Some((zone, terrain)) = wind {
@@ -1331,7 +1394,8 @@ fn print_trusses(m: &Model, wind: Option<(String, String)>) {
     let td = statics::take_down(m, &s, &t);
     let o = |v: Option<f64>| v.map_or("—".to_string(), |x| format!("{x:.2}"));
     for tr in &td.trusses {
-        println!(
+        say!(
+            out,
             "{} {:?}{} L={:.2} h={:.2} A={:.2} m² own={} ({}) G={:.2} S={} kN",
             tr.name,
             tr.kind,
@@ -1349,7 +1413,8 @@ fn print_trusses(m: &Model, wind: Option<(String, String)>) {
             o(tr.total.s)
         );
         for r in &tr.reactions {
-            println!(
+            say!(
+                out,
                 "    {:>6.2} m  {:<18} G {:>6.2}  S {:>6}  W {}",
                 r.t,
                 r.onto_name,
@@ -1365,11 +1430,12 @@ fn print_trusses(m: &Model, wind: Option<(String, String)>) {
             );
         }
         for n in &tr.notes {
-            println!("    ! {n}");
+            say!(out, "    ! {n}");
         }
     }
     for w in &td.wind {
-        println!(
+        say!(
+            out,
             "vietor {}: {}, ze {:.2} m, qp {:.3} kN/m², e {:.2} m, {} prípadov",
             w.roof,
             w.form,
@@ -1380,11 +1446,48 @@ fn print_trusses(m: &Model, wind: Option<(String, String)>) {
         );
     }
     for w in &td.warnings {
-        println!("! {w}");
+        say!(out, "! {w}");
     }
+    out
 }
 
 /// Read a project in either format; the history is not needed here.
+/// What the project holds as this build of the program draws, lists and
+/// computes it, to compare with another build's.
+fn record(path: &str) -> Result<creabim_geom::drawcompare::Record, String> {
+    use creabim_geom::drawcompare as dc;
+    slovak_words();
+    let stored = creabim_store::load(path)
+        .map_err(|e| format!("{path}: {e}"))?
+        .model()
+        .iter()
+        .map(|e| e.id)
+        .collect();
+    let m = load(path)?;
+    let keys = dc::Keys::new(&m, &stored);
+    let mut tables = dc::tables(&m);
+    let texts = [
+        ("Výpočet: statika", statics_text(&m)),
+        ("Výpočet: väzníky", trusses_text(&m, None)),
+        ("Výpočet: tepelný odpor", thermal_text(&m)),
+    ];
+    for (title, text) in texts {
+        tables.insert(title.into(), text.lines().map(String::from).collect());
+    }
+    let drawings = dc::drawings(&keys);
+    let mut piped = m.clone();
+    let _ = creabim_geom::ufhpipes::bring_up_to_date(&m).apply(&mut piped);
+    let own = m.iter().map(|e| e.id.ifc_guid()).collect();
+    let step = export_ifc4(&piped, &ExportOptions::for_model(&piped, "CreaBIM"));
+    Ok(dc::Record {
+        format: dc::FORMAT,
+        version: env!("CARGO_PKG_VERSION").into(),
+        drawings,
+        tables,
+        ifc: dc::ifc_entities(&step, &own),
+    })
+}
+
 fn load(path: &str) -> Result<Model, String> {
     let mut m = creabim_store::load(path)
         .map(|doc| doc.into_parts().0)

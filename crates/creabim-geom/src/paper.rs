@@ -42,6 +42,9 @@ pub enum Anchor {
 
 /// Something that draws in paper millimetres, y up.
 pub trait Canvas {
+    /// What is drawn from here on belongs to element `id` (none: to the
+    /// sheet itself). Only canvases that note who drew what heed it.
+    fn of_element(&mut self, _id: Option<creabim_core::ElementId>) {}
     /// An open polyline.
     fn line(&mut self, pts: &[DVec2], stroke: Stroke);
     /// A filled polygon with no outline.
@@ -130,6 +133,10 @@ impl Inked<'_> {
 }
 
 impl Canvas for Inked<'_> {
+    fn of_element(&mut self, id: Option<creabim_core::ElementId>) {
+        self.inner.of_element(id);
+    }
+
     fn line(&mut self, pts: &[DVec2], s: Stroke) {
         let s = match self.ink {
             creabim_core::Ink::Black => Stroke { gray: 0.0, ..s },
@@ -350,6 +357,7 @@ pub fn draw_looks(canvas: &mut dyn Canvas, drawing: &PlanView, map: &PaperMap, l
         looks.surfaces(canvas, &drawn, map);
     }
     for it in looks.order(&drawing.items) {
+        canvas.of_element(Some(it.id()));
         match it {
             // guides and underlays are for working, not for print
             PlanItem::Line {
@@ -544,6 +552,7 @@ pub fn draw_looks(canvas: &mut dyn Canvas, drawing: &PlanView, map: &PaperMap, l
             } => canvas.image(to(*lo), to(*hi), clip.map(|(a, b)| (to(a), to(b))), raster),
         }
     }
+    canvas.of_element(None);
 }
 
 /// A line in an annotation's colour, or black without one.

@@ -129,6 +129,44 @@ jobs:
             windows.csv
             small-house.pdf
 
+  drawings:
+    name: Drawings before and after
+    # what the change does to the sample projects' drawings, schedules,
+    # calculations and IFC, element by element, in the run's summary
+    # (George 2026-12-21). It lists; whether a change was meant is for the
+    # author to say.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Compare
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          CARGO_PROFILE_DEV_OPT_LEVEL: 1
+        run: |
+          set -eo pipefail
+          mkdir -p cmp
+          cargo build -q -p creabim-cli
+          cp target/debug/creabim cmp/after
+          # what the change is measured from: where it left its base
+          git checkout -q "$(git merge-base "$BASE" HEAD)"
+          cargo build -q -p creabim-cli
+          cp target/debug/creabim cmp/before
+          if ! cmp/before 2>&1 | grep -q "creabim record"; then
+            echo "The base has no comparison yet." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          for s in sample sample-layered sample-typed sample-furnished sample-garden; do
+            cmp/before "$s" "cmp/$s.creabim.json"
+            cmp/before record "cmp/$s.creabim.json" cmp/a.json
+            cmp/after record "cmp/$s.creabim.json" cmp/b.json
+            { echo "# $s"; cmp/after compare cmp/a.json cmp/b.json --allow; } | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
   windows-build:
     name: Windows app build
     runs-on: windows-latest

@@ -970,6 +970,7 @@ dependencies = [
  "glam",
  "miniz_oxide 0.8.9",
  "rust_xlsxwriter",
+ "serde",
  "serde_json",
  "ttf-parser",
 ]

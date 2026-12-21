@@ -3472,11 +3472,14 @@ fn mend_t_junctions<K: Copy + Ord + std::hash::Hash>(
     edges: &mut HashMap<(K, K), (DVec3, DVec3, Vec<Vec3>)>,
     key: impl Fn([f32; 3]) -> K,
 ) {
-    let open: Vec<(K, K)> = edges
+    let mut open: Vec<(K, K)> = edges
         .iter()
         .filter(|(_, e)| e.2.len() == 1)
         .map(|(k, _)| *k)
         .collect();
+    // in a fixed order: which part of an edge comes first gives it its
+    // direction, and the drawing its dashes
+    open.sort_unstable();
     // a closed solid has none; an open surface (terrain) may have very
     // many, and is left as it is
     if open.len() < 3 || open.len() > 4000 {

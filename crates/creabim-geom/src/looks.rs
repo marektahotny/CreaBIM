@@ -485,6 +485,7 @@ impl Looks {
             if !drawn.contains(id) || loops.is_empty() {
                 continue;
             }
+            canvas.of_element(Some(*id));
             let l = self.look(*id);
             let fade = l.map_or(0.0, |l| l.fade);
             let paper = |pts: &[DVec2]| pts.iter().map(|p| map.to_paper(*p)).collect::<Vec<_>>();

@@ -121,7 +121,9 @@ pub fn footprint(model: &Model, own: ElementId, cut_height: f64) -> Vec<PlanItem
     let Some(level) = footprint_level(model, own) else {
         return vec![];
     };
-    let walls: HashSet<ElementId> = outer_walls(model, level).into_iter().collect();
+    // in the order of the model, so the drawing comes out the same each time
+    let ids = outer_walls(model, level);
+    let walls: HashSet<ElementId> = ids.iter().copied().collect();
     // the columns outside the rooms with their insulation, not its render:
     // those the plan's cut passes through, whatever level they stand on
     // (porch posts set on the foundation level, their base over the
@@ -180,7 +182,6 @@ pub fn footprint(model: &Model, own: ElementId, cut_height: f64) -> Vec<PlanItem
         | ElementKind::View(_) => false,
         _ => true,
     });
-    let ids: Vec<ElementId> = walls.iter().copied().collect();
     let mut bare_walls = vec![];
     for id in ids {
         let Some(e) = model.get(id) else { continue };
