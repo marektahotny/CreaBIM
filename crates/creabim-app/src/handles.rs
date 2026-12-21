@@ -2353,6 +2353,9 @@ pub struct PaneInput<'a> {
     /// being edited: 3D only (plans and sections give none). A grip
     /// sliding along a line stops where it meets it.
     pub face: &'a dyn Fn(Pos2) -> Option<(DVec3, DVec3)>,
+    /// The straight edge of something else under the pointer, for a line
+    /// held parallel or square to it; none while snapping is off.
+    pub edge: &'a dyn Fn(Pos2) -> Option<(DVec3, DVec3)>,
 }
 
 /// A handle or a whole element being dragged.
@@ -2374,6 +2377,9 @@ pub struct Drag {
     press: Pos2,
     /// Where the pointer last put the grip, in the model.
     last: DVec3,
+    /// The edges the pointer ran over during the drag, newest last: the
+    /// grip holds parallel and square to them.
+    edges: Vec<(DVec3, DVec3)>,
     /// A length being typed (Tab, or a digit, starts it): the grip goes
     /// that far from where it was grabbed, the way the pointer went.
     typed: Option<String>,
@@ -4543,6 +4549,7 @@ pub fn interact(
                 grab,
                 press,
                 last: grab,
+                edges: vec![],
                 typed: None,
                 owner: response.id,
             });
@@ -4846,17 +4853,39 @@ pub fn interact(
         }
         _ => point_snap,
     };
-    let shift = painter.ctx().input(|i| i.modifiers.shift);
+    let (shift, alt) = painter
+        .ctx()
+        .input(|i| (i.modifiers.shift, i.modifiers.alt));
+    // an edge run over is taken at once, as while drawing: the grip then
+    // holds parallel or square to it (George 2026-12-21)
+    let under = match (d.kind, d.constraint) {
+        (Some(_), Constraint::Plane { .. }) if !shift => (input.edge)(pos),
+        _ => None,
+    };
+    if let Some(e) = under {
+        take_edge(&mut d.edges, e);
+    }
+    let mut follows = vec![];
     let held = match (d.kind, d.edit.originals().first(), d.constraint) {
         // Shift: only level or plumb from where it was grabbed, a point
         // it caught brought onto that line
         (Some(_), Some(_), Constraint::Plane { .. }) if shift && input.view.is_some() => {
             Some(shift_hold(input, d.grab, now))
         }
-        (Some(k), Some(orig), Constraint::Plane { .. }) if !point_snap => {
+        // (Alt: free of every line)
+        (Some(k), Some(orig), Constraint::Plane { point, normal }) if !point_snap && !alt => {
             // from the pointer itself when a point it gave way to caught it
             let from = if any_point { free } else { now };
-            hold_lines(doc.model(), input, orig, k, from)
+            let drag = EdgeDrag {
+                plane: (point, normal),
+                free,
+                edges: &d.edges,
+                under,
+            };
+            hold_lines(doc.model(), input, orig, k, from, &drag).map(|(h, src)| {
+                follows = src;
+                h
+            })
         }
         _ => None,
     };
@@ -4864,6 +4893,12 @@ pub fn interact(
     let now = match held {
         Some((on, guides, what)) => {
             let ink = Color32::from_rgb(60, 140, 220);
+            // the edges it runs parallel or square to
+            for (a, b) in follows {
+                if let (Some(a), Some(b)) = ((input.project)(a), (input.project)(b)) {
+                    painter.line_segment([a, b], Stroke::new(3.0, ink.gamma_multiply(0.45)));
+                }
+            }
             for (a, b) in guides {
                 if let (Some(a), Some(b)) = ((input.project)(a), (input.project)(b)) {
                     let v = (b - a).normalized();
@@ -4875,11 +4910,18 @@ pub fn interact(
                     ));
                 }
             }
-            // above the grip: the length's pill is below it
+            // clear of the length: a corner's reads below it, an end's pill
+            // is right above it
             if let Some(b) = (input.project)(on) {
+                let (off, align) = match d.kind {
+                    Some(HandleKind::Vertex { .. }) => {
+                        (Vec2::new(14.0, -14.0), egui::Align2::LEFT_BOTTOM)
+                    }
+                    _ => (Vec2::new(0.0, -50.0), egui::Align2::CENTER_BOTTOM),
+                };
                 painter.text(
-                    b + Vec2::new(14.0, -14.0),
-                    egui::Align2::LEFT_BOTTOM,
+                    b + off,
+                    align,
                     crate::i18n::t(what),
                     egui::FontId::proportional(12.0),
                     ink,
@@ -4943,19 +4985,145 @@ pub fn interact(
 /// what it holds to.
 type Held = (DVec3, Vec<(DVec3, DVec3)>, &'static str);
 
+/// What a drag knows of the edges round it, for [`edge_hold`].
+struct EdgeDrag<'a> {
+    /// The plane the grip goes on: a point of it and its normal.
+    plane: (DVec3, DVec3),
+    /// The point under the pointer, unsnapped.
+    free: DVec3,
+    /// The edges run over, newest last.
+    edges: &'a [(DVec3, DVec3)],
+    /// The edge under the pointer now.
+    under: Option<(DVec3, DVec3)>,
+}
+
+/// Keep edge `e` run over by a drag: the last few, one per direction.
+fn take_edge(edges: &mut Vec<(DVec3, DVec3)>, e: (DVec3, DVec3)) {
+    const MOST: usize = 3;
+    let Some(d) = (e.1 - e.0).try_normalize() else {
+        return;
+    };
+    edges.retain(|(a, b)| (*b - *a).normalize_or_zero().cross(d).length() > 1e-6);
+    edges.push(e);
+    if edges.len() > MOST {
+        edges.remove(0);
+    }
+}
+
+/// The grip held on a line through one of its neighbours (`anchors`)
+/// parallel or square to an edge run over, when the pointer is within
+/// 8 px of it: where that line meets the edge under the pointer, or
+/// another such line (or level or plumb) through the other neighbour, when
+/// that is near too. With the edges it follows.
+fn edge_hold(
+    input: &PaneInput,
+    anchors: &[DVec3],
+    drag: &EdgeDrag,
+) -> Option<(Held, Vec<(DVec3, DVec3)>)> {
+    const TOL: f32 = 8.0;
+    /// A line through anchor `a` along `d`, the edge it comes from.
+    struct Line {
+        off: f32,
+        foot: DVec3,
+        a: DVec3,
+        d: DVec3,
+        src: Option<(DVec3, DVec3)>,
+        what: &'static str,
+    }
+    let (point, n) = drag.plane;
+    let flat = |p: DVec3| p - n * (p - point).dot(n);
+    let free = flat(drag.free);
+    let at = (input.project)(free)?;
+    let line = |a: DVec3, d: DVec3, src, what| {
+        let foot = a + d * (free - a).dot(d);
+        let (sa, sf) = ((input.project)(a)?, (input.project)(foot)?);
+        let off = sf.distance(at);
+        // not at the neighbour itself, where any line goes through
+        (off < TOL && sa.distance(sf) >= 2.0 * TOL).then_some(Line {
+            off,
+            foot,
+            a,
+            d,
+            src,
+            what,
+        })
+    };
+    let level: Vec<DVec3> = if input.view.is_some() {
+        let (h, v) = pane_level_plumb(input);
+        vec![h, v]
+    } else {
+        vec![]
+    };
+    let mut lines: Vec<Line> = vec![];
+    for a in anchors.iter().map(|a| flat(*a)) {
+        for e in drag.edges {
+            let Some(along) = (flat(e.1) - flat(e.0)).try_normalize() else {
+                continue;
+            };
+            // level and plumb hold by themselves
+            if level.iter().any(|l| l.cross(along).length() < 1e-6) {
+                continue;
+            }
+            lines.extend(line(a, along, Some(*e), "Parallel"));
+            lines.extend(line(a, n.cross(along), Some(*e), "Perpendicular"));
+        }
+    }
+    let k = (0..lines.len()).min_by(|x, y| lines[*x].off.total_cmp(&lines[*y].off))?;
+    let first = lines.swap_remove(k);
+    let guide = |l: &Line| (l.a, l.a + l.d);
+    // where it meets the line through `p` along `d`, if near the pointer
+    let meets = |p: DVec3, d: DVec3| {
+        let den = first.d.cross(d).dot(n);
+        if den.abs() < 1e-6 {
+            return None;
+        }
+        let x = first.a + first.d * ((p - first.a).cross(d).dot(n) / den);
+        let near = (input.project)(x)?.distance(at) < 1.5 * TOL;
+        (near && x.distance(first.a) > 1e-3).then_some(x)
+    };
+    // onto the edge under the pointer
+    if let Some((p, q)) = drag.under.map(|(p, q)| (flat(p), flat(q))) {
+        if let Some(x) = (q - p).try_normalize().and_then(|d| meets(p, d)) {
+            let t = (x - p).dot(q - p) / (q - p).length_squared();
+            if (-1e-6..=1.0 + 1e-6).contains(&t) {
+                let src = first.src.into_iter().collect();
+                return Some(((x, vec![guide(&first)], first.what), src));
+            }
+        }
+    }
+    // a line through the other neighbour
+    for a in anchors.iter().map(|a| flat(*a)) {
+        for l in &level {
+            lines.extend(line(a, *l, None, ""));
+        }
+    }
+    lines.sort_by(|a, b| a.off.total_cmp(&b.off));
+    for l in lines.iter().filter(|l| l.a.distance(first.a) > 1e-6) {
+        if let Some(x) = meets(l.a, l.d) {
+            let src = first.src.into_iter().chain(l.src).collect();
+            return Some(((x, vec![guide(&first), guide(l)], first.what), src));
+        }
+    }
+    let src = first.src.into_iter().collect();
+    Some(((first.foot, vec![guide(&first)], first.what), src))
+}
+
 /// The lines a dragged grip holds to near the pointer (8 px on screen),
 /// with the guide lines to draw and what it holds to. First the grip's
 /// own line, as it ran before the drag: a line's or a polyline's end goes
 /// on along its segment, a wall's end along the wall, a section line's
 /// along the section. Only then level and plumb through its neighbours
-/// (in plans and sections), where two of those cross, that crossing.
+/// (in plans and sections), where two of those cross, that crossing; or,
+/// when nearer the pointer, parallel or square to an edge run over
+/// ([`edge_hold`]). With the edges it follows.
 fn hold_lines(
     model: &Model,
     input: &PaneInput,
     orig: &Element,
     kind: HandleKind,
     now: DVec3,
-) -> Option<Held> {
+    drag: &EdgeDrag,
+) -> Option<(Held, Vec<(DVec3, DVec3)>)> {
     const TOL: f32 = 8.0;
     // (through, along): the grip's own lines, and the points level and
     // plumb lines go through
@@ -5101,15 +5269,33 @@ fn hold_lines(
         }
     }
     if let Some((_, f, g)) = best {
-        return Some((f, vec![g], "Along its own line"));
+        return Some(((f, vec![g], "Along its own line"), vec![]));
     }
     // level and plumb on screen: in plans X and Y, in sections along the
     // section and up; for a wall's end then square to the wall it is
     // brought onto (George 2026-12-02)
-    if input.view.is_none() || anchors.is_empty() {
+    if anchors.is_empty() {
         return None;
     }
-    level_plumb(input, &anchors, &foot).or_else(|| square_to_wall(model, orig, kind, now, &foot))
+    let plain = if input.view.is_some() {
+        level_plumb(input, &anchors, &foot)
+            .or_else(|| square_to_wall(model, orig, kind, now, &foot))
+    } else {
+        None
+    };
+    // a member's end has its neighbour's true height only seen from above
+    let from_above = drag.plane.1.z.abs() > 0.99;
+    let edge = (from_above || matches!(kind, HandleKind::Vertex { .. }))
+        .then(|| edge_hold(input, &anchors, drag))
+        .flatten();
+    let far = |p: DVec3| -> Option<f32> {
+        Some((input.project)(p)?.distance((input.project)(drag.free)?))
+    };
+    match (plain, edge) {
+        (Some(p), Some(e)) if far(p.0) <= far(e.0 .0) => Some((p, vec![])),
+        (_, Some(e)) => Some(e),
+        (p, None) => p.map(|p| (p, vec![])),
+    }
 }
 
 /// The point a dragged grip's line runs from in a plan, for the drawing
@@ -7219,6 +7405,7 @@ mod tests {
                 body_normal: DVec3::Z,
                 view: None,
                 face,
+                edge: &|_| None,
             };
             [2.47, 2.0]
                 .map(|z| super::on_face(&pane, Pos2::ZERO, point, dir, DVec3::new(0.0, 0.0, z)))
@@ -7229,5 +7416,129 @@ mod tests {
         assert!(far.is_none());
         // a face the path runs along: never
         assert_eq!(input(&upright), [None, None]);
+    }
+
+    /// A slab's corner dragged in a plan holds parallel and square to an
+    /// edge run over, seen from the corner before it and the one after.
+    #[test]
+    fn a_dragged_corner_holds_parallel_and_square_to_an_edge_run_over() {
+        let model = creabim_core::sample::sample_house();
+        let slab = model
+            .iter()
+            .find(|e| matches!(e.kind, ElementKind::Slab(_)))
+            .unwrap();
+        let ring = crate::editmode::rings(&model, slab).remove(0);
+        let (prev, here) = (ring.corners[0], ring.corners[1]);
+        // 100 px a metre, seen from above
+        let project = |p: DVec3| Some(Pos2::new(p.x as f32 * 100.0, -p.y as f32 * 100.0));
+        let none = |_: Pos2, _: ElementId| None;
+        let input = PaneInput {
+            ray: &|_| None,
+            project: &project,
+            look: -DVec3::Z,
+            snap: &|_, _| None,
+            grab_body: &none,
+            grab_snap: &none,
+            body_normal: DVec3::Z,
+            view: Some(ElementId::new()),
+            face: &|_| None,
+            edge: &|_| None,
+        };
+        // an edge at 20° somewhere else, at another height
+        let along = DVec3::new(20f64.to_radians().cos(), 20f64.to_radians().sin(), 0.0);
+        let edge = (
+            DVec3::new(50.0, 50.0, 1.0),
+            DVec3::new(50.0, 50.0, 1.0) + along * 3.0,
+        );
+        let kind = HandleKind::Vertex {
+            ring: ring.ring,
+            i: 1,
+        };
+        let hold = |free: DVec3, edges: &[(DVec3, DVec3)], under| {
+            let drag = super::EdgeDrag {
+                plane: (here, DVec3::Z),
+                free,
+                edges,
+                under,
+            };
+            super::hold_lines(&model, &input, slab, kind, free, &drag)
+        };
+        let square = DVec3::Z.cross(along);
+        for (d, what) in [(along, "Parallel"), (square, "Perpendicular")] {
+            // 5 px off the line: on it
+            let near = prev + d * 2.0 + DVec3::Z.cross(d) * 0.05;
+            let ((p, _, said), src) = hold(near, &[edge], None).unwrap();
+            assert_eq!(said, what);
+            assert!((p - prev).cross(d).length() < 1e-9, "{p}");
+            assert_eq!(src, vec![edge]);
+            // no edge run over, or 12 px off: free
+            assert!(hold(near, &[], None).is_none());
+            let far = prev + d * 2.0 + DVec3::Z.cross(d) * 0.12;
+            assert!(hold(far, &[edge], None).is_none());
+        }
+        // square to the edge and onto it, when the pointer is on it
+        let on = prev + square * 2.0;
+        let close = (on - along, on + along);
+        let ((p, ..), _) = hold(on + along * 0.05, &[close], Some(close)).unwrap();
+        assert!(p.distance(on) < 1e-9, "{p}");
+    }
+
+    /// In a section the held line stays in the section's plane; in 3D
+    /// there is no level and plumb, but parallel and square hold.
+    #[test]
+    fn a_grip_holds_to_an_edge_in_a_section_and_in_3d() {
+        let none = |_: Pos2, _: ElementId| None;
+        // a section looking along Y: X across, Z up
+        let section = |p: DVec3| Some(Pos2::new(p.x as f32 * 100.0, -p.z as f32 * 100.0));
+        let above = |p: DVec3| Some(Pos2::new(p.x as f32 * 100.0, -p.y as f32 * 100.0));
+        type Project<'a> = &'a dyn Fn(DVec3) -> Option<Pos2>;
+        let cases: [(Project, DVec3, Option<ElementId>); 2] = [
+            (&section, DVec3::Y, Some(ElementId::new())),
+            (&above, -DVec3::Z, None),
+        ];
+        for (project, look, view) in cases {
+            let input = PaneInput {
+                ray: &|_| None,
+                project,
+                look,
+                snap: &|_, _| None,
+                grab_body: &none,
+                grab_snap: &none,
+                body_normal: look,
+                view,
+                face: &|_| None,
+                edge: &|_| None,
+            };
+            let up = if look == DVec3::Y { DVec3::Z } else { DVec3::Y };
+            let along = (DVec3::X * 2.0 + up).normalize();
+            let square = look.cross(along);
+            // off the plane the grip goes on: brought onto it
+            let edge = (look * 3.0, look * 3.0 + along);
+            let anchor = DVec3::X * 4.0;
+            for (d, what) in [(along, "Parallel"), (square, "Perpendicular")] {
+                let free = anchor + d * 2.0 + look.cross(d) * 0.05;
+                let drag = super::EdgeDrag {
+                    plane: (anchor, look),
+                    free,
+                    edges: &[edge],
+                    under: None,
+                };
+                let ((p, _, said), _) = super::edge_hold(&input, &[anchor], &drag).unwrap();
+                assert_eq!(said, what);
+                assert!(p.distance(anchor + d * 2.0) < 1e-6, "{p}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_drag_keeps_the_last_edges_one_a_direction() {
+        let mut edges = vec![];
+        let e = |d: DVec3| (DVec3::ZERO, d);
+        for d in [DVec3::X, DVec3::Y, DVec3::X * 2.0, DVec3::ONE, DVec3::Z] {
+            super::take_edge(&mut edges, e(d));
+        }
+        assert_eq!(edges, [DVec3::X * 2.0, DVec3::ONE, DVec3::Z].map(e));
+        super::take_edge(&mut edges, e(DVec3::ZERO));
+        assert_eq!(edges.len(), 3);
     }
 }

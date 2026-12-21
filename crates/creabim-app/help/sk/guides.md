@@ -21,6 +21,8 @@ Keď je aktívny kresliaci nástroj, z ktoréhokoľvek bodu alebo hrany môžu v
 
 Fungujú v pôdorysoch, rezoch a pohľadoch.
 
+Platí to aj pri ťahaní rohu alebo konca, a to aj v 3D: prejdite ukazovateľom cez hranu iného prvku a čiara od susedného bodu sa k nej prichytí rovnobežne alebo kolmo. Hrana, podľa ktorej ide, sa zvýrazní. Podržaním `Alt` ťaháte bez prichytenia.
+
 ## Nástroj Pomocná čiara {#the-guide-tool}
 
 **Pomocné čiary** sú konštrukčné čiary uložené v modeli: čiarkované, prichytávajú sa k nim, nikdy sa netlačia ani neexportujú.

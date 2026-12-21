@@ -2862,6 +2862,12 @@ fn show_pane(
                 let s = own.snap(&snap_cfg.points_only(), pos, &pane_project, None, None)?;
                 Some(pane_to_model(space, s.p.truncate(), level_z))
             };
+            let edge = |pos: Pos2| {
+                let pane_project = |p: DVec3| Some(xf.to_screen(p.truncate()));
+                let (a, b) = snapper.straight_edge(&snap_cfg, pos, &pane_project)?;
+                let model = |p: DVec3| pane_to_model(space, p.truncate(), level_z);
+                Some((model(a), model(b)))
+            };
             let input = PaneInput {
                 ray: &ray,
                 project: &project,
@@ -2876,6 +2882,7 @@ fn show_pane(
                 },
                 view: Some(view),
                 face: &|_| None,
+                edge: &edge,
             };
             let mut status = None;
             let edit = state.edit.is_some() && state.edit == selection.active;

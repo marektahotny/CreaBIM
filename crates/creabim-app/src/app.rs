@@ -4479,6 +4479,7 @@ impl CreaBimApp {
                 (n != DVec3::ZERO).then_some((a, n))
             };
             let (_, look) = ray(rect.center());
+            let edge = |p: egui::Pos2| snapper.straight_edge(&snap_cfg, p, &project);
             let input = PaneInput {
                 ray: &ray_fn,
                 project: &project,
@@ -4489,6 +4490,7 @@ impl CreaBimApp {
                 body_normal: DVec3::Z,
                 view: None,
                 face: &face,
+                edge: &edge,
             };
             let mut status = None;
             let edit = self.plan.edit.is_some() && self.plan.edit == self.selection.active;
