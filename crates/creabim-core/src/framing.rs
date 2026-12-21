@@ -262,6 +262,9 @@ pub enum EndFix {
     Fixed,
     /// Free (a cantilever's end).
     Free,
+    /// A steel column's foot as stiff as its base plate and anchors
+    /// make it (STN EN 1993-1-8, 6.3.4, 5.2.2.5): rigid, or a spring.
+    Base,
 }
 
 impl EndFix {
@@ -271,6 +274,7 @@ impl EndFix {
             EndFix::Pinned => "Pinned",
             EndFix::Fixed => "Fixed",
             EndFix::Free => "Free",
+            EndFix::Base => "By base plate",
         }
     }
 }
@@ -443,6 +447,9 @@ pub struct Framing {
     /// the member butts into another (George 2026-12-19).
     #[serde(default, skip_serializing_if = "no_hangers")]
     pub hangers: [Option<crate::hanger::HangerSpec>; 2],
+    /// A steel column's base plate and anchor bolts (George 2026-12-21).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<crate::baseplate::BasePlate>,
 }
 
 fn no_hangers(h: &[Option<crate::hanger::HangerSpec>; 2]) -> bool {
@@ -477,6 +484,7 @@ impl Framing {
             bolt: (role == Role::Collar).then_some(12),
             truss: (role == Role::Truss).then(crate::truss::Truss::default),
             hangers: [None, None],
+            base: None,
         }
     }
 }

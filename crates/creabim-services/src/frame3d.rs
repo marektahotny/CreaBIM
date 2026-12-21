@@ -26,11 +26,24 @@ use std::collections::HashMap;
 pub struct Node {
     pub p: DVec3,
     pub fix: [bool; 6],
+    /// A support's rotational spring on (φx, φy, φz), global axes,
+    /// kNm/rad (a semi-rigid column base: STN EN 1993-1-8, 6.3.4); only
+    /// on the rotations `fix` leaves free.
+    pub spring: [[f64; 3]; 3],
 }
 
 impl Node {
     pub fn free(p: DVec3) -> Self {
-        Self { p, fix: [false; 6] }
+        Self {
+            p,
+            fix: [false; 6],
+            spring: [[0.0; 3]; 3],
+        }
+    }
+
+    /// Whether the support takes a force on `dof` (held or sprung).
+    pub fn bears(&self, dof: usize) -> bool {
+        self.fix[dof] || (dof >= 3 && self.spring[dof - 3].iter().any(|v| *v != 0.0))
     }
 }
 
@@ -638,6 +651,20 @@ impl Solver<'_> {
                 }
             }
         }
+        // the supports' rotational springs
+        for (i, node) in fr.nodes.iter().enumerate() {
+            for a in 0..3 {
+                for b in 0..3 {
+                    let v = node.spring[a][b];
+                    if v == 0.0 {
+                        continue;
+                    }
+                    if let (Some(ea), Some(eb)) = (eq[i * 6 + 3 + a], eq[i * 6 + 3 + b]) {
+                        k[ea][eb] += v;
+                    }
+                }
+            }
+        }
         // the scale of stiffness, for "nothing worth"
         let (mut kt, mut kr) = (0.0f64, 0.0f64);
         for (gi, e) in eq.iter().enumerate() {
@@ -790,20 +817,20 @@ impl Solver<'_> {
             local[mi] = ul;
             let g = c.to_global(&fl);
             for d in 0..6 {
-                if fr.nodes[m.a].fix[d] {
+                if fr.nodes[m.a].bears(d) {
                     reactions[m.a][d] += g[d];
                 }
-                if fr.nodes[m.b].fix[d] {
+                if fr.nodes[m.b].bears(d) {
                     reactions[m.b][d] += g[6 + d];
                 }
             }
         }
         for nl in &case.nodes {
             for i in 0..3 {
-                if fr.nodes[nl.node].fix[i] {
+                if fr.nodes[nl.node].bears(i) {
                     reactions[nl.node][i] -= nl.f[i];
                 }
-                if fr.nodes[nl.node].fix[3 + i] {
+                if fr.nodes[nl.node].bears(3 + i) {
                     reactions[nl.node][3 + i] -= nl.m[i];
                 }
             }
@@ -1342,6 +1369,35 @@ mod tests {
             s.reactions[0]
         );
         assert!((s.forces(0, 0.0).mz.abs() - 4.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_sprung_support_turns_by_its_moment() {
+        // the cantilever of the test above on a rotational spring k about
+        // z: the root moment F·L as before, the end moves F·L³/(3EIz) more
+        // by the root's turn F·L/k times L
+        let mut f = beam(3.0, [false; 2]);
+        let k = 200.0;
+        f.nodes[0].fix = [true, true, true, true, true, false];
+        f.nodes[0].spring[2][2] = k;
+        let case = Case {
+            lines: vec![],
+            nodes: vec![NodeLoad {
+                node: 1,
+                f: DVec3::new(0.0, 1.5, 0.0),
+                m: DVec3::ZERO,
+            }],
+            points: vec![],
+        };
+        let s = f.solve(&case).unwrap();
+        let turn = 4.5 / k;
+        assert!((s.disp[0][5] - turn).abs() < 1e-9, "{:?}", s.disp[0]);
+        assert!((s.disp[1][1] - (1.5 * 27.0 / (3.0 * 500.0) + turn * 3.0)).abs() < 1e-9);
+        assert!(
+            (s.reactions[0][5] - -4.5).abs() < 1e-9,
+            "{:?}",
+            s.reactions[0]
+        );
     }
 
     #[test]

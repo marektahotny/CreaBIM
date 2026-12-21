@@ -867,10 +867,55 @@ pub fn properties(
         (EndFix::Fixed, "Fixed", "Held against turning too"),
         (EndFix::Free, "Free", "A cantilever's free end"),
     ];
-    if crate::props::choice(ui, "Start support", &mut f.ends[0], &ends)
-        | crate::props::choice(ui, "End support", &mut f.ends[1], &ends)
-    {
+    // a steel column's foot may go by its base plate (George 2026-12-21)
+    let foot = [
+        ends[0],
+        ends[1],
+        ends[2],
+        (
+            EndFix::Base,
+            "By base plate",
+            "As stiff as its base plate and anchors make it (STN EN 1993-1-8, 6.3.4, 5.2.2.5): rigid is fixed, else a spring; anchors on the axis a hinge",
+        ),
+    ];
+    let column = f.role == Role::SteelColumn;
+    let mut changed = false;
+    if column {
+        // a column's foot and head; four ways for the foot in a list (the
+        // segments would cut their words)
+        crate::props::Combo::new("Foot support")
+            .selected_text(tr(foot
+                .iter()
+                .find(|o| o.0 == f.ends[0])
+                .map_or("", |o| o.1)))
+            .show_ui(ui, |ui| {
+                for (v, text, tip) in foot {
+                    if ui
+                        .selectable_label(f.ends[0] == v, tr(text))
+                        .on_hover_text(tr(tip))
+                        .clicked()
+                        && f.ends[0] != v
+                    {
+                        f.ends[0] = v;
+                        changed = true;
+                    }
+                }
+            });
+        changed |= crate::props::choice(ui, "Head support", &mut f.ends[1], &ends);
+    } else {
+        changed |= crate::props::choice(ui, "Start support", &mut f.ends[0], &ends)
+            | crate::props::choice(ui, "End support", &mut f.ends[1], &ends);
+    }
+    if changed {
+        if column && f.ends[0] == EndFix::Base && f.base.is_none() {
+            let (h, b) = framing::section(&f.section)
+                .map_or((100.0, 100.0), |s| (s.h * 1000.0, s.b * 1000.0));
+            f.base = Some(creabim_core::baseplate::BasePlate::for_section(h, b));
+        }
         label = "Member supports";
+    }
+    if column && base_plate_rows(ui, f) {
+        label = "Base plate";
     }
     if f.role == Role::BracingRod
         && crate::props::check(
@@ -944,6 +989,134 @@ pub fn properties(
         crate::props::note(ui, t);
     }
     label
+}
+
+/// A steel column's base plate and anchors (George 2026-12-21): what
+/// the steel frame's check of the foot needs.
+fn base_plate_rows(ui: &mut eframe::egui::Ui, f: &mut Framing) -> bool {
+    use creabim_core::baseplate::{AnchorEnd, AnchorLayout, BasePlate};
+    use eframe::egui::{DragValue, TextEdit};
+    let tr = crate::i18n::tr;
+    let mut changed = false;
+    let mut on = f.base.is_some();
+    if crate::props::check(ui, "Base plate", &mut on, tr("with anchors"))
+        .on_hover_text(tr(
+            "A base plate with anchor bolts under the foot (STN EN 1993-1-8)",
+        ))
+        .changed()
+    {
+        f.base = on.then(|| {
+            let (h, b) = framing::section(&f.section)
+                .map_or((100.0, 100.0), |s| (s.h * 1000.0, s.b * 1000.0));
+            BasePlate::for_section(h, b)
+        });
+        changed = true;
+    }
+    let Some(p) = f.base.as_mut() else {
+        return changed;
+    };
+    let mm = |ui: &mut eframe::egui::Ui, label: &str, v: &mut f64, tip: &str| -> bool {
+        crate::props::row(ui, label, |ui| {
+            crate::props::fill(
+                ui,
+                DragValue::new(v)
+                    .range(0.0..=5000.0)
+                    .speed(1.0)
+                    .suffix(" mm"),
+            )
+            .on_hover_text(tr(tip))
+            .changed()
+        })
+    };
+    let text = |ui: &mut eframe::egui::Ui, label: &str, v: &mut String, tip: &str| -> bool {
+        crate::props::row(ui, label, |ui| {
+            crate::props::fill(ui, TextEdit::singleline(v))
+                .on_hover_text(tr(tip))
+                .changed()
+        })
+    };
+    changed |= mm(ui, "Plate length", &mut p.l, "Along the section's height h");
+    changed |= mm(
+        ui,
+        "Plate width",
+        &mut p.b,
+        "Across, along the flanges' width b",
+    );
+    changed |= mm(ui, "Plate thickness", &mut p.t, "tp");
+    changed |= text(ui, "Plate steel", &mut p.grade, "S235, S355");
+    crate::props::Combo::new("Anchors")
+        .selected_text(tr(p.layout.label()))
+        .show_ui(ui, |ui| {
+            for l in AnchorLayout::ALL {
+                if ui.selectable_label(p.layout == l, tr(l.label())).clicked() && p.layout != l {
+                    p.layout = l;
+                    changed = true;
+                }
+            }
+        });
+    changed |= text(ui, "Anchor size", &mut p.size, "M12, M16, M20, M24");
+    changed |= text(ui, "Anchor class", &mut p.class, "4.6, 5.6, 8.8");
+    changed |= mm(
+        ui,
+        "Anchors ex",
+        &mut p.ex,
+        "ex: the bolts' axes from the plate's ends along its length",
+    );
+    changed |= mm(
+        ui,
+        "Anchors e",
+        &mut p.e,
+        "e: the bolts' axes from the plate's sides along its width",
+    );
+    crate::props::Combo::new("Anchorage")
+        .selected_text(tr(p.end.label()))
+        .show_ui(ui, |ui| {
+            for a in AnchorEnd::ALL {
+                if ui.selectable_label(p.end == a, tr(a.label())).clicked() && p.end != a {
+                    p.end = a;
+                    changed = true;
+                }
+            }
+        });
+    changed |= crate::props::check(ui, "Holes", &mut p.oversized, tr("oversized"))
+        .on_hover_text(tr(
+            "Holes larger than normal: the anchors take no shear (6.2.2(5))",
+        ))
+        .changed();
+    changed |= mm(
+        ui,
+        "Weld a",
+        &mut p.weld_a,
+        "The fillet weld of the column to the plate",
+    );
+    changed |= mm(
+        ui,
+        "Grout",
+        &mut p.grout,
+        "The grout (sand-cement mortar) under the plate",
+    );
+    changed |= text(ui, "Foundation concrete", &mut p.concrete, "C20/25");
+    changed |= mm(
+        ui,
+        "Foundation length",
+        &mut p.found_l,
+        "The foundation round the plate along its length; 0: as the plate",
+    );
+    changed |= mm(
+        ui,
+        "Foundation width",
+        &mut p.found_b,
+        "The foundation round the plate across; 0: as the plate",
+    );
+    changed |= mm(ui, "Foundation depth", &mut p.found_h, "The foundation's depth under the plate: how far the pressure spreads (STN EN 1992-1-1 6.7)");
+    changed |= mm(
+        ui,
+        "Cast into a slab",
+        &mut p.encased,
+        "The plate cast into a concrete floor slab this thick; 0: not cast in",
+    );
+    crate::props::note(ui, p.describe());
+    changed
 }
 
 #[cfg(test)]

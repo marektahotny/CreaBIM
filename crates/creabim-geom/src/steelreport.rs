@@ -546,6 +546,7 @@ pub fn pdf_with(
 
     check(&mut d, r, s);
     joints(&mut d, r, s);
+    plates(&mut d, r);
 
     d.page();
     d.heading("6. Sily do základov – podklad pre kotvenie");
@@ -643,13 +644,13 @@ pub fn pdf_with(
     d.para(
         "• Klopenie U profilov (Mcr norma neuvádza), vzper skrútením U profilov v tlaku \
          (8.3.1.4), uholníky v tlaku a ohybe (vzper k osi v), únosnosti styčníkov dutých \
-         profilov (STN EN 1993-1-8, 7.4–7.7), čelných dosiek a pätných dosiek v ohybe, závitov \
-         tiahel a napínačov, únavy (kap. 10, statické zaťaženie).",
+         profilov (STN EN 1993-1-8, 7.4–7.7), čelných dosiek v ohybe, pätiek bez zadanej \
+         pätnej dosky, závitov tiahel a napínačov, únavy (kap. 10, statické zaťaženie).",
         2.6,
     );
     d.para(
-        "• Posúdenie kotvenia podľa STN EN 1992-4 – sily vyššie sú podklad pre Hilti PROFIS; \
-         kotevná platňa, zvary a základ (vytrhnutie, únosnosť zeminy) nie sú posúdené.",
+        "• Kotvy v betóne podľa STN EN 1992-4 (vytrhnutie kužeľa, pretlačenie) – sily vyššie sú \
+         podklad pre Hilti PROFIS; základ (únosnosť zeminy) sa posudzuje v statike základov.",
         2.6,
     );
     if !(s.wind && s.canopy) {
@@ -994,6 +995,88 @@ fn joints(d: &mut Doc, r: &SteelFrame, s: &Settings) {
             ],
             &rows,
         );
+    }
+}
+
+/// The base plates with anchors (STN EN 1993-1-8, 6.2.8, 6.3.4,
+/// 5.2.2.5; a plate cast into a slab as a pocket, STN EN 1992-1-1
+/// 10.9.6.3).
+fn plates(d: &mut Doc, r: &SteelFrame) {
+    use creabim_services::basecheck::Class;
+    if r.bases.is_empty() {
+        return;
+    }
+    d.heading("5b. Pätky stĺpov – STN EN 1993-1-8");
+    d.para(
+        "Pätka sa modeluje ekvivalentnými T-prierezmi: tlak pod pásnicou (6.2.5, 6.2.6.9), ťah \
+         pätnej dosky s kotvami (6.2.6.11, tab. 6.6, tab. 6.2), únosnosť Mj,Rd pri danej N \
+         (6.2.8.3, tab. 6.7), počiatočná tuhosť Sj,ini (6.3.4, tab. 6.12). Tuhá pätka \
+         (Sj,ini ≥ 30·E·Ic/Lc, 5.2.2.5(2)) je v ráme votknutá, polotuhá je pružina s tuhosťou \
+         podľa 5.1.2 (Sj,ini, pri M > 2/3·Mj,Rd Sj,ini/η), najmenšou zo všetkých kombinácií MSÚ.",
+        2.4,
+    );
+    for (bi, c) in &r.bases {
+        let b = &r.bars[*bi];
+        let sp = r.supports.iter().find(|s| s.bar == *bi);
+        d.subheading(&format!(
+            "{} {} – {}",
+            sp.map_or("", |s| s.name.as_str()),
+            b.mark,
+            c.plate.describe()
+        ));
+        for i in &c.info {
+            d.para(i, 2.4);
+        }
+        for (k, a) in c.axes.iter().enumerate() {
+            let plane = if k == 0 { "y" } else { "z" };
+            let class = a.class.sk();
+            match (&a.side, a.pocket) {
+                (_, Some(_)) => d.para(&format!("Rovina {plane}: {class} – {}", a.why), 2.4),
+                (Some(sd), None) => {
+                    d.para(
+                        &format!(
+                            "Rovina {plane}: Sj,ini = {} kNm/rad {} 30·E·Ic/Lc = {} kNm/rad: {class}",
+                            num(a.sj_pure, 0),
+                            if a.class == Class::Rigid { "≥" } else { "<" },
+                            num(a.rigid_limit, 0)
+                        ),
+                        2.4,
+                    );
+                    for h in &sd.how {
+                        d.para(&format!("  {h}"), 2.4);
+                    }
+                }
+                (None, None) => d.para(&format!("Rovina {plane}: {class} – {}", a.why), 2.4),
+            }
+        }
+        for l in &c.lines {
+            let u = if l.util.is_finite() {
+                format!("{} %", num(l.util * 100.0, 0))
+            } else if l.ok {
+                "vyhovuje".into()
+            } else {
+                "nevyhovuje".into()
+            };
+            d.para(
+                &format!(
+                    "• {}: {} | {} | využitie {u}{}",
+                    l.what,
+                    l.ed,
+                    l.rd,
+                    if l.ok { "" } else { " – NEVYHOVUJE" }
+                ),
+                2.6,
+            );
+        }
+        for n in &c.notes {
+            d.para(&format!("• {n}"), 2.4);
+        }
+        if !c.missing.is_empty() {
+            d.para(
+                &format!("• V tabuľkách chýba: {}", c.missing.join(", ")),
+                2.4,
+            );
+        }
     }
 }
 

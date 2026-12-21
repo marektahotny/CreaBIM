@@ -7,6 +7,7 @@
 pub mod annotation;
 pub mod assembly;
 pub mod autovalves;
+pub mod baseplate;
 pub mod boardbox;
 pub mod catalogue;
 pub mod ceilinggrid;
