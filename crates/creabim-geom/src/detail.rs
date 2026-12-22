@@ -89,6 +89,7 @@ pub fn fill_items(
         FillBack::None => None,
         FillBack::White => Some([1.0; 3]),
         FillBack::Colour => Some(rgb),
+        FillBack::Own(c) => Some(c.map(|v| v as f32 / 255.0)),
     };
     // picked by a click inside, whatever is drawn
     out.push(PlanItem::Room {

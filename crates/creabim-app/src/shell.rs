@@ -2,6 +2,7 @@
 //! and what the user's clicks there do. Menus are built as data here, so
 //! the classic egui menu bar draws the same items.
 
+use super::redrawui::Redraw;
 use super::*;
 use crate::theme::Theme;
 use crate::ui_model::{self, Item};
@@ -328,6 +329,22 @@ fn schedule_icon(c: ScheduleCategory) -> &'static str {
 }
 
 /// The New schedule submenu, one entry a category.
+/// An element redrawn by hand in the view in front, or its own lines
+/// again.
+fn redraw_item(what: Redraw) -> Item {
+    match what {
+        Redraw::Picked => Item::new("redraw.picked", "Use the picked lines")
+            .icon("pencil")
+            .hint("The drafted lines and fills selected with it are drawn instead of its own lines, in this view alone."),
+        Redraw::Back => Item::new("redraw.back", "Original lines")
+            .icon("undo-2")
+            .hint("Deletes the drawing by hand; the element is drawn by its own lines again."),
+        _ => Item::new("redraw.start", "Redraw by hand")
+            .icon("pencil")
+            .hint("Its lines and fills in this view become drafted ones: change, move or delete them and draw more. The model, the schedules and the other views stay as they are."),
+    }
+}
+
 fn schedule_items() -> Vec<Item> {
     ScheduleCategory::ALL
         .iter()
@@ -1204,6 +1221,9 @@ impl CreaBimApp {
                                 .hint("Each line is the front edge of a step, in any order; the stair climbs from the end the first line picked is nearer to and takes the lines' place"),
                         );
                     }
+                    for what in self.redraw_offers() {
+                        items.push(redraw_item(what));
+                    }
                     items.push(Item::new("split", "Split…").icon("split").hint(
                         "Cut it along a guide, a line or two points you click; keep the side you click",
                     ));
@@ -1608,6 +1628,9 @@ impl CreaBimApp {
                             .icon("stair")
                             .hint("Each line is the front edge of a step, in any order; the stair climbs from the end the first line picked is nearer to and takes the lines' place"),
                     );
+                }
+                for what in self.redraw_offers() {
+                    items.push(redraw_item(what));
                 }
                 items.push(
                     Item::new("split", "Split…")
@@ -2788,6 +2811,9 @@ impl CreaBimApp {
             }
             "split" => self.start_split(),
             "stair.lines" => self.stair_from_lines(),
+            "redraw.start" => self.redraw_selected(Redraw::Start),
+            "redraw.picked" => self.redraw_selected(Redraw::Picked),
+            "redraw.back" => self.redraw_selected(Redraw::Back),
             "frame" => self.frame_pane(false),
             "nav.fitsel" => self.frame_selection(),
             "sched.csv" => self.schedule_export = Some("csv".into()),

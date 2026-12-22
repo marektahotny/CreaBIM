@@ -40,7 +40,7 @@ impl CreaBimApp {
                     opt(
                         format!("fill.back:{i}"),
                         b.label(),
-                        f.back == *b,
+                        f.back.same(*b),
                         "What is under the hatch: nothing (what is drawn under the fill shows through), white paper, or the material's colour",
                     )
                 })

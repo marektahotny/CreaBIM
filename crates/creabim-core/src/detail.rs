@@ -72,16 +72,29 @@ pub enum FillBack {
     White,
     /// The material's own colour, covering what is under it.
     Colour,
+    /// A colour of the fill's own (sRGB), covering what is under it.
+    Own([u8; 3]),
 }
 
 impl FillBack {
-    pub const ALL: [FillBack; 3] = [FillBack::None, FillBack::White, FillBack::Colour];
+    pub const ALL: [FillBack; 4] = [
+        FillBack::None,
+        FillBack::White,
+        FillBack::Colour,
+        FillBack::Own([200, 200, 200]),
+    ];
+
+    /// Is it the same kind of background, whatever the colour?
+    pub fn same(self, other: FillBack) -> bool {
+        std::mem::discriminant(&self) == std::mem::discriminant(&other)
+    }
 
     pub fn label(self) -> &'static str {
         match self {
             FillBack::None => "See-through",
             FillBack::White => "White",
             FillBack::Colour => "Material colour",
+            FillBack::Own(_) => "Own colour",
         }
     }
 }
@@ -375,6 +388,115 @@ pub struct DetailItem {
     /// the side of the line it was clicked on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub flip: bool,
+    /// It stands for a model element's own lines in its view
+    /// ([`Redrawn`]); none for ordinary drafting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<Redrawn>,
+}
+
+/// What a drafted piece redraws (George 2026-12-21: in one view an
+/// element's lines replaced by a drawing of one's own, the model as it
+/// is). While its view draws any piece of an element, the element's own
+/// lines and fills are left out of that view; with the last piece gone
+/// they are back.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Redrawn {
+    pub element: ElementId,
+    /// The element's own lines in the view as they were when it was
+    /// redrawn, to tell when the model has moved on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<LinesGist>,
+    /// Its turn among the element's own lines and fills, which it is drawn
+    /// in place of: what covers what stays as it was. Drawn after them all
+    /// when they are fewer.
+    #[serde(default = "last")]
+    pub turn: u32,
+}
+
+fn last() -> u32 {
+    u32::MAX
+}
+
+/// An element's lines in a drawing, in a few numbers: enough to see that
+/// they changed, whatever pieces they are drawn in.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LinesGist {
+    pub lo: DVec2,
+    pub hi: DVec2,
+    /// Their length together, and the middle of it.
+    pub length: f64,
+    pub middle: DVec2,
+}
+
+impl LinesGist {
+    /// The gist of `segments`; none without any.
+    pub fn of(segments: &[[DVec2; 2]]) -> Option<Self> {
+        let (mut lo, mut hi) = (DVec2::INFINITY, DVec2::NEG_INFINITY);
+        let (mut length, mut middle) = (0.0, DVec2::ZERO);
+        for [a, b] in segments {
+            lo = lo.min(*a).min(*b);
+            hi = hi.max(*a).max(*b);
+            let l = a.distance(*b);
+            length += l;
+            middle += (*a + *b) / 2.0 * l;
+        }
+        (length > 1e-9).then(|| Self {
+            lo,
+            hi,
+            length,
+            middle: middle / length,
+        })
+    }
+
+    /// The same lines, to a couple of millimetres?
+    pub fn same(&self, o: &Self) -> bool {
+        const TOL: f64 = 0.002;
+        self.lo.distance(o.lo) < TOL
+            && self.hi.distance(o.hi) < TOL
+            && self.middle.distance(o.middle) < TOL
+            && (self.length - o.length).abs() < TOL + 0.001 * self.length
+    }
+}
+
+/// The pieces that redraw elements in view `view`: each with what it
+/// redraws.
+pub fn redrawn_in(
+    model: &crate::Model,
+    view: ElementId,
+) -> std::collections::BTreeMap<ElementId, Vec<ElementId>> {
+    let mut out: std::collections::BTreeMap<ElementId, Vec<ElementId>> = Default::default();
+    for e in model.iter() {
+        if let crate::ElementKind::Detail(DetailItem {
+            view: v,
+            of: Some(r),
+            ..
+        }) = &e.kind
+        {
+            if *v == view {
+                out.entry(r.element).or_default().push(e.id);
+            }
+        }
+    }
+    out
+}
+
+/// The views `element` is redrawn in, each with the pieces it is drawn by.
+pub fn redrawn_views(
+    model: &crate::Model,
+    element: ElementId,
+) -> std::collections::BTreeMap<ElementId, Vec<ElementId>> {
+    let mut out: std::collections::BTreeMap<ElementId, Vec<ElementId>> = Default::default();
+    for e in model.iter() {
+        if let crate::ElementKind::Detail(DetailItem {
+            view, of: Some(r), ..
+        }) = &e.kind
+        {
+            if r.element == element {
+                out.entry(*view).or_default().push(e.id);
+            }
+        }
+    }
+    out
 }
 
 /// How a membrane is drawn beside the line it follows (style pack,
@@ -419,6 +541,7 @@ impl DetailItem {
             points,
             width: kind.default_width(),
             flip: false,
+            of: None,
         }
     }
 

@@ -166,6 +166,8 @@ mod railcheckui;
 mod rebarui;
 #[path = "recuperationui.rs"]
 mod recuperationui;
+#[path = "redrawui.rs"]
+mod redrawui;
 #[path = "reportsui.rs"]
 mod reportsui;
 #[path = "reportui.rs"]
@@ -10819,6 +10821,7 @@ crate::props::row(ui, "File names", |ui| {
                 self.visibility_panel(ui, gridvis::VisTarget::View(id), None);
                 self.view_graphics_sections(ui, id);
             } else {
+                self.redraw_rows(ui, &e, true);
                 self.own_display_section(ui, id);
                 self.element_override_section(ui, id);
             }
@@ -10934,6 +10937,7 @@ crate::props::row(ui, "File names", |ui| {
             }
         }
         self.bond_rows(ui, &e);
+        self.redraw_rows(ui, &e, false);
         self.free_rows(ui, &e);
         self.pipe_fittings(ui, &e);
         // a free form's shape is its body's: the sizes it had are only shown

@@ -3078,7 +3078,11 @@ pub fn annotations(model: &Model, view_id: ElementId, view: &View) -> Vec<PlanIt
                 let mm = view.scale / 1000.0;
                 if let creabim_core::DetailKind::Fill(f) = &d.kind {
                     let m = crate::detail::fill_material(model, f);
-                    out.extend(crate::detail::fill_items(e.id, d, f, m, mm));
+                    let mut items = crate::detail::fill_items(e.id, d, f, m, mm);
+                    if crate::redraw::follows_style(d) {
+                        crate::redraw::as_cut(&mut items, m);
+                    }
+                    out.append(&mut items);
                 } else {
                     let look = creabim_core::styles::active_pack(model).membranes;
                     out.extend(crate::detail::detail_items(e.id, d, mm, look));
