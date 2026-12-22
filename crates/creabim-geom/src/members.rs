@@ -956,24 +956,6 @@ pub fn flight_profile(risers: u32, riser: f64, tread: f64, waist: f64) -> Vec<DV
     p
 }
 
-/// A ramp's side profile, counter-clockwise in (along, up): its sloping
-/// top from its foot to `rise` over `len`, the underside `waist` under
-/// it, cut flat at its base.
-pub fn ramp_profile(len: f64, rise: f64, waist: f64) -> Vec<DVec2> {
-    let slope = rise / len.max(1e-9);
-    let wv = waist * (1.0 + slope * slope).sqrt();
-    let u0 = wv / slope.max(1e-9);
-    if u0 >= len - 1e-9 || rise <= wv {
-        return vec![DVec2::ZERO, DVec2::new(len, 0.0), DVec2::new(len, rise)];
-    }
-    vec![
-        DVec2::ZERO,
-        DVec2::new(u0, 0.0),
-        DVec2::new(len, rise - wv),
-        DVec2::new(len, rise),
-    ]
-}
-
 /// Solid steps for every flight, and the landing between them.
 pub fn stair_mesh(s: &Stair, base: f64, rise: f64) -> TriMesh {
     let mut p = stair_parts(s, base, rise);
@@ -1096,8 +1078,11 @@ pub fn stair_parts(s: &Stair, base: f64, rise: f64) -> StairParts {
     for f in &lay.flights {
         let origin = f.start.extend(base + f.z0);
         if let Some(len) = f.length {
-            let prof = ramp_profile(len, r, s.waist);
-            extrude_profile(&mut p.carrier, &prof, origin, f.dir, s.width);
+            let (slab, finish) = s.ramp_profiles(len, r, f.z0);
+            extrude_profile(&mut p.carrier, &slab, origin, f.dir, s.width);
+            if s.ramp_finish_t() > 0.0 {
+                extrude_profile(&mut p.treads, &finish, origin, f.dir, s.width);
+            }
             continue;
         }
         let n = f.risers.max(1);
@@ -1159,7 +1144,19 @@ pub fn stair_parts(s: &Stair, base: f64, rise: f64) -> StairParts {
             }
         }
     }
-    if let Some((outline, z)) = &lay.landing {
+    for (outline, z) in &lay.landings {
+        if let Some(slope) = s.ramp_slope() {
+            let ft = s.ramp_finish_t().min(*z);
+            p.carrier.append(&slab_mesh(
+                outline,
+                base + z - ft,
+                s.ramp_landing_t(slope, *z),
+            ));
+            if ft > 0.0 {
+                p.treads.append(&slab_mesh(outline, base + z, ft));
+            }
+            continue;
+        }
         let th = s.waist.max(r);
         let top = base + z - tt;
         p.carrier
@@ -1860,46 +1857,8 @@ fn stair_plan(items: &mut Vec<PlanItem>, e: &Element, s: &Stair, rise: f64, cut:
             b,
         });
     };
-    if let (Some(slope), Some(f)) = (s.ramp, lay.flights.first()) {
-        // a ramp: its ends and sides, broken where the cut plane meets
-        // its top, the walking line up and its slope written on it
-        let side = f.dir.perp() * s.width / 2.0;
-        let at = |u: f64| f.start + f.dir * u;
-        let run = f.run(s.tread);
-        let split = if slope > 1e-9 {
-            (cut / slope).clamp(0.0, run)
-        } else {
-            run
-        };
-        let past = if split < run - 1e-9 {
-            above
-        } else {
-            Pen::Projection
-        };
-        line(items, Pen::Projection, at(0.0) - side, at(0.0) + side);
-        line(items, past, at(run) - side, at(run) + side);
-        for sd in [-side, side] {
-            if split > 1e-9 {
-                line(items, Pen::Projection, at(0.0) + sd, at(split) + sd);
-            }
-            if run - split > 1e-9 {
-                line(items, above, at(split) + sd, at(run) + sd);
-            }
-        }
-        if split < run - 1e-9 {
-            let (a, b) = crate::stairmarks::cut_line(at(split), f.dir, s.width);
-            line(items, Pen::Symbol, a, b);
-        }
-        line(items, Pen::Symbol, at(0.0), at(run));
-        let (end, back, wing) = (at(run), -f.dir * 0.25, f.dir.perp() * 0.12);
-        line(items, Pen::Symbol, end, end + back + wing);
-        line(items, Pen::Symbol, end, end + back - wing);
-        items.push(PlanItem::Label {
-            id: e.id,
-            at: at(run / 2.0) + f.dir.perp() * 0.15,
-            text: format!("{} %", (slope * 1000.0).round() / 10.0).replace('.', ","),
-        });
-        return;
+    if let Some(slope) = s.ramp_slope() {
+        return ramp_plan(items, e, s, &lay, slope, cut);
     }
     let mut broken = false;
     for f in &lay.flights {
@@ -1937,7 +1896,7 @@ fn stair_plan(items: &mut Vec<PlanItem>, e: &Element, s: &Stair, rise: f64, cut:
             broken = true;
         }
     }
-    if let Some((outline, z)) = &lay.landing {
+    for (outline, z) in &lay.landings {
         let pen = if broken || *z > cut {
             above
         } else {
@@ -1986,6 +1945,163 @@ fn stair_plan(items: &mut Vec<PlanItem>, e: &Element, s: &Stair, rise: f64, cut:
     crate::stairmarks::marks(items, e, &walk, &flights, r, s.tread, first);
 }
 
+/// A ramp in plan: its ends, sides and landings, broken where the cut
+/// plane meets its top, the walking line up and the slope written on each
+/// flight.
+fn ramp_plan(
+    items: &mut Vec<PlanItem>,
+    e: &Element,
+    s: &Stair,
+    lay: &creabim_core::members::StairLayout,
+    slope: f64,
+    cut: f64,
+) {
+    let above = Pen::StairAbove { hidden: false };
+    let line = |items: &mut Vec<PlanItem>, pen, a, b| {
+        items.push(PlanItem::Line {
+            id: e.id,
+            pen,
+            a,
+            b,
+        });
+    };
+    let mut broken = false;
+    for f in &lay.flights {
+        let side = f.dir.perp() * s.width / 2.0;
+        let at = |u: f64| f.start + f.dir * u;
+        let run = f.run(s.tread);
+        let split = ((cut - f.z0) / slope).clamp(0.0, run);
+        let pen = |low: bool| if low { Pen::Projection } else { above };
+        line(items, pen(!broken), at(0.0) - side, at(0.0) + side);
+        line(
+            items,
+            pen(split >= run - 1e-9),
+            at(run) - side,
+            at(run) + side,
+        );
+        for sd in [-side, side] {
+            if split > 1e-9 {
+                line(items, Pen::Projection, at(0.0) + sd, at(split) + sd);
+            }
+            if run - split > 1e-9 {
+                line(items, above, at(split) + sd, at(run) + sd);
+            }
+        }
+        if split < run - 1e-9 && !broken {
+            let (a, b) = crate::stairmarks::cut_line(at(split), f.dir, s.width);
+            line(items, Pen::Symbol, a, b);
+            broken = true;
+        }
+        items.push(PlanItem::Label {
+            id: e.id,
+            // written level: clear of the line of a flight across the sheet
+            at: at(run / 2.0) + f.dir.perp() * (0.15 + 0.2 * f.dir.y.abs()),
+            text: format!("{} %", (slope * 1000.0).round() / 10.0).replace('.', ","),
+        });
+    }
+    for (outline, z) in &lay.landings {
+        // the edges its flights end on are drawn with them
+        let n = outline.len();
+        for i in 0..n {
+            let (a, b) = (outline[i], outline[(i + 1) % n]);
+            let pen = if *z > cut { above } else { Pen::Projection };
+            for (p, q) in clear_of_flights(a, b, s, lay) {
+                line(items, pen, p, q);
+            }
+        }
+    }
+    let walk = ramp_walk(s, lay);
+    for w in walk.windows(2) {
+        line(items, Pen::Symbol, w[0].0, w[1].0);
+    }
+    if let (Some(&(end, _)), Some(f)) = (walk.last(), lay.flights.last()) {
+        let (back, wing) = (-f.dir * 0.25, f.dir.perp() * 0.12);
+        line(items, Pen::Symbol, end, end + back + wing);
+        line(items, Pen::Symbol, end, end + back - wing);
+    }
+}
+
+/// The parts of a landing's edge `a` → `b` that no flight's end lies on.
+fn clear_of_flights(
+    a: DVec2,
+    b: DVec2,
+    s: &Stair,
+    lay: &creabim_core::members::StairLayout,
+) -> Vec<(DVec2, DVec2)> {
+    let len = a.distance(b);
+    let d = (b - a).normalize_or_zero();
+    let mut free: Vec<(f64, f64)> = vec![(0.0, len)];
+    for f in &lay.flights {
+        for p in [f.start, f.end(s.tread)] {
+            if f.dir.dot(d).abs() > 1e-6 || (p - a).perp_dot(d).abs() > 1e-6 {
+                continue;
+            }
+            let u = (p - a).dot(d);
+            let (lo, hi) = (u - s.width / 2.0, u + s.width / 2.0);
+            free = free
+                .into_iter()
+                .flat_map(|(x, y)| [(x, y.min(lo)), (x.max(hi), y)])
+                .filter(|(x, y)| y - x > 1e-6)
+                .collect();
+        }
+    }
+    free.into_iter()
+        .map(|(x, y)| (a + d * x, a + d * y))
+        .collect()
+}
+
+/// A ramp's walking line, up its middle and across its landings, with its
+/// height over the ramp's foot.
+fn ramp_walk(s: &Stair, lay: &creabim_core::members::StairLayout) -> Vec<(DVec2, f64)> {
+    let mut walk: Vec<(DVec2, f64)> = Vec::new();
+    for (k, f) in lay.flights.iter().enumerate() {
+        if let Some(f0) = k.checked_sub(1).map(|i| lay.flights[i]) {
+            let end = f0.end(s.tread);
+            let turn = f0.dir.dot(f.dir);
+            if turn < -0.5 {
+                // back and forth: across the middle of the landing
+                let deep = s.ramp_plan.map_or(s.width, |p| p.landing);
+                walk.push((end + f0.dir * deep / 2.0, f.z0));
+                walk.push((f.start + f0.dir * deep / 2.0, f.z0));
+            } else if turn < 0.5 {
+                walk.push((end + f0.dir * s.width / 2.0, f.z0));
+            }
+        }
+        walk.push((f.start, f.z0));
+        walk.push((f.end(s.tread), f.z0 + lay.riser));
+    }
+    walk.dedup_by(|a, b| a.0.distance(b.0) < 1e-9);
+    walk
+}
+
+/// A whole ramp from above (see [`stair_lines`]).
+fn ramp_lines(
+    s: &Stair,
+    lay: &creabim_core::members::StairLayout,
+    line: &mut dyn FnMut(Pen, DVec2, DVec2, f64),
+) {
+    for f in &lay.flights {
+        let side = f.dir.perp() * s.width / 2.0;
+        let (a, b, top) = (f.start, f.end(s.tread), f.z0 + lay.riser);
+        line(Pen::Projection, a - side, a + side, f.z0);
+        line(Pen::Projection, b - side, b + side, top);
+        for sd in [-side, side] {
+            line(Pen::Projection, a + sd, b + sd, top);
+        }
+    }
+    for (outline, z) in &lay.landings {
+        let n = outline.len();
+        for i in 0..n {
+            for (p, q) in clear_of_flights(outline[i], outline[(i + 1) % n], s, lay) {
+                line(Pen::Projection, p, q, *z);
+            }
+        }
+    }
+    for w in ramp_walk(s, lay).windows(2) {
+        line(Pen::Symbol, w[0].0, w[1].0, w[1].1);
+    }
+}
+
 /// A whole stair seen from above, as the floor over it sees it through
 /// its well: `line(pen, a, b, z)` takes each tread edge, side and landing
 /// edge in projection and the walking line with its arrow, `z` being how
@@ -1996,16 +2112,8 @@ pub fn stair_lines(s: &Stair, rise: f64, line: &mut dyn FnMut(Pen, DVec2, DVec2,
     }
     let lay = s.layout(rise);
     let r = lay.riser;
-    if let (Some(_), Some(f)) = (s.ramp, lay.flights.first()) {
-        let side = f.dir.perp() * s.width / 2.0;
-        let (a, b) = (f.start, f.end(s.tread));
-        line(Pen::Projection, a - side, a + side, 0.0);
-        line(Pen::Projection, b - side, b + side, rise);
-        for sd in [-side, side] {
-            line(Pen::Projection, a + sd, b + sd, rise);
-        }
-        line(Pen::Symbol, a, b, rise);
-        return;
+    if s.ramp.is_some() {
+        return ramp_lines(s, &lay, line);
     }
     for f in &lay.flights {
         let side = f.dir.perp() * s.width / 2.0;
@@ -2025,7 +2133,7 @@ pub fn stair_lines(s: &Stair, rise: f64, line: &mut dyn FnMut(Pen, DVec2, DVec2,
             line(Pen::Projection, at(0.0) + sd, at(run) + sd, top);
         }
     }
-    if let Some((outline, z)) = &lay.landing {
+    for (outline, z) in &lay.landings {
         let n = outline.len();
         for i in 0..n {
             line(Pen::Projection, outline[i], outline[(i + 1) % n], *z);
@@ -2524,6 +2632,42 @@ mod tests {
         assert!((mesh.volume() - 5.0 * 0.2 * 0.4).abs() < 1e-5);
         let (lo, hi) = mesh.bounds().unwrap();
         assert!((hi.z - 3.0).abs() < 1e-5 && (lo.z - 2.6).abs() < 1e-5);
+    }
+
+    /// What the take-off counts is what is drawn, whatever the ramp's shape.
+    #[test]
+    fn a_ramps_mesh_is_its_take_off() {
+        use creabim_core::ramp::RampShape;
+        let (_, l) = model();
+        for (shape, solid) in RampShape::ALL
+            .into_iter()
+            .flat_map(|k| [(k, false), (k, true)])
+        {
+            let mut s = Stair::new_ramp(l, DVec2::new(1.0, 2.0), 30.0);
+            let p = s.ramp_plan.as_mut().unwrap();
+            (p.shape, p.solid) = (shape, solid);
+            s.tread_finish = Some(creabim_core::members::StepFinish {
+                material: None,
+                thickness: 0.03,
+            });
+            let parts = stair_parts(&s, 0.0, 2.0);
+            let (_, plan, concrete) = s.ramp_quantities(2.0);
+            let got = parts.carrier.volume();
+            assert!(
+                (got - concrete).abs() < 1e-3 * concrete,
+                "{shape:?} {got} {concrete}"
+            );
+            // the finish runs out where the ramp starts
+            let k = s.ramp.unwrap();
+            let finish = plan * 0.03 - 0.03 * 0.03 / k / 2.0 * s.width;
+            let got = parts.treads.volume();
+            assert!(
+                (got - finish).abs() < 1e-3 * finish,
+                "{shape:?} {got} {finish}"
+            );
+            let (lo, hi) = parts.carrier.bounds().unwrap();
+            assert!(lo.z > -1e-6 && (hi.z - 1.97).abs() < 1e-5);
+        }
     }
 
     #[test]

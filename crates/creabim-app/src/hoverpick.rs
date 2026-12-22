@@ -174,6 +174,7 @@ pub fn kind_of(model: &Model, id: ElementId) -> &'static str {
         return "Gone";
     };
     match &e.kind {
+        ElementKind::Stair(s) if s.ramp.is_some() => "Ramp",
         ElementKind::Opening(o) => match o.kind {
             creabim_core::OpeningKind::Door => "Door",
             creabim_core::OpeningKind::Window => "Window",

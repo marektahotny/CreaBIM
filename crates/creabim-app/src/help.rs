@@ -395,6 +395,7 @@ pub fn tool_page(t: Tool) -> &'static str {
         Tool::Grid => "grids",
         Tool::Column | Tool::Beam => "columns-beams",
         Tool::Roof => "roofs",
+        Tool::Ramp => "stairs-railings#ramps",
         Tool::Stair | Tool::Railing => "stairs-railings",
         Tool::Lift => "elevators",
         Tool::Escalator => "escalators",

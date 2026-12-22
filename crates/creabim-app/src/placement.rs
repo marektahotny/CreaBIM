@@ -238,7 +238,9 @@ pub fn tool_options(
             }
             v
         }
-        Tool::Stair => {
+        // one drawn down from a porch has its own height
+        Tool::Ramp if state.members.ramp.from_top.is_some() => vec![],
+        Tool::Stair | Tool::Ramp => {
             let top = p.stair_top.unwrap_or(storey);
             vec![
                 num("stair_base", "Base offset", p.stair_base, "How far above the floor of the level new stairs start"),

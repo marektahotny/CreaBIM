@@ -392,7 +392,7 @@ impl Stair {
             risers: n,
             riser: sp.riser,
             flights: vec![first, last],
-            landing: None,
+            landings: vec![],
         }
     }
 

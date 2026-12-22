@@ -5859,6 +5859,7 @@ impl CreaBimApp {
                         | Tool::Stair
                         | Tool::Lift
                         | Tool::Escalator
+                        | Tool::Ramp
                         | Tool::Railing
                         | Tool::Footing
                         | Tool::Gutter
@@ -8357,12 +8358,15 @@ impl CreaBimApp {
         use creabim_core::members::StepFinish;
         let mut label = "";
         let usage = creabim_core::library::MaterialUse::Any;
-        let concrete = st.carrier.is_concrete();
+        let ramp = st.ramp.is_some();
+        let concrete = ramp || st.carrier.is_concrete();
         for tread in [true, false] {
-            if !tread && !st.risers_closed {
+            if !tread && (ramp || !st.risers_closed) {
                 continue;
             }
-            let (what, cap) = if tread {
+            let (what, cap) = if ramp {
+                ("Ramp finish", "Ramp finish")
+            } else if tread {
                 ("Tread", "Tread finish")
             } else {
                 ("Riser board", "Riser finish")
@@ -13808,7 +13812,7 @@ crate::props::row(ui, "File names", |ui| {
                     }
                     // a stair's tread and riser finishes (George 2026-11-24)
                     if let ElementKind::Stair(st) = k {
-                        if st.ramp.is_none() {
+                        if st.ramp.is_none() || st.ramp_plan.is_some() {
                             let l = self.stair_finish_fields(ui, st);
                             if !l.is_empty() {
                                 label = l;
@@ -17061,6 +17065,7 @@ pub(crate) fn kind_word(k: &ElementKind) -> &'static str {
         ElementKind::Column(_) => "column",
         ElementKind::Beam(_) => "beam",
         ElementKind::Roof(_) => "roof",
+        ElementKind::Stair(s) if s.ramp.is_some() => "ramp",
         ElementKind::Stair(_) => "stair",
         ElementKind::Lift(_) => "elevator",
         ElementKind::Escalator(_) => "escalator",

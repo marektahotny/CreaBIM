@@ -1222,6 +1222,10 @@ pub struct Stair {
     /// same rise in one sloping flight; risers and treads don't apply.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ramp: Option<f64>,
+    /// How a ramp lies in plan, its flights and landings; none: one
+    /// straight flight, as older ramps are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ramp_plan: Option<crate::ramp::RampPlan>,
     /// What carries the steps: a cast concrete flight, or stringers
     /// with boards on them (George 2026-11-24).
     #[serde(default, skip_serializing_if = "StairCarrier::is_concrete")]
@@ -1602,8 +1606,8 @@ pub struct StairLayout {
     pub risers: u32,
     pub riser: f64,
     pub flights: Vec<Flight>,
-    /// The landing's outline in plan and its height above the base.
-    pub landing: Option<(Vec<DVec2>, f64)>,
+    /// The landings' outlines in plan and their heights above the base.
+    pub landings: Vec<(Vec<DVec2>, f64)>,
 }
 
 impl Stair {
@@ -1621,6 +1625,7 @@ impl Stair {
             landing: None,
             material: None,
             ramp: None,
+            ramp_plan: None,
             carrier: StairCarrier::Concrete,
             stringer: None,
             tread_finish: None,
@@ -1715,6 +1720,7 @@ impl Stair {
         Self {
             width: 1.2,
             ramp: Some(RAMP_SLOPE),
+            ramp_plan: Some(Default::default()),
             ..Self::new(level, start, direction)
         }
     }
@@ -1737,20 +1743,8 @@ impl Stair {
 
     /// The flights and landing for a rise of `rise`.
     pub fn layout(&self, rise: f64) -> StairLayout {
-        if let Some(slope) = self.ramp.filter(|s| *s > 1e-6) {
-            // one sloping flight, as long as the slope needs
-            return StairLayout {
-                risers: 1,
-                riser: rise,
-                flights: vec![Flight {
-                    start: self.start,
-                    dir: self.dir(),
-                    risers: 1,
-                    z0: 0.0,
-                    length: Some(rise / slope),
-                }],
-                landing: None,
-            };
+        if let Some(slope) = self.ramp_slope() {
+            return self.ramp_layout(rise, slope);
         }
         if self.by_steps() {
             return self.step_layout(rise);
@@ -1777,7 +1771,7 @@ impl Stair {
                 risers: n,
                 riser: r,
                 flights: vec![first],
-                landing: None,
+                landings: vec![],
             };
         };
         let f1 = Flight {
@@ -1830,7 +1824,7 @@ impl Stair {
             risers: n,
             riser: r,
             flights: vec![f1, f2],
-            landing: Some((landing, l.after as f64 * r)),
+            landings: vec![(landing, l.after as f64 * r)],
         }
     }
 
@@ -1851,6 +1845,22 @@ impl Stair {
             let a = (f.start + s).extend(f.z0 + a0);
             let b = (f.end(self.tread) + s).extend(f.z0 + f.risers as f64 * r);
             let n = lay.risers;
+            if self.ramp.is_some() && k > 0 {
+                let f0 = lay.flights[k - 1];
+                let to = (f.start - f0.end(0.0)).dot(f0.dir.perp());
+                let turned = f0.dir.dot(f.dir) < 0.5;
+                if let (true, Some(&last)) = (turned && (to > 0.0) != left, out.last()) {
+                    // round the far corners of the landing
+                    let ahead = f0.dir * (self.ramp_turn_depth() - inset);
+                    out.push(last + ahead.extend(0.0));
+                    if f0.dir.dot(f.dir) < -0.5 {
+                        out.push(a.truncate().extend(f.z0) + ahead.extend(0.0));
+                    }
+                }
+                out.push(a);
+                out.push(b);
+                continue;
+            }
             let turned = matches!(self.form(), StairShape::L | StairShape::U);
             let outer = turned && self.turn(n).1 != left;
             if let (1, true, Some(&last)) = (k, outer, out.last()) {
@@ -2597,6 +2607,14 @@ pub fn validate(kind: &ElementKind) -> Result<(), String> {
             positive(s.waist, "stair waist")?;
             finite(s.base_offset, "stair base offset")?;
             finite(s.direction, "stair direction")?;
+            if let Some(r) = s.ramp {
+                positive(r, "ramp slope")?;
+            }
+            if let Some(p) = &s.ramp_plan {
+                positive(p.max_run, "longest ramp flight")?;
+                positive(p.landing, "ramp landing length")?;
+                finite(p.gap, "gap between ramp flights")?;
+            }
             if let Some(h) = s.height {
                 positive(h, "stair rise")?;
             }
@@ -2812,6 +2830,11 @@ pub fn transform(model: &Model, kind: &mut ElementKind, t: &Xform) -> Option<()>
                     l.left = !l.left;
                 }
             }
+            if let (Xform::Stretch { factor, .. }, Some(p)) = (t, s.ramp_plan.as_mut()) {
+                if factor.x * factor.y < 0.0 {
+                    p.left = !p.left;
+                }
+            }
             if let (Xform::Stretch { factor, .. }, Some(d)) = (t, s.drawn.as_mut()) {
                 if factor.x * factor.y < 0.0 {
                     d.mirror();
@@ -3020,7 +3043,11 @@ pub fn grips(model: &Model, e: &Element) -> Vec<Grip> {
                 how: GripMove::Along(f.dir.perp()),
             });
             // the end of the last flight sets the tread depth
-            let last = lay.flights.last().copied().unwrap_or(f);
+            // (a ramp's its slope; one that turns by its first flight)
+            let last = match s.ramp_plan {
+                Some(p) if s.ramp.is_some() && p.shape.turns() => f,
+                _ => lay.flights.last().copied().unwrap_or(f),
+            };
             out.push(Grip {
                 at: last
                     .end(s.tread)
@@ -3386,6 +3413,12 @@ pub fn drag_grip(
                 s.width = round(w, step / 5.0).max(0.5);
                 crate::staircheck::keep_to_norm(model, s, crate::staircheck::Fit::Width);
             }
+            _ if s.ramp.is_some() => {
+                if let GripMove::Along(dir) = g.how {
+                    let rise = s.rise(model);
+                    s.ramp_stretch(rise, round(d.truncate().dot(dir), step));
+                }
+            }
             _ => {
                 let rise = s.rise(model);
                 let lay = s.layout(rise);
@@ -3483,6 +3516,14 @@ pub fn readout(model: &Model, e: &Element) -> Option<String> {
         ElementKind::Stair(s) => {
             let rise = s.rise(model);
             let lay = s.layout(rise);
+            if let Some(slope) = s.ramp_slope() {
+                return Some(format!(
+                    "slope {:.2} %, length {:.2} m, width {:.2} m",
+                    slope * 100.0,
+                    s.ramp_quantities(rise).0,
+                    s.width
+                ));
+            }
             format!(
                 "{} risers of {:.0} mm, treads {:.0} mm, width {:.2} m",
                 lay.risers,

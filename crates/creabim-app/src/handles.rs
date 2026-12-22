@@ -2427,6 +2427,11 @@ pub fn readout(changed: &[Element]) -> String {
             r.pitch,
             crate::units::area(r.plan_area())
         ),
+        Some(ElementKind::Stair(s)) if s.ramp.is_some() => format!(
+            "width {}, slope {} %",
+            crate::units::len(s.width),
+            crate::i18n::num(s.ramp.unwrap_or_default() * 100.0, 2)
+        ),
         Some(ElementKind::Stair(s)) => {
             format!(
                 "width {}, treads {}",

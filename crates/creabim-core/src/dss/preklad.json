@@ -549,6 +549,11 @@
    "nazov": "rameno schodiska"
   },
   {
+   "kod": "XSD001",
+   "skupina": "K",
+   "nazov": "rameno šikmej rampy"
+  },
+  {
    "kod": "XTB001",
    "skupina": "K",
    "nazov": "šachta"

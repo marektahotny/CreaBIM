@@ -53,6 +53,7 @@ mod plotpick;
 mod printing;
 mod props;
 mod pumpui;
+mod rampui;
 mod refscale;
 mod render3d;
 mod roofwindowui;

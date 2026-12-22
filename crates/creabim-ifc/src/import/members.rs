@@ -1,4 +1,4 @@
-//! Columns, beams, roofs, stairs and railings. Those CreaBIM wrote carry
+//! Columns, beams, roofs, stairs, ramps and railings. Those CreaBIM wrote carry
 //! their own definition in a property set and come back exactly; columns
 //! and beams from other tools become native when their body is a straight
 //! prism (an upright one with a rectangular or round section for a column,
@@ -25,6 +25,7 @@ impl Importer<'_> {
             BEAMS,
             &["IFCROOF"],
             &["IFCSTAIR"],
+            &["IFCRAMP"],
             &["IFCRAILING"],
             &["IFCTRANSPORTELEMENT"],
         ];
@@ -73,6 +74,7 @@ impl Importer<'_> {
             ElementKind::Column(_) => "Column",
             ElementKind::Beam(_) => "Beam",
             ElementKind::Roof(_) => "Roof",
+            ElementKind::Stair(s) if s.ramp.is_some() => "Ramp",
             ElementKind::Stair(_) => "Stair",
             ElementKind::Lift(_) => "Elevator",
             ElementKind::Escalator(_) => "Escalator",
