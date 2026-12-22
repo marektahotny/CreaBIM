@@ -19,6 +19,7 @@ pub mod cropbox;
 pub mod csg;
 pub mod curtain;
 pub mod detail;
+pub mod display;
 pub mod divide;
 pub mod document;
 pub mod dormer;

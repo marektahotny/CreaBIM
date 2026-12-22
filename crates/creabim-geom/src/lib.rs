@@ -108,6 +108,7 @@ pub mod slice;
 pub mod soffit;
 pub mod stairmarks;
 pub mod stairsteps;
+pub mod statedraw;
 pub mod statics;
 pub mod steelreport;
 pub mod structural;

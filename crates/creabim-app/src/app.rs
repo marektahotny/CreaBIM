@@ -66,6 +66,8 @@ mod coolingui;
 mod cropui;
 #[path = "disciplines.rs"]
 mod disciplines;
+#[path = "displayui.rs"]
+mod displayui;
 #[path = "divideui.rs"]
 mod divideui;
 #[path = "drafting.rs"]
@@ -10782,6 +10784,7 @@ crate::props::row(ui, "File names", |ui| {
                 self.visibility_panel(ui, gridvis::VisTarget::View(id), None);
                 self.view_graphics_sections(ui, id);
             } else {
+                self.own_display_section(ui, id);
                 self.element_override_section(ui, id);
             }
             return;

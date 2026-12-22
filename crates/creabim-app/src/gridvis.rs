@@ -185,7 +185,9 @@ impl CreaBimApp {
     /// Elements the 3D view leaves out by its settings, and the guides
     /// when they are hidden everywhere.
     pub(super) fn hidden_in_3d(&self) -> HashSet<ElementId> {
-        let mut out = self.vis3d.hidden_set(self.doc.model());
+        // with what elements are set to show and hide in 3D by themselves
+        let own = creabim_core::display::own(self.doc.model(), None);
+        let mut out = self.vis3d.hidden_set_with(self.doc.model(), &own);
         if self.shell.settings.guides_hidden {
             out.extend(guide_ids(self.doc.model()));
         }

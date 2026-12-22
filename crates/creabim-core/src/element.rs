@@ -43,6 +43,11 @@ pub struct Element {
     /// values still change (see [`crate::lock`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub locked: bool,
+    /// How it is drawn where the drawings' own rules do not suit it, in
+    /// one kind of drawing or in all; a type's holds for all of the type
+    /// (see [`crate::display`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub display: Vec<crate::display::DisplayRule>,
 }
 
 /// An object in another file that an element mirrors.
@@ -69,6 +74,7 @@ impl Element {
             mark: None,
             reno: None,
             locked: false,
+            display: vec![],
         }
     }
 

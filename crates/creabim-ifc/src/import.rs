@@ -574,6 +574,7 @@ impl<'a> Importer<'a> {
             let name = Self::name(e, "Type");
             self.type_elems.push(Element {
                 locked: false,
+                display: vec![],
                 mark: None,
                 reno: None,
                 id: eid,
@@ -642,6 +643,7 @@ impl<'a> Importer<'a> {
         });
         self.wall_elems.push(Element {
             locked: false,
+            display: vec![],
             mark: None,
             reno: None,
             source: None,
@@ -669,6 +671,7 @@ impl<'a> Importer<'a> {
         let name = Self::name(e, f.kind.label());
         self.opening_elems.push(Element {
             locked: false,
+            display: vec![],
             mark: None,
             reno: None,
             source: None,
@@ -709,6 +712,7 @@ impl<'a> Importer<'a> {
                 let eid = self.new_id(o);
                 self.opening_elems.push(Element {
                     locked: false,
+                    display: vec![],
                     mark: None,
                     reno: None,
                     source: None,
@@ -906,6 +910,7 @@ impl<'a> Importer<'a> {
             }
             self.level_elems.push(Element {
                 locked: false,
+                display: vec![],
                 mark: None,
                 reno: None,
                 source: None,
@@ -1486,6 +1491,7 @@ impl<'a> Importer<'a> {
         }
         self.wall_elems.push(Element {
             locked: false,
+            display: vec![],
             mark: None,
             reno: None,
             source: None,
@@ -1701,6 +1707,7 @@ impl<'a> Importer<'a> {
         self.slabs.insert(id, self.wall_elems.len());
         self.wall_elems.push(Element {
             locked: false,
+            display: vec![],
             mark: None,
             reno: None,
             source: None,
@@ -1911,6 +1918,7 @@ impl<'a> Importer<'a> {
         };
         self.opening_elems.push(Element {
             locked: false,
+            display: vec![],
             mark: None,
             reno: None,
             source: None,
@@ -1993,6 +2001,7 @@ impl<'a> Importer<'a> {
         let eid = self.new_id(e);
         self.other_elems.push(Element {
             locked: false,
+            display: vec![],
             mark: None,
             reno: None,
             source: None,

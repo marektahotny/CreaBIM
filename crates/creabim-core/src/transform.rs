@@ -896,6 +896,7 @@ pub fn duplicate(model: &Model, id: ElementId) -> Vec<Element> {
     let mut copy = Element::new(format!("{} copy", e.name), e.kind.clone());
     // a copy is of the same type
     copy.of_type = e.of_type.clone();
+    copy.display = e.display.clone();
     if let ElementKind::Grid(g) = &mut copy.kind {
         // a copied grid line follows on in its group
         g.label = crate::grids::next_label(model, g.group, g.start, g.end);
@@ -921,6 +922,7 @@ pub fn duplicate(model: &Model, id: ElementId) -> Vec<Element> {
                     o.host = out[0].id;
                     let mut c = Element::new(h.name.clone(), ElementKind::Opening(o));
                     c.of_type = h.of_type.clone();
+                    c.display = h.display.clone();
                     out.push(c);
                 }
             }

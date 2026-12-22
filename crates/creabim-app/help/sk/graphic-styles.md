@@ -80,6 +80,17 @@ Pohľad môže zmeniť, ako sa v ňom kreslí kategória alebo jeden prvok, nad 
 - Vo *Vlastnostiach* pohľadu v časti *Šablóna a prepísania* pridá *Pridať kategóriu…* prepísanie: *Polotón*, *Bez šrafy*, *Hrúbka*, vzor *Čiary* alebo *Farba*.
 - Pre jeden prvok ho vyberte pri otvorenom pohľade: *V <pohľad>* v jeho *Vlastnostiach* má rovnaké polia, napríklad ohradový múr čiarkovaný len v situácii.
 
+## Vlastné zobrazenie {#own-display}
+
+Keď prvku nevyhovujú pravidlá výkresu, vyberte ho a vo *Vlastnostiach* na karte *Grafika* otvorte *Vlastné zobrazenie*. Prvý riadok povie, či ho otvorený pohľad zobrazuje a čo o tom rozhodlo, napríklad *Skryté: tabuľka druhov výkresov, Situácia*.
+
+- *Platí pre*: tento prvok, všetky prvky jeho typu alebo celá kategória.
+- *Kde*: tento pohľad, všetky výkresy tohto druhu alebo všade.
+- *Zobraziť*: prvok sa dá zobraziť, aj keď je jeho kategória vypnutá. Ak preň pôdorys nemá vlastnú značku, nakreslí sa jeho skutočný obrys; pri nastavení pre viac pohľadov na podlažiach, cez ktoré prechádza.
+- Pre každý stav (rezané, pod rezom viditeľné, pod rezom zakryté, nad rezom): či sa kreslí, hrúbka, druh a farba čiary a výplň.
+
+Rozhoduje prvé, čo je nastavené: prvok, jeho typ, pohľad, šablóna pohľadu, tabuľka druhov výkresov, všeobecné pravidlo kreslenia. *Späť na automatické* nastavenie zruší; každá zmena sa dá vrátiť späť.
+
 ## Hĺbkové efekty {#depth-cues}
 
 V časti *Šablóna a prepísania*:

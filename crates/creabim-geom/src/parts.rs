@@ -951,6 +951,11 @@ pub fn plan_items(model: &Model, e: &Element, cut: f64) -> Vec<PlanItem> {
 /// A part's edges seen from below, flattened and dashed: how something
 /// above the plan cut is drawn.
 fn overhead_outline_creased(item: &SceneItem, out: &mut Vec<PlanItem>, crease: f32) {
+    edges_flat(item, Pen::Hidden, out, crease);
+}
+
+/// A body's edges flattened onto the plan in `pen`, each once.
+pub(crate) fn edges_flat(item: &SceneItem, pen: Pen, out: &mut Vec<PlanItem>, crease: f32) {
     let key = |p: DVec2| ((p.x * 1e3).round() as i64, (p.y * 1e3).round() as i64);
     let mut seen = std::collections::HashSet::new();
     for (a, b) in crate::section::feature_edges_over(item, crease) {
@@ -964,7 +969,7 @@ fn overhead_outline_creased(item: &SceneItem, out: &mut Vec<PlanItem>, crease: f
         }
         out.push(PlanItem::Line {
             id: item.id,
-            pen: Pen::Hidden,
+            pen,
             a,
             b,
         });

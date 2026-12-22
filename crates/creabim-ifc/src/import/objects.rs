@@ -130,6 +130,7 @@ impl Importer<'_> {
             let eid = self.new_id(e);
             self.type_elems.push(Element {
                 locked: false,
+                display: vec![],
                 mark: None,
                 reno: None,
                 id: eid,
@@ -202,6 +203,7 @@ impl Importer<'_> {
             let eid = self.new_id(e);
             self.other_elems.push(Element {
                 locked: false,
+                display: vec![],
                 mark: None,
                 reno: None,
                 id: eid,
