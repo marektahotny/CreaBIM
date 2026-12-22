@@ -1678,6 +1678,7 @@ mod plan_look_tests {
                 ifc_class: creabim_core::parts::PROXY.into(),
                 profile: None,
                 chimney: None,
+                was: None,
             }),
         )
     }

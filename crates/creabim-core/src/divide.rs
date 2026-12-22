@@ -486,6 +486,7 @@ mod tests {
                 ifc_class: "IfcBuildingElementProxy".into(),
                 profile: None,
                 chimney: None,
+                was: None,
             }),
         );
         let id = p.id;

@@ -1759,13 +1759,11 @@ fn part_fields(ui: &mut egui::Ui, model: &Model, p: &mut Part) -> &'static str {
             }
             match path {
                 Path::Wall {
-                    wall,
                     edge,
                     offset,
                     extend,
+                    ..
                 } => {
-                    let name = model.get(*wall).map_or("?", |e| e.name.as_str());
-                    weak(ui, format!("Follows wall {name}."));
                     crate::props::flow(ui, |ui| {
                         ui.label(crate::i18n::t("Along its"));
                         for e in [WallEdge::Top, WallEdge::Base] {

@@ -257,7 +257,13 @@ pub fn railing_depth(model: &Model, r: &Railing) -> f64 {
         }
     }
     let path = r.path_in(model);
-    let mut d: f64 = 0.0;
+    // one detached from a stair keeps the fall over its own rise
+    let mut d: f64 = if r.was.is_some() {
+        let z = |f: fn(f64, f64) -> f64, from| path.iter().map(|p| p.z).fold(from, f);
+        (z(f64::max, f64::MIN) - z(f64::min, f64::MAX)).max(0.0)
+    } else {
+        0.0
+    };
     for w in path.windows(2) {
         let (a, b) = (w[0].truncate(), w[1].truncate());
         let Some(dir) = (b - a).try_normalize() else {

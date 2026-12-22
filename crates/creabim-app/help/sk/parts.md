@@ -29,7 +29,7 @@ CreaBIM nerozhoduje, čím diel je. Komín, ohnisko, atiková krycia lišta, sok
 3. Vo voľbách nástroja nastavte rozmery profilu.
 4. Kliknutím na stenu vediete profil pozdĺž nej. Atiková krycia lišta ide po vrchu steny, sokel po jej spodku. Alebo kliknite na body dráhy kdekoľvek a dokončite opätovným kliknutím na posledný bod.
 
-Ťahanie umiestnené na stene **sleduje stenu**. Keď sa stena posunie, predĺži alebo zmení výšku, ťahanie ide s ňou. Keď sa stena odstráni, odstráni sa aj ťahanie. Vo *Vlastnostiach* môžete prepnúť medzi vrchom a spodkom steny, odsadiť ťahanie od tejto hrany a predĺžiť ho za ktorýkoľvek koniec steny.
+Ťahanie umiestnené na stene **sleduje stenu**. Keď sa stena posunie, predĺži alebo zmení výšku, ťahanie ide s ňou. Keď sa stena odstráni, odstráni sa aj ťahanie. Vo *Vlastnostiach* môžete prepnúť medzi vrchom a spodkom steny, odsadiť ťahanie od tejto hrany a predĺžiť ho za ktorýkoľvek koniec steny. Tlačidlo *Odpútať* mu dá [vlastnú trasu](edit#detach).
 
 **Stupne ako jeden prvok**: zvoľte *Stupne* a kliknite na dva body. Dráha vedie po nábežných hranách a rameno stúpa doľava od smeru kliknutia. *Zrkadliť profil* vo *Vlastnostiach* ho otočí, aby stúpalo opačne.
 

@@ -4774,6 +4774,7 @@ mod tests {
             host: cid,
             side: 0,
             plaster: false,
+            own: false,
         });
         let board = creabim_core::Element::new("Zateplenie", ElementKind::Column(b));
         let bid = board.id;
@@ -5853,6 +5854,14 @@ pub fn dormer_outline(
     id: ElementId,
     d: &creabim_core::dormer::Dormer,
 ) -> Vec<PlanItem> {
+    // detached: the opening it keeps in the main roof
+    if let Some(hole) = &d.own {
+        return vec![PlanItem::Polygon {
+            id,
+            pen: Pen::Working,
+            points: hole.clone(),
+        }];
+    }
     let Some(ElementKind::Roof(r)) = d.parts.roof.and_then(|p| model.get(p)).map(|e| &e.kind)
     else {
         return vec![];

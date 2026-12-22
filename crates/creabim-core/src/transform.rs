@@ -430,7 +430,12 @@ pub fn transformed(model: &Model, e: &Element, t: &Xform) -> Option<Element> {
         }
         // a dormer slides on its roof (it faces down the slope whatever
         // turns it)
-        ElementKind::Dormer(d) => d.at = t.point2(d.at),
+        ElementKind::Dormer(d) => {
+            d.at = t.point2(d.at);
+            for p in d.own.iter_mut().flatten() {
+                *p = t.point2(*p);
+            }
+        }
         // a valve rides its pipe
         ElementKind::Valve(_) => {}
         // a circuit is nowhere

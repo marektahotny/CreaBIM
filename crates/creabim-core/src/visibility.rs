@@ -507,6 +507,13 @@ impl ViewHidden {
                             ))
                 }
                 ElementKind::Cut(c) => out.contains(&c.target),
+                // a railing or profile detached from its stair or wall is
+                // left out where that is, as before it was detached,
+                // unless shown by a rule of its own
+                ElementKind::Railing(_) | ElementKind::Part(_) => {
+                    !own.shown.contains_key(&e.id)
+                        && crate::detach::detached(e).is_some_and(|(_, from)| out.contains(&from))
+                }
                 _ => false,
             };
             if host_hidden {

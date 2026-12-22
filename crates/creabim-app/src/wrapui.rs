@@ -249,6 +249,9 @@ impl CreaBimApp {
             ElementKind::Beam(b) => b.piece,
             _ => return label,
         };
+        if piece.is_some_and(|p| p.own) {
+            return label;
+        }
         if let Some(p) = piece {
             let host = self
                 .doc

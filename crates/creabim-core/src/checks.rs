@@ -438,6 +438,41 @@ pub fn clear_spot(u: f64, span: (f64, f64), blocked: &[(f64, f64)], len: f64) ->
         .min_by(|a, b| (a - u).abs().total_cmp(&(b - u).abs()))
 }
 
+/// An element edited by hand though made from another one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HandEdited {
+    pub id: crate::ElementId,
+    /// What it was made from (it may be gone).
+    pub from: crate::ElementId,
+}
+
+/// The elements detached from what they were made from
+/// ([`crate::detach`]), so nothing keeps them in step with it.
+pub fn hand_edited(model: &Model) -> Vec<HandEdited> {
+    model
+        .iter()
+        .filter_map(|e| {
+            let (_, from) = crate::detach::detached(e)?;
+            Some(HandEdited { id: e.id, from })
+        })
+        .collect()
+}
+
+/// [`hand_edited`], a line each.
+pub fn hand_report(model: &Model, found: &[HandEdited]) -> Vec<String> {
+    let name = |id| model.get(id).map_or("deleted", |e| e.name.as_str());
+    found
+        .iter()
+        .map(|h| {
+            format!(
+                "{} is edited by hand: detached from {}",
+                name(h.id),
+                name(h.from)
+            )
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
