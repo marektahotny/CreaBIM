@@ -435,6 +435,36 @@ pub fn choice_icons<T: PartialEq + Copy>(
     changed
 }
 
+/// As [`toggles`], each button a picture: `(icon, what it is)`.
+pub fn toggle_icons(ui: &mut Ui, label: &str, on: &mut [bool], options: &[(&str, &str)]) -> bool {
+    let mut changed = false;
+    row(ui, label, |ui| {
+        ui.spacing_mut().item_spacing.x = 1.0;
+        let n = options.len().max(1);
+        let w = ((ui.available_width() - (n as f32 - 1.0)) / n as f32).max(20.0);
+        let h = ui.spacing().interact_size.y;
+        for (i, ((icon, tip), v)) in options.iter().zip(on.iter_mut()).enumerate() {
+            let mut b = egui::Button::selectable(*v, "").corner_radius(segment_radius(i, n));
+            if !*v {
+                b = b.fill(box_fill(ui.visuals()));
+            }
+            let resp = ui.add_sized([w, h], b);
+            let ink = if *v {
+                ui.visuals().selection.stroke.color
+            } else {
+                crate::theme::Palette::of(ui.ctx()).muted
+            };
+            let r = egui::Rect::from_center_size(resp.rect.center(), Vec2::splat(15.0));
+            crate::svgicon::paint(ui.painter(), r, icon, ink);
+            if resp.on_hover_text(crate::i18n::tr(tip)).clicked() {
+                *v = !*v;
+                changed = true;
+            }
+        }
+    });
+    changed
+}
+
 /// A row of joined on/off buttons, any number on at once (the sides a
 /// modifier works on). True when one changed.
 pub fn toggles(ui: &mut Ui, label: &str, on: &mut [bool], names: &[(&str, &str)]) -> bool {

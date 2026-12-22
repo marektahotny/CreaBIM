@@ -81,6 +81,7 @@ fn of_house(model: &Model, id: ElementId) -> bool {
                 | ElementKind::Column(_)
                 | ElementKind::Beam(_)
                 | ElementKind::Stair(_)
+                | ElementKind::Lift(_)
         )
     )
 }

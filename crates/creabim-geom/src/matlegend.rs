@@ -579,6 +579,7 @@ fn cut_in(model: &Model, scope: Scope) -> Vec<Row> {
                         | ElementKind::Ceiling(_)
                         | ElementKind::Soffit(_)
                         | ElementKind::Stair(_)
+                        | ElementKind::Lift(_)
                 ) =>
             {
                 if let Some((m, _)) = creabim_core::material_of(model, e) {

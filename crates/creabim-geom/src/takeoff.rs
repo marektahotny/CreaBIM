@@ -359,7 +359,10 @@ fn material_label(model: &Model, l: &Line) -> String {
         return label.clone();
     }
     name_of(model, l.material).unwrap_or_else(|| {
-        if matches!(l.category, "Doors" | "Windows" | "Objects" | "Railings") {
+        if matches!(
+            l.category,
+            "Doors" | "Windows" | "Objects" | "Railings" | "Elevators"
+        ) {
             construction(model, l.element)
         } else {
             tr("No material")

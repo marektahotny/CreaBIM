@@ -65,6 +65,7 @@ pub mod infill;
 pub mod joinerylist;
 pub mod krovplan;
 pub mod labels;
+pub mod lift;
 pub mod looks;
 pub mod markers;
 pub mod masonry;

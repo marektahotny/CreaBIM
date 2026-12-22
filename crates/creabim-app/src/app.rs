@@ -5857,6 +5857,7 @@ impl CreaBimApp {
                         Tool::Column
                         | Tool::Beam
                         | Tool::Stair
+                        | Tool::Lift
                         | Tool::Railing
                         | Tool::Footing
                         | Tool::Gutter
@@ -13869,6 +13870,22 @@ crate::props::row(ui, "File names", |ui| {
                         label = l;
                     }
                 }
+                ElementKind::Lift(l) => {
+                    let what = crate::liftui::fields(ui, self.doc.model(), l);
+                    if !what.is_empty() {
+                        label = what;
+                    }
+                    let own = l.shaft == creabim_core::lift::LiftShaft::Walls && !l.is_vacuum();
+                    if own
+                        && self.material_combo(
+                            ui,
+                            &mut l.material,
+                            creabim_core::library::MaterialUse::Wall,
+                        )
+                    {
+                        label = "Material";
+                    }
+                }
                 ElementKind::Dormer(d) => {
                     let l = crate::dormerui::fields(ui, self.doc.model(), d);
                     if !l.is_empty() {
@@ -17038,6 +17055,7 @@ pub(crate) fn kind_word(k: &ElementKind) -> &'static str {
         ElementKind::Beam(_) => "beam",
         ElementKind::Roof(_) => "roof",
         ElementKind::Stair(_) => "stair",
+        ElementKind::Lift(_) => "elevator",
         ElementKind::Railing(_) => "railing",
         ElementKind::CropBox(_) => "crop box",
         ElementKind::Object(_) => "object",

@@ -78,6 +78,8 @@ pub fn hatch_of(model: &Model, id: ElementId) -> Hatch {
     match &e.kind {
         ElementKind::Wall(_) => Hatch::Diagonal,
         ElementKind::Slab(_) => Hatch::Cross,
+        // its shaft is of reinforced concrete unless set
+        ElementKind::Lift(_) => Hatch::Reinforced,
         _ => Hatch::Solid,
     }
 }
@@ -2621,8 +2623,10 @@ pub fn plan_view_with(
                             _ => None,
                         })
                         .collect();
+                    // so does a lift
+                    let lifts = creabim_core::lift::holes_through(model, f64::MIN, f64::MAX);
                     for h in &holes {
-                        if pens.contains(&h) {
+                        if pens.contains(&h) || lifts.contains(h) {
                             continue;
                         }
                         if stair_arrives_in(model, here, h) {
@@ -2655,6 +2659,22 @@ pub fn plan_view_with(
             ElementKind::RoofWindow(w) if on_level => {
                 let z = model.level(level).map_or(0.0, |l| l.elevation) + cut_height;
                 items.extend(crate::roofwindow::plan_items(model, e, w, z));
+            }
+            // a lift, on every storey its shaft passes
+            ElementKind::Lift(l) => {
+                let own = model.level(level);
+                let z = own.map_or(0.0, |l| l.elevation);
+                let above = creabim_core::members::level_above(model, level)
+                    .and_then(|a| model.level(a))
+                    .map(|a| a.elevation);
+                let ceiling = above.unwrap_or_else(|| z + own.map_or(3.0, |l| l.height));
+                items.extend(crate::lift::plan_items(
+                    model,
+                    e,
+                    l,
+                    z + cut_height,
+                    (z, ceiling),
+                ));
             }
             // a dormer: its parts draw themselves; its own outline over
             // them, never printed, picks it as one (George 2026-12-16:

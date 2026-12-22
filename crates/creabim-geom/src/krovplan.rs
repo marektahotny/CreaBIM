@@ -698,6 +698,7 @@ pub fn apply(model: &Model, full: &Model, v: &View, items: &mut Vec<PlanItem>) {
                 | ElementKind::RoomSeparator(_)
                 | ElementKind::Object(_)
                 | ElementKind::Stair(_)
+                | ElementKind::Lift(_)
                 | ElementKind::Railing(_)
                 | ElementKind::Opening(_)
                 | ElementKind::Pipe(_)

@@ -33,6 +33,7 @@ mod help;
 mod hoverpick;
 mod i18n;
 mod icons;
+mod liftui;
 mod memberstool;
 mod modal;
 mod modguides;

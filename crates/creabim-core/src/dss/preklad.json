@@ -529,6 +529,11 @@
    "nazov": "revízna šachta"
   },
   {
+   "kod": "GMB001",
+   "skupina": "K",
+   "nazov": "výťah"
+  },
+  {
    "kod": "XSA001",
    "skupina": "K",
    "nazov": "podesta"
@@ -949,6 +954,16 @@
   "rozvinutá délka": "rozvinutá dĺžka",
   "rozvinutá plocha": "rozvinutá plocha",
   "rozvinutá šířka": "rozvinutá šírka",
+  "kapacita – cestující": "kapacita – cestujúci",
+  "kapacita – nosnost": "kapacita – nosnosť",
+  "kategorie výtahu pro odborné prohlídky": "kategória výťahu pre odborné prehliadky",
+  "počet stanic": "počet staníc",
+  "rychlost": "rýchlosť",
+  "vnitřní velikost kabiny": "vnútorná veľkosť kabíny",
+  "výtah evakuační": "výťah evakuačný",
+  "výtah požární": "výťah požiarny",
+  "výška zdvihu zdvihacího zařízení": "výška zdvihu zdvíhacieho zariadenia",
+  "zdvih": "zdvih",
   "rychlost uzavírání": "rýchlosť uzatvárania",
   "samozavírač": "samozatvárač",
   "sklad střeliva": "sklad streliva",

@@ -2640,6 +2640,7 @@ pub fn level_of(kind: &ElementKind) -> Option<ElementId> {
         ElementKind::Soffit(s) => s.level,
         ElementKind::RoofWindow(w) => w.level,
         ElementKind::Dormer(d) => d.level,
+        ElementKind::Lift(l) => l.level,
         _ => return None,
     })
 }
@@ -2660,6 +2661,7 @@ pub fn level_mut(kind: &mut ElementKind) -> Option<&mut ElementId> {
         ElementKind::Soffit(s) => &mut s.level,
         ElementKind::RoofWindow(w) => &mut w.level,
         ElementKind::Dormer(d) => &mut d.level,
+        ElementKind::Lift(l) => &mut l.level,
         _ => return None,
     })
 }
@@ -2671,6 +2673,7 @@ pub fn material_mut(kind: &mut ElementKind) -> Option<&mut Option<ElementId>> {
         ElementKind::Beam(b) => &mut b.material,
         ElementKind::Roof(r) => &mut r.material,
         ElementKind::Stair(s) => &mut s.material,
+        ElementKind::Lift(l) => &mut l.material,
         ElementKind::Railing(r) => &mut r.material,
         ElementKind::Footing(f) => &mut f.material,
         ElementKind::Part(p) => &mut p.material,
@@ -2685,6 +2688,7 @@ pub fn material(kind: &ElementKind) -> Option<ElementId> {
         ElementKind::Beam(b) => b.material,
         ElementKind::Roof(r) => r.material,
         ElementKind::Stair(s) => s.material,
+        ElementKind::Lift(l) => l.material,
         ElementKind::Railing(r) => r.material,
         ElementKind::Footing(f) => f.material,
         ElementKind::Part(p) => p.material,
@@ -2812,6 +2816,21 @@ pub fn transform(model: &Model, kind: &mut ElementKind, t: &Xform) -> Option<()>
                 }
             }
         }
+        ElementKind::Lift(l) => {
+            let d = DVec2::from_angle(l.rotation.to_radians());
+            l.at = t.point2(l.at);
+            let mut nd = t.point2(d) - t.point2(DVec2::ZERO);
+            if let Xform::Stretch { factor, .. } = t {
+                if factor.x * factor.y < 0.0 {
+                    l.mirror();
+                    // its own left and right changed places: the mirror of
+                    // its front with them swapped back
+                    nd = -nd;
+                }
+            }
+            l.rotation = nd.to_angle().to_degrees().rem_euclid(360.0);
+            l.base_offset += dz;
+        }
         ElementKind::Footing(f) => {
             f.lift(dz);
             // one under a wall or a column goes where its host goes
@@ -2866,6 +2885,7 @@ pub fn pivot(model: &Model, e: &Element) -> Option<DVec3> {
             (r.boundary.iter().copied().sum::<DVec2>() / n).extend(r.base(model))
         }
         ElementKind::Stair(s) => s.start.extend(s.base(model)),
+        ElementKind::Lift(l) => l.at.extend(elevation(model, l.level) + l.base_offset),
         ElementKind::Railing(r) => {
             let p = r.path_in(model);
             let n = p.len().max(1) as f64;
@@ -2998,6 +3018,16 @@ pub fn grips(model: &Model, e: &Element) -> Vec<Grip> {
                 how: GripMove::Along(last.dir),
             });
             out
+        }
+        // its middle moves it, the one in front of it turns it
+        ElementKind::Lift(l) => {
+            let z = elevation(model, l.level) + l.base_offset;
+            let lay = l.layout(model);
+            let front = lay.clear[1] / 2.0 + lay.wall + 0.5;
+            vec![
+                flat(l.at.extend(z)),
+                flat(l.to_plan(DVec2::new(0.0, -front)).extend(z)),
+            ]
         }
         ElementKind::Railing(r) if r.stair.is_none() => {
             let z = elevation(model, r.level);
@@ -3296,6 +3326,18 @@ pub fn drag_grip(
                 }
             }
         }
+        ElementKind::Lift(l) => match i {
+            0 => l.at = now.truncate(),
+            _ => {
+                let to = now.truncate() - l.at;
+                if to.length() > 1e-3 {
+                    // by whole 15°, or as it is with no step
+                    let a = to.to_angle().to_degrees() + 90.0;
+                    let by = if step > 0.0 { 15.0 } else { 0.0 };
+                    l.rotation = round(a, by).rem_euclid(360.0);
+                }
+            }
+        },
         ElementKind::Stair(s) => match i {
             0 => s.start = now.truncate(),
             _ if s.drawn.is_some() => {
@@ -3386,6 +3428,16 @@ pub fn readout(model: &Model, e: &Element) -> Option<String> {
             r.effective_shape().label(),
             r.pitch,
             r.plan_area()
+        ),
+        ElementKind::Lift(l) => format!(
+            "{:.0} kg, car {:.0} × {:.0} mm, {} stops",
+            l.load,
+            l.car[0] * 1000.0,
+            l.car[1] * 1000.0,
+            l.stops_in(model)
+                .iter()
+                .filter(|s| !s.doors.is_empty())
+                .count()
         ),
         ElementKind::Stair(s) => {
             let rise = s.rise(model);

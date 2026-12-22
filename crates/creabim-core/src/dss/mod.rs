@@ -1079,6 +1079,7 @@ pub fn auto_class(model: &Model, e: &crate::Element) -> Option<&'static Class> {
             _ => "NCE004",
         }),
         ElementKind::Stair(_) => Some("XSB001"),
+        ElementKind::Lift(_) => Some("GMB001"),
         ElementKind::Railing(_) => Some("FQD002"),
         // the data standard's table has no class for a pile
         ElementKind::Footing(f) => match f.kind {
@@ -1764,6 +1765,38 @@ fn known(model: &Model, cx: &Ctx, e: &crate::Element) -> Vec<(&'static str, Know
             }
             put(&mut out, "dĺžka", Known::Len(b.length()));
         }
+        ElementKind::Lift(l) => {
+            let lay = l.layout(model);
+            let stops = lay.stops.iter().filter(|s| !s.doors.is_empty()).count();
+            let size = |v: &[f64]| {
+                v.iter()
+                    .map(|v| format!("{:.0}", v * 1000.0))
+                    .collect::<Vec<_>>()
+                    .join(" × ")
+            };
+            let persons = f64::from(l.persons_in());
+            put(&mut out, "kapacita – cestujúci", Known::Raw(persons));
+            put(&mut out, "kapacita – počet osôb", Known::Raw(persons));
+            put(&mut out, "kapacita – nosnosť", Known::Raw(l.load));
+            put(&mut out, "počet staníc", Known::Raw(stops as f64));
+            put(&mut out, "priechodná šírka", Known::Len(l.door[0]));
+            put(&mut out, "priechodná výška", Known::Len(l.door[1]));
+            put(&mut out, "rozmery šachty", Known::Text(size(&lay.clear)));
+            put(&mut out, "rýchlosť", Known::Raw(l.speed));
+            put(
+                &mut out,
+                "vnútorná veľkosť kabíny",
+                Known::Text(size(&l.car)),
+            );
+            put(&mut out, "výťah evakuačný", Known::Bool(l.evacuation));
+            put(&mut out, "výťah požiarny", Known::Bool(l.fire));
+            put(&mut out, "zdvih", Known::Len(l.travel(model)));
+            put(
+                &mut out,
+                "výška zdvihu zdvíhacieho zariadenia",
+                Known::Len(l.travel(model)),
+            );
+        }
         ElementKind::Stair(s) => {
             put(&mut out, "šírka", Known::Len(s.width));
             put(&mut out, "hrúbka", Known::Len(s.waist));
@@ -2222,6 +2255,7 @@ pub fn is_classifiable(e: &crate::Element) -> bool {
             | ElementKind::Beam(_)
             | ElementKind::Roof(_)
             | ElementKind::Stair(_)
+            | ElementKind::Lift(_)
             | ElementKind::Railing(_)
             | ElementKind::Footing(_)
             | ElementKind::Ceiling(_)

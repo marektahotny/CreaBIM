@@ -977,6 +977,12 @@ pub fn holes_of(model: &Model, e: &crate::Element) -> Vec<Vec<DVec2>> {
             holes.push(h);
         }
     }
+    // a lift's shaft
+    for h in crate::lift::holes_through(model, z0, z1) {
+        if h.iter().all(|p| crate::polygon::contains(&outline, *p)) {
+            holes.push(h);
+        }
+    }
     // a sun tunnel's tube through a slab under its roof
     if matches!(e.kind, ElementKind::Slab(_)) {
         holes.extend(crate::roofwindow::tunnel_holes(model, e.id));
