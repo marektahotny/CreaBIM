@@ -1881,7 +1881,14 @@ fn joinery_values(out: &mut Vec<(&'static str, Known, Source)>, o: &crate::Openi
         ),
         None => {}
     }
-    if let Some((w, h)) = joinery::clear_passage(o) {
+    // a garage door's is what its frame leaves of the opening
+    let clear = if o.is_garage() {
+        let fw = joinery::frame_width(o);
+        Some((o.width - 2.0 * fw, o.height - fw))
+    } else {
+        joinery::clear_passage(o)
+    };
+    if let Some((w, h)) = clear {
         put(out, "priechodná šírka", Known::Len(w));
         put(out, "priechodná výška", Known::Len(h));
     }

@@ -336,6 +336,8 @@ fn told(model: &Model, id: ElementId, o: &Opening) -> (String, String, String) {
         .unwrap_or_default();
     let execution = if !own.execution.is_empty() {
         own.execution
+    } else if let Some(g) = o.garage.filter(|_| o.is_garage()) {
+        g.words(o.width, o.height, &|w| tr(w))
     } else if o.kind == OpeningKind::Door {
         let plastic = model
             .get(id)
@@ -399,6 +401,9 @@ fn told(model: &Model, id: ElementId, o: &Opening) -> (String, String, String) {
     };
     let note = if !own.note.is_empty() {
         own.note
+    } else if let Some(g) = o.garage.filter(|_| o.is_garage()) {
+        // the room to leave for it in the building
+        g.room_words(o.width, o.height, &|w| tr(w))
     } else if o.kind == OpeningKind::Door {
         o.door
             .as_ref()
@@ -447,6 +452,7 @@ fn roof_opening(w: &creabim_core::roofwindow::RoofWindow) -> Opening {
     Opening {
         niche_depth: None,
         head: None,
+        garage: None,
         host: ElementId::NIL,
         kind: OpeningKind::Window,
         offset: 0.0,
@@ -1051,6 +1057,34 @@ impl Pencil<'_> {
 fn scheme(p: &mut Pencil, model: &Model, o: &Opening, at: DVec2, k: f64) {
     let (w, h) = (o.width, o.height);
     let pt = |x: f64, y: f64| at + DVec2::new(x, y) * k;
+    if let Some(g) = o.garage.filter(|_| o.is_garage()) {
+        let f = o.frame.fitted(w, h, 1.0);
+        let fit = creabim_core::garage::Fit {
+            g,
+            w,
+            h,
+            fw: f.width,
+            hd: f.depth / 2.0,
+            // from outside, what is on the left inside is on the right
+            left_high: true,
+        };
+        for (i, (r, edge)) in fit.front().into_iter().enumerate() {
+            let pen = match (i, edge) {
+                (0, _) => Pen::Cut,
+                (_, true) => Pen::Symbol,
+                _ => Pen::Fine,
+            };
+            let (a, b) = (pt(r[0], r[2]), pt(r[1], r[3]));
+            if r[1] - r[0] > 1e-6 && r[3] - r[2] > 1e-6 {
+                p.rect(a, b, pen);
+            } else {
+                p.line(a, b, pen);
+            }
+        }
+        p.dim(pt(0.0, 0.0), pt(w, 0.0), -4.0, num(model, w));
+        p.dim(pt(w, 0.0), pt(w, h), -4.5, num(model, h));
+        return;
+    }
     let door = o.kind == OpeningKind::Door;
     // with a shaped head all of it is cut to the opening's outline, and
     // what is in the frame to the frame's inside
@@ -1577,12 +1611,14 @@ pub fn drawing(view: ElementId, title: &str, model: &Model, kind: OpeningKind) -
         }
         // how many on each level, the level's name on its side; the
         // totals boxed under them
+        // (a garage door hangs neither left nor right: one number for it)
+        let hands = door && !o.is_garage();
         let n = en.counts.len().max(1) as f64;
         let each = (row - TOTAL_ROW) / n;
         for (i, (name, l, r)) in en.counts.iter().enumerate() {
             let cy = y - (i as f64 + 0.5) * each;
             p.vtext(DVec2::new(mid_of(lev), cy), &tr(name), TEXT, false);
-            if door {
+            if hands {
                 p.text(
                     DVec2::new(mid_of(pcs), cy),
                     &shown(*l),
@@ -1624,7 +1660,7 @@ pub fn drawing(view: ElementId, title: &str, model: &Model, kind: OpeningKind) -
         let (tl, trr) = en.total();
         let ty = bottom + TOTAL_ROW / 2.0;
         p.vtext(DVec2::new(mid_of(lev), ty), &tr("TOTAL"), 1.8, true);
-        if door {
+        if hands {
             p.text(
                 DVec2::new(mid_of(pcs), ty),
                 &shown(tl),

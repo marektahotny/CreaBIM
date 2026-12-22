@@ -472,7 +472,7 @@ pub fn door_hand(model: &Model, id: ElementId) -> Option<&'static str> {
     let ElementKind::Opening(o) = &model.get(id)?.kind else {
         return None;
     };
-    if o.kind != OpeningKind::Door {
+    if o.kind != OpeningKind::Door || o.is_garage() {
         return None;
     }
     let ElementKind::Wall(w) = &model.get(o.host)?.kind else {
@@ -3324,8 +3324,10 @@ pub fn annotations(model: &Model, view_id: ElementId, view: &View) -> Vec<PlanIt
                         let left = if o.faces_left(wall) { 1.0 } else { -1.0 };
                         // its widest leaf, and how far from the wall's
                         // middle the arcs reach, as the plan draws them
-                        let (leaf, reach) =
-                            leaf_reach(model, o, wall).unwrap_or((w, wall.thickness / 2.0 + w));
+                        // (nothing swings in a garage door)
+                        let swing = if o.is_garage() { 0.0 } else { w };
+                        let (leaf, reach) = leaf_reach(model, o, wall)
+                            .unwrap_or((swing, wall.thickness / 2.0 + swing));
                         Some((write(w), under, wall.thickness / 2.0, left, leaf, reach))
                     }
                     _ => None,

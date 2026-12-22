@@ -136,6 +136,7 @@ pub fn sample_house() -> Model {
                     ElementKind::Opening(Opening {
                         niche_depth: None,
                         head: None,
+                        garage: None,
                         host: id,
                         kind: OpeningKind::Window,
                         offset: off,
@@ -173,6 +174,7 @@ pub fn sample_house() -> Model {
         ElementKind::Opening(Opening {
             niche_depth: None,
             head: None,
+            garage: None,
             host: ground_walls[0],
             kind: OpeningKind::Door,
             offset: 1.6,
@@ -234,6 +236,7 @@ pub fn sample_house() -> Model {
         ElementKind::Opening(Opening {
             niche_depth: None,
             head: None,
+            garage: None,
             host: pid,
             kind: OpeningKind::Door,
             offset: 3.5,
@@ -695,6 +698,7 @@ pub fn typed_house() -> Model {
         ElementKind::Opening(Opening {
             niche_depth: None,
             head: None,
+            garage: None,
             host: back,
             kind: OpeningKind::Door,
             offset: 3.3,
@@ -725,6 +729,7 @@ pub fn typed_house() -> Model {
         ElementKind::Opening(Opening {
             niche_depth: None,
             head: None,
+            garage: None,
             host: named("GF Wall 2"),
             kind: OpeningKind::Hole,
             offset: 4.4,

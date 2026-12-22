@@ -337,6 +337,19 @@ pub(super) fn type_fields(ui: &mut egui::Ui, model: &Model, t: &mut ElementType)
             let (TypeParams::Door(o) | TypeParams::Window(o)) = p else {
                 return label;
             };
+            if door {
+                let was = o.garage.is_some();
+                let l = crate::app::wallsui::door_kind_field(ui, &mut o.garage);
+                if !l.is_empty() {
+                    label = l;
+                    if o.garage.is_some() && !was {
+                        (o.door, o.division) = (None, None);
+                        [o.width, o.height] = creabim_core::garage::SIZE;
+                    } else if o.garage.is_none() {
+                        (o.width, o.height) = (0.9, 2.02);
+                    }
+                }
+            }
             if let Some(d) = &mut o.door {
                 // a door type with its joinery is typed by its leaf
                 let mut c = len_field(ui, "Leaf width", &mut d.nom_width, 0.3, 5.0);
@@ -372,7 +385,12 @@ pub(super) fn type_fields(ui: &mut egui::Ui, model: &Model, t: &mut ElementType)
             if len_field(ui, "Sill", &mut o.sill, 0.0, 20.0) {
                 label = "Type sill";
             }
-            if !crate::app::wallsui::head_fields(ui, &mut o.head, door, o.width, o.height)
+            if let Some(g) = o.garage.as_mut().filter(|_| door) {
+                let l = crate::app::wallsui::garage_fields(ui, g, o.width, o.height);
+                if !l.is_empty() {
+                    label = l;
+                }
+            } else if !crate::app::wallsui::head_fields(ui, &mut o.head, door, o.width, o.height)
                 .is_empty()
             {
                 label = "Type head";

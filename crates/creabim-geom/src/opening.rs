@@ -6,8 +6,8 @@
 use crate::wall::Cut;
 use crate::TriMesh;
 use creabim_core::assembly::Assembly;
-use creabim_core::headshape;
 use creabim_core::joinery::{Field, FrameNode};
+use creabim_core::{garage, headshape};
 use creabim_core::{LeafOp, Opening, OpeningFrame, OpeningKind, Wall};
 use glam::{DVec2, DVec3};
 
@@ -87,9 +87,102 @@ pub fn opening_boxes(o: &Opening, wall: &Wall, asm: Option<&Assembly>) -> Vec<Pa
 
 /// Each door leaf whole, solid or glazed: what swings in a plan.
 pub fn leaf_boxes(o: &Opening, wall: &Wall, asm: Option<&Assembly>) -> Vec<PartBox> {
+    // nothing swings in a garage door
+    if o.is_garage() {
+        return vec![];
+    }
     let mut out = all_boxes(o, wall, asm);
     out.retain(|b| matches!(b.part, Part::Leaf | Part::LeafOutline));
     out
+}
+
+/// A garage door fitted to its opening; none for anything else.
+pub fn garage_fit(o: &Opening, wall: &Wall) -> Option<garage::Fit> {
+    let g = o.garage.filter(|_| o.is_garage())?;
+    let f = Fitted::of(o, wall)?;
+    Some(garage::Fit {
+        g,
+        w: f.width(),
+        h: f.height(),
+        fw: f.frame.width,
+        hd: f.frame.depth / 2.0,
+        // into the wall's left, looking out along its right: the left is
+        // ahead along the wall
+        left_high: o.faces_left(wall),
+    })
+}
+
+/// Across the wall from a garage door's own y: into the garage from the
+/// middle of its frame.
+pub fn garage_across(o: &Opening, wall: &Wall, asm: Option<&Assembly>) -> impl Fn(f64) -> f64 {
+    let depth = Fitted::of(o, wall).map_or(o.frame.depth, |f| f.frame.depth);
+    let span = o.frame_span(wall, asm, depth);
+    let yc = (span.0 + span.1) / 2.0;
+    let s = if o.faces_left(wall) { 1.0 } else { -1.0 };
+    move |y| yc + s * y
+}
+
+/// A garage door's bent tracks in the opening's frame, as
+/// [`opening_boxes`] has its other parts.
+pub fn garage_rails(o: &Opening, wall: &Wall, asm: Option<&Assembly>) -> Vec<garage::Rail> {
+    let Some(fit) = garage_fit(o, wall) else {
+        return vec![];
+    };
+    let across = garage_across(o, wall, asm);
+    let mut rails = fit.rails();
+    for r in &mut rails {
+        for p in &mut r.face {
+            p.y = across(p.y);
+        }
+    }
+    rails
+}
+
+/// A rail as a mesh, its corners mapped through `at` (a rigid map).
+fn add_rail(m: &mut TriMesh, r: &garage::Rail, at: &dyn Fn(DVec3) -> DVec3) {
+    let z = r.push.normalize_or_zero();
+    let x = z.any_orthonormal_vector();
+    let y = z.cross(x);
+    let o = at(DVec3::ZERO);
+    let flat: Vec<DVec2> = (r.face.iter())
+        .map(|p| DVec2::new(p.dot(x), p.dot(y)))
+        .collect();
+    let tris = creabim_core::polygon::triangulate(&flat);
+    let turn = creabim_core::polygon::signed_area2(&flat).signum();
+    for (by, up) in [(DVec3::ZERO, -1.0), (r.push, 1.0)] {
+        let pts: Vec<DVec3> = r.face.iter().map(|p| at(*p + by)).collect();
+        m.add_polygon(&pts, &tris, (at(z) - o) * up);
+    }
+    for (i, a) in r.face.iter().enumerate() {
+        let b = r.face[(i + 1) % r.face.len()];
+        let n = (b - *a).cross(z) * turn;
+        m.add_quad([at(*a), at(b), at(b + r.push), at(*a + r.push)], at(n) - o);
+    }
+}
+
+fn garage_boxes(
+    o: &Opening,
+    wall: &Wall,
+    asm: Option<&Assembly>,
+    fit: &garage::Fit,
+) -> Vec<PartBox> {
+    let across = garage_across(o, wall, asm);
+    fit.boxes()
+        .into_iter()
+        .map(|(piece, lo, hi)| {
+            let (a, b) = (across(lo.y), across(hi.y));
+            PartBox {
+                part: match piece {
+                    garage::Piece::Frame => Part::Frame,
+                    garage::Piece::Leaf => Part::Leaf,
+                    garage::Piece::Glass => Part::LeafGlass,
+                    garage::Piece::Metal => Part::Handle,
+                },
+                lo: DVec3::new(lo.x, a.min(b), lo.z),
+                hi: DVec3::new(hi.x, a.max(b), hi.z),
+            }
+        })
+        .collect()
 }
 
 fn all_boxes(o: &Opening, wall: &Wall, asm: Option<&Assembly>) -> Vec<PartBox> {
@@ -99,6 +192,9 @@ fn all_boxes(o: &Opening, wall: &Wall, asm: Option<&Assembly>) -> Vec<PartBox> {
     // a bare hole or a niche has nothing in it
     if matches!(o.kind, OpeningKind::Hole | OpeningKind::Niche) {
         return vec![];
+    }
+    if let Some(fit) = garage_fit(o, wall) {
+        return garage_boxes(o, wall, asm, &fit);
     }
     let (w, h) = (f.width(), f.height());
     let fw = f.frame.width;
@@ -966,6 +1062,9 @@ pub fn opening_meshes(
             for pb in opening_boxes(o, wall, asm) {
                 mesh_of(pb.part, &|m| add_box(m, pb.lo, pb.hi, &at));
             }
+            for r in garage_rails(o, wall, asm) {
+                mesh_of(Part::Handle, &|m| add_rail(m, &r, &at));
+            }
         }
     }
     out
@@ -1208,6 +1307,7 @@ mod tests {
         Opening {
             niche_depth: None,
             head: None,
+            garage: None,
             host: ElementId::new(),
             kind,
             offset: 1.0,

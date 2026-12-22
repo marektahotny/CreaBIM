@@ -4219,6 +4219,8 @@ fn opening_symbol(
         let (u0, u1) = (c.u0 + b.lo.x, c.u0 + b.hi.x);
         let cut = b.lo.z < z && z < b.hi.z;
         match b.part {
+            // a roller's box, over the cut, is drawn with it
+            Part::Frame if o.is_garage() && !cut => {}
             // the sill member shows below the cut
             // and so does a door's threshold
             Part::Frame if cut || (o.kind != OpeningKind::Hole && b.lo.z <= 1e-9) => {
@@ -4287,6 +4289,31 @@ fn opening_symbol(
                     a: at(c.u0, s),
                     b: at(c.u1, s),
                 });
+            }
+            // a garage door: its curtain, and over the cut its tracks, the
+            // door as it stands open, a roller's box
+            if let Some(fit) = crate::opening::garage_fit(o, w) {
+                let across = crate::opening::garage_across(o, w, asm);
+                for l in fit.plan() {
+                    let points: Vec<DVec2> = (l.points.iter())
+                        .map(|q| at(c.u0 + q.x, across(q.y)))
+                        .collect();
+                    let pen = if l.over { Pen::Overhead } else { Pen::Symbol };
+                    if l.closed && !l.over {
+                        out.push(PlanItem::Polygon { id, pen, points });
+                        continue;
+                    }
+                    let n = points.len();
+                    for i in 0..if l.closed { n } else { n - 1 } {
+                        out.push(PlanItem::Line {
+                            id,
+                            pen,
+                            a: points[i],
+                            b: points[(i + 1) % n],
+                        });
+                    }
+                }
+                return out;
             }
             let left = o.faces_left(w);
             let side = if left { 1.0 } else { -1.0 };
@@ -5488,6 +5515,7 @@ mod tests {
             ElementKind::Opening(Opening {
                 niche_depth: None,
                 head: None,
+                garage: None,
                 host: wall,
                 kind: OpeningKind::Hole,
                 offset: 1.0,
@@ -5569,6 +5597,7 @@ mod tests {
                 ElementKind::Opening(Opening {
                     niche_depth: None,
                     head: None,
+                    garage: None,
                     host: w.id,
                     kind: OpeningKind::Window,
                     offset: 1.0,
@@ -5658,6 +5687,7 @@ mod tests {
             ElementKind::Opening(Opening {
                 niche_depth: None,
                 head: None,
+                garage: None,
                 host: wall,
                 kind: OpeningKind::Window,
                 offset: 1.0,

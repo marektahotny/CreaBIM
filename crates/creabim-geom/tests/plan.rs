@@ -45,6 +45,7 @@ fn door_splits_wall_into_two_cut_pieces_with_a_swing() {
         ElementKind::Opening(Opening {
             niche_depth: None,
             head: None,
+            garage: None,
             host: w.id,
             kind: OpeningKind::Door,
             offset: 2.0,
@@ -366,6 +367,7 @@ fn niche(host: ElementId, sill: f64, height: f64) -> Opening {
     Opening {
         niche_depth: Some(0.15),
         head: None,
+        garage: None,
         host,
         kind: OpeningKind::Niche,
         offset: 1.0,

@@ -8777,6 +8777,7 @@ impl CreaBimApp {
                                 || k.starts_with("stair.")
                                 || k == "type.tool"
                                 || k == "opening.head"
+                                || k == "door.kind"
                                 || k == "footing.material"
                         }))
             })
@@ -11374,6 +11375,15 @@ crate::props::row(ui, "File names", |ui| {
                 }
                 ElementKind::Opening(o) => {
                     if o.kind == creabim_core::OpeningKind::Door {
+                        let (old, was) = (o.width, o.is_garage());
+                        let l = wallsui::door_kind_field(ui, &mut o.garage);
+                        if !l.is_empty() {
+                            label = l;
+                            creabim_core::garage::settle(o, was);
+                            creabim_core::walls::widen_in_place(self.doc.model(), old, o);
+                        }
+                    }
+                    if o.kind == creabim_core::OpeningKind::Door && !o.is_garage() {
                         // a door is typed by its leaf
                         let l = wallsui::leaf_fields(ui, o);
                         if !l.is_empty() {

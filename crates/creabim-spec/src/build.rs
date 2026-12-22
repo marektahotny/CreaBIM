@@ -978,6 +978,22 @@ fn opening(c: &mut Ctx, o: &f::Opening, at: &Path) {
         reveal: o.reveal.map(|v| c.l(v)),
         division,
         door,
+        garage: o.garage.as_ref().map(|g| core::garage::GarageDoor {
+            kind: garage_kind(&g.kind),
+            finish: garage_finish(&g.finish),
+            sections: g.sections,
+            track: garage_track(&g.track),
+            lift: g.lift.map(|v| c.l(v)),
+            wicket: g.wicket.map(|v| core::garage::Wicket {
+                width: c.l(v),
+                side: garage_side(&g.wicket_side),
+            }),
+            headroom: g.headroom.map(|v| c.l(v)),
+            backroom: g.backroom.map(|v| c.l(v)),
+            sideroom: g.sideroom.map(|v| c.l(v)),
+            box_outside: g.box_outside,
+            retractable: g.retractable,
+        }),
         head: o.head.as_ref().map(|h| core::headshape::Head {
             kind: head_kind(&h.shape),
             rise: h.rise.map(|v| c.l(v)),
@@ -1948,5 +1964,44 @@ fn head_kind(s: &f::HeadShape) -> core::headshape::HeadKind {
         f::HeadShape::Slanted => K::Slanted,
         f::HeadShape::Radiused => K::Radiused,
         f::HeadShape::Circle => K::Circle,
+    }
+}
+
+fn garage_kind(v: &f::GarageKind) -> core::garage::GarageKind {
+    use core::garage::GarageKind as K;
+    match v {
+        f::GarageKind::Sectional => K::Sectional,
+        f::GarageKind::Roller => K::Roller,
+        f::GarageKind::UpAndOver => K::UpAndOver,
+        f::GarageKind::SideLeft => K::SideLeft,
+        f::GarageKind::SideRight => K::SideRight,
+    }
+}
+
+fn garage_finish(v: &f::GarageFinish) -> core::garage::GarageFinish {
+    use core::garage::GarageFinish as K;
+    match v {
+        f::GarageFinish::Ribbed => K::Ribbed,
+        f::GarageFinish::Flat => K::Flat,
+        f::GarageFinish::Grooved => K::Grooved,
+        f::GarageFinish::GlazedTop => K::GlazedTop,
+    }
+}
+
+fn garage_track(v: &f::GarageTrack) -> core::garage::GarageTrack {
+    use core::garage::GarageTrack as K;
+    match v {
+        f::GarageTrack::Standard => K::Standard,
+        f::GarageTrack::LowHeadroom => K::LowHeadroom,
+        f::GarageTrack::HighLift => K::HighLift,
+    }
+}
+
+fn garage_side(v: &f::WicketSide) -> core::garage::WicketSide {
+    use core::garage::WicketSide as K;
+    match v {
+        f::WicketSide::Left => K::Left,
+        f::WicketSide::Centre => K::Centre,
+        f::WicketSide::Right => K::Right,
     }
 }

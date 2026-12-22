@@ -221,6 +221,7 @@ mod tests {
         Opening {
             niche_depth: None,
             head: None,
+            garage: None,
             host,
             kind,
             offset,

@@ -841,6 +841,20 @@ fn opening(e: &Element, id: &str, o: &core::Opening, ids: &Ids) -> f::Opening {
             self_closing: d.fire.as_ref().is_none_or(|x| x.self_closing),
             smoke_tight: d.fire.as_ref().is_some_and(|x| x.smoke_tight),
         }),
+        garage: o.garage.map(|g| f::Garage {
+            kind: garage_kind(g.kind),
+            finish: garage_finish(g.finish),
+            sections: g.sections,
+            track: garage_track(g.track),
+            lift: g.lift,
+            wicket: g.wicket.map(|w| w.width),
+            wicket_side: garage_side(g.wicket.map(|w| w.side).unwrap_or_default()),
+            headroom: g.headroom,
+            backroom: g.backroom,
+            sideroom: g.sideroom,
+            box_outside: g.box_outside,
+            retractable: g.retractable,
+        }),
         head: o.head.map(|h| f::Head {
             shape: head_shape(h.kind),
             rise: h.rise,
@@ -1174,4 +1188,43 @@ fn view(e: &Element, id: &str, v: &core::View, ids: &Ids) -> f::View {
         });
     }
     out
+}
+
+fn garage_kind(v: core::garage::GarageKind) -> f::GarageKind {
+    use core::garage::GarageKind as K;
+    match v {
+        K::Sectional => f::GarageKind::Sectional,
+        K::Roller => f::GarageKind::Roller,
+        K::UpAndOver => f::GarageKind::UpAndOver,
+        K::SideLeft => f::GarageKind::SideLeft,
+        K::SideRight => f::GarageKind::SideRight,
+    }
+}
+
+fn garage_finish(v: core::garage::GarageFinish) -> f::GarageFinish {
+    use core::garage::GarageFinish as K;
+    match v {
+        K::Ribbed => f::GarageFinish::Ribbed,
+        K::Flat => f::GarageFinish::Flat,
+        K::Grooved => f::GarageFinish::Grooved,
+        K::GlazedTop => f::GarageFinish::GlazedTop,
+    }
+}
+
+fn garage_track(v: core::garage::GarageTrack) -> f::GarageTrack {
+    use core::garage::GarageTrack as K;
+    match v {
+        K::Standard => f::GarageTrack::Standard,
+        K::LowHeadroom => f::GarageTrack::LowHeadroom,
+        K::HighLift => f::GarageTrack::HighLift,
+    }
+}
+
+fn garage_side(v: core::garage::WicketSide) -> f::WicketSide {
+    use core::garage::WicketSide as K;
+    match v {
+        K::Left => f::WicketSide::Left,
+        K::Centre => f::WicketSide::Centre,
+        K::Right => f::WicketSide::Right,
+    }
 }

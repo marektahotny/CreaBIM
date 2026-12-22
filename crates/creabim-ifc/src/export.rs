@@ -210,6 +210,34 @@ impl Ctx {
         )
     }
 
+    /// A flat face anywhere in space, pushed `push` along its normal.
+    fn pushed_face(&mut self, face: &[DVec3], push: DVec3) -> Ref {
+        let z = push.normalize_or_zero();
+        let x = (face[1] - face[0]).normalize_or_zero();
+        let y = z.cross(x);
+        let mut pts: Vec<DVec2> = face
+            .iter()
+            .map(|p| DVec2::new((*p - face[0]).dot(x), (*p - face[0]).dot(y)))
+            .collect();
+        if creabim_core::polygon::signed_area2(&pts) < 0.0 {
+            pts.reverse();
+        }
+        let mut refs: Vec<Ref> = pts
+            .iter()
+            .map(|p| self.w.add("IFCCARTESIANPOINT", point2(p.x, p.y)))
+            .collect();
+        refs.push(refs[0]);
+        let poly = self.w.add("IFCPOLYLINE", list(&refs));
+        let prof = self
+            .w
+            .add("IFCARBITRARYCLOSEDPROFILEDEF", format!(".AREA.,$,{poly}"));
+        let pos = self.placement3d(face[0], Some(z), Some(x));
+        self.w.add(
+            "IFCEXTRUDEDAREASOLID",
+            format!("{prof},{pos},{},{}", self.z_axis, real(push.length())),
+        )
+    }
+
     /// An IfcOpeningElement of shape `solid` (in `host_pl`'s frame) voiding `host`.
     fn void(&mut self, host: Ref, host_pl: Ref, solid: Ref, name: &str, guid: Option<String>) {
         let pl = self.local_placement(Some(host_pl), DVec3::ZERO, None);
@@ -1092,6 +1120,18 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
             let pos = c.placement3d(lo, None, None);
             parts.push(c.rect_extrusion(size.truncate() / 2.0, size.x, size.y, pos, size.z));
         }
+        for r in creabim_geom::opening::garage_rails(o, wall, asm) {
+            let turn = |p: DVec3| {
+                if turned {
+                    DVec3::new(width - p.x, -p.y, p.z)
+                } else {
+                    p
+                }
+            };
+            let from = turn(DVec3::ZERO);
+            let face: Vec<DVec3> = r.face.iter().map(|p| turn(*p)).collect();
+            parts.push(c.pushed_face(&face, turn(r.push) - from));
+        }
         if parts.is_empty() {
             continue;
         }
@@ -1117,6 +1157,19 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
         // hinged on the left seen along its y axis (the way it swings)
         let hinge_left = !o.flip_hand != turned;
         let (class, tail) = match o.kind {
+            OpeningKind::Door if o.is_garage() => {
+                let kind = o.garage.map(|g| g.kind.ifc_operation());
+                let (op, own) = kind.unwrap_or((".NOTDEFINED.", None));
+                (
+                    "IFCDOOR",
+                    format!(
+                        ",$,{},{},.DOOR.,{op},{}",
+                        real(o.height),
+                        real(o.width),
+                        own.map_or("$".into(), crate::step::string)
+                    ),
+                )
+            }
             OpeningKind::Door => (
                 "IFCDOOR",
                 format!(
@@ -1351,6 +1404,7 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
         let (class, tail) = match &t.params {
             P::Wall(w) if w.curtain.is_some() => ("IFCCURTAINWALLTYPE", ",.NOTDEFINED."),
             P::Wall(_) => ("IFCWALLTYPE", ",.STANDARD."),
+            P::Door(t) if t.garage.is_some() => ("IFCDOORTYPE", ",.DOOR.,.NOTDEFINED.,.F.,$"),
             P::Door(_) => ("IFCDOORTYPE", ",.DOOR.,.SINGLE_SWING_LEFT.,.F.,$"),
             P::Window(_) => ("IFCWINDOWTYPE", ",.WINDOW.,.SINGLE_PANEL.,.F.,$"),
             P::Slab(_) => ("IFCSLABTYPE", ",.FLOOR."),

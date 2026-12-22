@@ -1771,6 +1771,9 @@ fn opening_items(
                     o.door.as_ref().map_or([0.5; 3], |d| d.leaf.color()),
                     PLAIN_SURFACE,
                 ),
+                (Part::Frame | Part::Leaf, _, None) if o.is_garage() => {
+                    ([0.86, 0.87, 0.87], PLAIN_SURFACE)
+                }
                 (Part::Panel, _, None) => ([0.80, 0.80, 0.78], PLAIN_SURFACE),
                 // a door as joinery: its frame and leaf in their own colours
                 (Part::Frame, OpeningKind::Door, None) if o.door.is_some() => (

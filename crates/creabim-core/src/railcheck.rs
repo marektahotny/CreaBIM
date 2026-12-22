@@ -604,6 +604,7 @@ mod tests {
         let low = crate::Opening {
             niche_depth: None,
             head: None,
+            garage: None,
             host: w1.id,
             kind: OpeningKind::Window,
             offset: 1.0,

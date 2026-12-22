@@ -246,6 +246,9 @@ pub struct OpeningType {
     pub division: Option<crate::joinery::FrameNode>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub threshold: bool,
+    /// What makes doors garage doors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub garage: Option<crate::garage::GarageDoor>,
     /// How they end at the top; left out, level.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head: Option<crate::headshape::Head>,
@@ -547,6 +550,7 @@ pub fn from_instance(e: &Element) -> Option<TypeParams> {
                 door: o.door.clone(),
                 division: o.division.clone(),
                 threshold: o.threshold,
+                garage: o.garage,
                 head: o.head,
                 performance: o.performance.clone(),
             };
@@ -619,6 +623,7 @@ pub fn differences(params: &TypeParams, kind: &ElementKind) -> Vec<Param> {
                 t.door != o.door
                     || t.division != o.division
                     || t.threshold != o.threshold
+                    || t.garage != o.garage
                     || t.performance != o.performance,
             );
             flag(Param::Head, t.head != o.head);
@@ -712,6 +717,7 @@ pub fn apply(model: &Model, params: &TypeParams, e: &mut Element, keep: &[Param]
                 o.door = t.door.clone();
                 o.division = t.division.clone();
                 o.threshold = t.threshold;
+                o.garage = t.garage;
                 o.performance = t.performance.clone();
             }
             if set(Param::Head) {
@@ -1097,6 +1103,7 @@ fn opening(width: f64, height: f64, sill: f64, across: u32, up: u32) -> OpeningT
         door: None,
         division: None,
         threshold: false,
+        garage: None,
         head: None,
         // a window as its maker's data sheet gives one; a door's depends on
         // where it leads, so it is left to be picked

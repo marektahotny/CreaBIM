@@ -2686,6 +2686,7 @@ fn hole(model: &Model, wall: ElementId, p: DVec2, z: f64, size: f64) -> Option<E
         ElementKind::Opening(creabim_core::Opening {
             niche_depth: None,
             head: None,
+            garage: None,
             host: wall,
             kind: OpeningKind::Hole,
             offset: t - size / 2.0,

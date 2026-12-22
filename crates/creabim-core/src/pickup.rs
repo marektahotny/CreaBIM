@@ -339,6 +339,7 @@ mod tests {
         let opening = |host, kind, offset, width, height, sill| crate::Opening {
             niche_depth: None,
             head: None,
+            garage: None,
             host,
             kind,
             offset,

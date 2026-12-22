@@ -283,6 +283,12 @@ impl CreaBimApp {
         if o.kind == OpeningKind::Hole {
             return;
         }
+        if o.is_garage() {
+            self.status = crate::i18n::tr(
+                "A garage door has no fields to divide: its panels and wicket door are set in Properties.",
+            );
+            return;
+        }
         let model = self.doc.model();
         // a door with a room on one side only, else one in an outer wall
         let outside = o.kind == OpeningKind::Door

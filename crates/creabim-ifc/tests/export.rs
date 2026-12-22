@@ -58,3 +58,31 @@ fn a_shaped_head_is_cut_and_built_to_its_outline() {
         count(&before, "IFCOPENINGELEMENT")
     );
 }
+
+#[test]
+fn a_garage_door_is_exported_with_its_own_operation() {
+    use creabim_core::garage::{GarageDoor, GarageKind};
+    let mut doc = creabim_core::Document::from_model(sample_house());
+    let door = doc
+        .model()
+        .iter()
+        .find(|e| e.ifc_class() == "IfcDoor")
+        .unwrap()
+        .id;
+    let mut set = |kind| {
+        doc.edit(door, "Kind of door", |e| {
+            if let creabim_core::ElementKind::Opening(o) = &mut e.kind {
+                let was = o.is_garage();
+                o.garage = Some(GarageDoor::new(kind));
+                creabim_core::garage::settle(o, was);
+            }
+        })
+        .unwrap();
+        export_ifc4(doc.model(), &ExportOptions::default())
+    };
+    let ifc = set(GarageKind::Sectional);
+    // no operation of IFC's own: named, with its two bent tracks
+    assert!(ifc.contains(".DOOR.,.USERDEFINED.,'"));
+    assert!(ifc.matches("=IFCARBITRARYCLOSEDPROFILEDEF(").count() >= 2);
+    assert!(set(GarageKind::Roller).contains(".ROLLINGUP."));
+}

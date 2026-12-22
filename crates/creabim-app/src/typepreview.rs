@@ -114,6 +114,7 @@ pub(super) fn sample_model(
                 ElementKind::Opening(Opening {
                     niche_depth: None,
                     head: None,
+                    garage: None,
                     host,
                     kind: if door {
                         creabim_core::OpeningKind::Door

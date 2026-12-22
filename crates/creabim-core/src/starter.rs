@@ -137,6 +137,7 @@ fn opening(host: ElementId, kind: OpeningKind, offset: f64, width: f64) -> Openi
     Opening {
         niche_depth: None,
         head: None,
+        garage: None,
         host,
         kind,
         offset,
@@ -394,6 +395,7 @@ fn materials_and_types(b: &mut Builder) {
             door: None,
             division: None,
             threshold: false,
+            garage: None,
             head: None,
             performance: crate::joinery::default_window_performance(),
         })
@@ -411,6 +413,7 @@ fn materials_and_types(b: &mut Builder) {
             door: None,
             division: None,
             threshold: false,
+            garage: None,
             head: None,
             performance: crate::joinery::preset(maker),
         })

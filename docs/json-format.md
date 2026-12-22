@@ -517,6 +517,60 @@ A door as joinery: its leaf's nominal size, its frame, its fire rating.
 | `self_closing` | boolean | default `true` | A fire door with a closer. |
 | `smoke_tight` | boolean | default `false` | A smoke tight fire door. |
 
+### GarageKind
+
+How a garage door opens.
+
+- `"sectional"`: Level panels running up and back under the ceiling.
+- `"roller"`: A curtain of slats rolling up into a box over the head.
+- `"up_and_over"`: One panel tilting up.
+- `"side_left"`: Upright panels running along the side wall on the left, seen from inside.
+- `"side_right"`: The same on the right.
+
+### GarageFinish
+
+The face of a garage door's panels.
+
+- `"ribbed"`
+- `"flat"`
+- `"grooved"`
+- `"glazed_top"`: A row of windows in the top panel.
+
+### GarageTrack
+
+The tracks of a sectional garage door.
+
+- `"standard"`
+- `"low_headroom"`
+- `"high_lift"`: Up over the opening first, then back.
+
+### WicketSide
+
+Where a wicket door stands in a garage door.
+
+- `"left"`
+- `"centre"`
+- `"right"`
+
+### Garage
+
+A garage door. The room it needs round its opening, left out, is its kind's, indicative.
+
+| Field | Type | | Description |
+|---|---|---|---|
+| `kind` | [GarageKind](#garagekind) | required |  |
+| `finish` | [GarageFinish](#garagefinish) | default `"ribbed"` | The panels' face. |
+| `sections` | integer |  | How many panels. Left out: by the door's size. |
+| `track` | [GarageTrack](#garagetrack) | default `"standard"` | How a sectional door's tracks run. |
+| `lift` | number |  | How far a high-lift track rises over the opening first. Left out: 0.6 m. |
+| `wicket` | number |  | The width of a sectional door's wicket door, a door for people in it. Left out: none. |
+| `wicket_side` | [WicketSide](#wicketside) | default `"left"` | Where the wicket door stands, seen from inside. |
+| `headroom` | number |  | The room over the opening. |
+| `backroom` | number |  | The room into the garage, from the frame. |
+| `sideroom` | number |  | The room beside the opening. |
+| `box_outside` | boolean | default `false` | A roller's box outside, not in the garage. |
+| `retractable` | boolean | default `false` | An up-and-over door running back whole on tracks, not a canopy. |
+
 ### HeadShape
 
 The shape of an opening's head.
@@ -569,6 +623,7 @@ A door, window or bare hole in a wall, placed by its distance along the wall fro
 | `reveal` | number |  | How far the reveal's insulation laps over the frame. |
 | `division` | string |  | How it is divided into fields, seen from outside, and how each opens. A field is "FIX", "O-L", "O-P" (turning, hinges left or right), "S" (tilting), "OS-L", "OS-P" (tilt and turn), "V" (top hung), "P-L", "P-P" (sliding), "ZP-L", "ZP-P" (lift and slide), "D-L", "D-P" (a door's leaf), with `*` after it for a solid panel; a split is "v(1:OS-L,1:FIX)" side by side or "h(0.3:S,0.7:OS-L)" top to bottom, each part after its share. |
 | `door` | [Door](#door) |  | A door as joinery: the opening's `width` and `height` left out are what its leaf and frame need. |
+| `garage` | [Garage](#garage) |  | What makes a door a garage door; its `width` and `height` are then its opening's. |
 | `head` | [Head](#head) |  | How it ends at the top. Left out: level. |
 | `depth` | number |  | A niche's depth into the wall. Left out: 0.15 m. |
 

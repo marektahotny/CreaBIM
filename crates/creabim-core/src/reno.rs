@@ -292,6 +292,7 @@ mod tests {
             ElementKind::Opening(Opening {
                 niche_depth: None,
                 head: None,
+                garage: None,
                 host: old.id,
                 kind: OpeningKind::Door,
                 offset: 1.0,

@@ -715,6 +715,7 @@ mod tests {
             ElementKind::Opening(Opening {
                 niche_depth: None,
                 head: None,
+                garage: None,
                 host: top_id,
                 kind: OpeningKind::Window,
                 offset: 2.0,

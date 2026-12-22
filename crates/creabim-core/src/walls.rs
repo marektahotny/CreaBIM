@@ -1411,6 +1411,7 @@ mod widen_tests {
         let o = Opening {
             niche_depth: None,
             head: None,
+            garage: None,
             host,
             kind: OpeningKind::Door,
             offset,

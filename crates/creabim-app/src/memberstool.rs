@@ -207,6 +207,10 @@ pub struct MemberSettings {
     /// the bar before placing (MU18); a type, when picked, sets its own.
     pub door: [f64; 3],
     pub window: [f64; 3],
+    /// New doors are garage doors of this kind, and their opening's width,
+    /// height and sill.
+    pub garage: Option<creabim_core::garage::GarageKind>,
+    pub garage_size: [f64; 3],
     pub hole: [f64; 3],
     /// New niches' width, height and sill, their depth into the wall,
     /// and whether they open to its exterior face (else its interior's).
@@ -292,6 +296,11 @@ impl Default for MemberSettings {
             footing_material: Some("Concrete, cast in place".into()),
             door: [0.8, 1.97, 0.0],
             window: [1.2, 1.3, 0.9],
+            garage: None,
+            garage_size: {
+                let [w, h] = creabim_core::garage::SIZE;
+                [w, h, 0.0]
+            },
             hole: [0.3, 0.3, 0.3],
             niche: [1.0, 2.0, 0.0],
             niche_depth: creabim_core::element::NICHE_DEPTH,
@@ -3372,6 +3381,15 @@ fn stair_build_options(m: &MemberSettings) -> Vec<serde_json::Value> {
     v
 }
 
+/// The menu of what new doors are: ordinary, or a kind of garage door.
+fn door_kind_menu(m: &MemberSettings) -> serde_json::Value {
+    serde_json::json!({
+        "kind": "menu", "key": "door.kind", "label": "Kind of door",
+        "value": m.garage.map_or("Ordinary door", |k| k.label()),
+        "hint": "What new doors are: ordinary ones, or a sectional, roller, up-and-over or side-sliding garage door. The rest of a garage door is set in Properties.",
+    })
+}
+
 /// The menu of how new doors, windows and holes end at the top.
 fn head_menu(m: &MemberSettings) -> serde_json::Value {
     serde_json::json!({
@@ -3449,12 +3467,20 @@ pub fn tool_options(state: &PlanState) -> Vec<serde_json::Value> {
         // a roof's timber or a steel member (Statika tab)
         Tool::Beam | Tool::Column if framed => crate::app::framingui::tool_options(m),
         Tool::Door | Tool::Window => {
-            let mut v = if state.tool == Tool::Door {
+            let gate = state.tool == Tool::Door && m.garage.is_some();
+            let mut v = if gate {
+                opening("garage", m.garage_size, "garage door")
+            } else if state.tool == Tool::Door {
                 opening("door", m.door, "door")
             } else {
                 opening("window", m.window, "window")
             };
-            v.push(head_menu(m));
+            if state.tool == Tool::Door {
+                v.insert(0, door_kind_menu(m));
+            }
+            if !gate {
+                v.push(head_menu(m));
+            }
             v.push(toggle(
                 "tagnew",
                 "Tag",
@@ -3849,6 +3875,7 @@ pub fn set_option(state: &mut PlanState, key: &str, v: f64) {
         "footing_base" => m.footing_base = v.clamp(-20.0, 20.0),
         "niche_depth" => m.niche_depth = v.clamp(0.01, 2.0),
         k if k.starts_with("door_")
+            || k.starts_with("garage_")
             || k.starts_with("window_")
             || k.starts_with("hole_")
             || k.starts_with("niche_") =>
@@ -3857,6 +3884,7 @@ pub fn set_option(state: &mut PlanState, key: &str, v: f64) {
             let s = match kind {
                 "door" => &mut m.door,
                 "window" => &mut m.window,
+                "garage" => &mut m.garage_size,
                 "niche" => &mut m.niche,
                 _ => &mut m.hole,
             };

@@ -628,6 +628,10 @@
           "$ref": "#/$defs/Door",
           "description": "A door as joinery: the opening's `width` and `height` left out are what its leaf and frame need."
         },
+        "garage": {
+          "$ref": "#/$defs/Garage",
+          "description": "What makes a door a garage door; its `width` and `height` are then its opening's."
+        },
         "head": {
           "$ref": "#/$defs/Head",
           "description": "How it ends at the top. Left out: level."
@@ -684,6 +688,79 @@
       },
       "required": ["frame"],
       "additionalProperties": false
+    },
+    "Garage": {
+      "type": "object",
+      "description": "A garage door. The room it needs round its opening, left out, is its kind's, indicative.",
+      "properties": {
+        "kind": { "$ref": "#/$defs/GarageKind" },
+        "finish": {
+          "$ref": "#/$defs/GarageFinish",
+          "description": "The panels' face.",
+          "default": "ribbed"
+        },
+        "sections": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many panels. Left out: by the door's size."
+        },
+        "track": {
+          "$ref": "#/$defs/GarageTrack",
+          "description": "How a sectional door's tracks run.",
+          "default": "standard"
+        },
+        "lift": {
+          "type": "number",
+          "description": "How far a high-lift track rises over the opening first. Left out: 0.6 m."
+        },
+        "wicket": {
+          "type": "number",
+          "description": "The width of a sectional door's wicket door, a door for people in it. Left out: none."
+        },
+        "wicket_side": {
+          "$ref": "#/$defs/WicketSide",
+          "description": "Where the wicket door stands, seen from inside.",
+          "default": "left"
+        },
+        "headroom": { "type": "number", "description": "The room over the opening." },
+        "backroom": {
+          "type": "number",
+          "description": "The room into the garage, from the frame."
+        },
+        "sideroom": { "type": "number", "description": "The room beside the opening." },
+        "box_outside": {
+          "type": "boolean",
+          "description": "A roller's box outside, not in the garage.",
+          "default": false
+        },
+        "retractable": {
+          "type": "boolean",
+          "description": "An up-and-over door running back whole on tracks, not a canopy.",
+          "default": false
+        }
+      },
+      "required": ["kind"],
+      "additionalProperties": false
+    },
+    "GarageKind": {
+      "type": "string",
+      "description": "How a garage door opens.",
+      "enum": ["sectional", "roller", "up_and_over", "side_left", "side_right"]
+    },
+    "GarageFinish": {
+      "type": "string",
+      "description": "The face of a garage door's panels.",
+      "enum": ["ribbed", "flat", "grooved", "glazed_top"]
+    },
+    "GarageTrack": {
+      "type": "string",
+      "description": "The tracks of a sectional garage door.",
+      "enum": ["standard", "low_headroom", "high_lift"]
+    },
+    "WicketSide": {
+      "type": "string",
+      "description": "Where a wicket door stands in a garage door.",
+      "enum": ["left", "centre", "right"]
     },
     "Head": {
       "type": "object",
