@@ -20,7 +20,14 @@ const BEAMS: &[&str] = &["IFCBEAM", "IFCBEAMSTANDARDCASE"];
 
 impl Importer<'_> {
     pub(super) fn import_members(&mut self) {
-        let classes = [COLUMNS, BEAMS, &["IFCROOF"], &["IFCSTAIR"], &["IFCRAILING"]];
+        let classes = [
+            COLUMNS,
+            BEAMS,
+            &["IFCROOF"],
+            &["IFCSTAIR"],
+            &["IFCRAILING"],
+            &["IFCTRANSPORTELEMENT"],
+        ];
         for class in classes.concat() {
             let mut ids = self.ids(class).to_vec();
             ids.sort_unstable();
@@ -44,7 +51,7 @@ impl Importer<'_> {
                 } else if BEAMS.contains(&class) {
                     self.native_beam(id, e, &world).map(ElementKind::Beam)
                 } else {
-                    // roofs, stairs and railings from other tools stay
+                    // roofs, stairs, railings and lifts from other tools stay
                     // meshes with their class
                     return;
                 }
@@ -67,6 +74,7 @@ impl Importer<'_> {
             ElementKind::Beam(_) => "Beam",
             ElementKind::Roof(_) => "Roof",
             ElementKind::Stair(_) => "Stair",
+            ElementKind::Lift(_) => "Elevator",
             _ => "Railing",
         };
         let free = self.free_form(id, &kind);
@@ -188,6 +196,9 @@ impl Importer<'_> {
             ElementKind::Column(c) => (c.level, c.material) = (level, material),
             ElementKind::Beam(b) => (b.level, b.material) = (level, material),
             ElementKind::Stair(s) => (s.level, s.material) = (level, material),
+            // its other stops are on storeys that keep their ids from their
+            // GlobalIds
+            ElementKind::Lift(l) => (l.level, l.material) = (level, material),
             ElementKind::Railing(r) => {
                 (r.level, r.material) = (level, material);
                 // the stair it follows keeps its id from its GlobalId

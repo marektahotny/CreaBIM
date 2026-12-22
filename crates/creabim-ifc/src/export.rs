@@ -941,6 +941,9 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
                         props.push(("FreeForm", Prop::Text(own)));
                     }
                     c.pset_on(&[r], crate::import::MEMBER_PSET, &props);
+                    if let ElementKind::Lift(l) = k {
+                        lift_psets(&mut c, l, r);
+                    }
                     if let ElementKind::Pipe(p) = k {
                         chosen_fittings(&mut c, p, r);
                     }
@@ -1734,6 +1737,25 @@ fn own_form(c: &mut Ctx, e: &Element, r: Ref) {
     }
 }
 
+/// A lift's load, car and use as other tools read them.
+fn lift_psets(c: &mut Ctx, l: &creabim_core::lift::Lift, r: Ref) {
+    let people = f64::from(l.persons_in());
+    let common = [
+        ("CapacityPeople", Prop::Measure("IFCCOUNTMEASURE", people)),
+        ("CapacityWeight", Prop::Measure("IFCMASSMEASURE", l.load)),
+        ("FireExit", Prop::Bool(l.evacuation)),
+    ];
+    c.pset_on(&[r], "Pset_TransportElementCommon", &common);
+    let size = |v: f64| Prop::Measure("IFCPOSITIVELENGTHMEASURE", v);
+    let car = [
+        ("FireFightingLift", Prop::Bool(l.fire)),
+        ("ClearWidth", size(l.car[0])),
+        ("ClearDepth", size(l.car[1])),
+        ("ClearHeight", size(l.car[2])),
+    ];
+    c.pset_on(&[r], "Pset_TransportElementElevator", &car);
+}
+
 /// The fittings chosen by hand at pipe `p`'s ends, by name and code, so
 /// other tools read them too.
 fn chosen_fittings(c: &mut Ctx, p: &creabim_core::mep::Pipe, r: Ref) {
@@ -2264,6 +2286,7 @@ fn member_entity(k: &ElementKind) -> (&'static str, &'static str) {
         ElementKind::RoofWindow(_) => ("IFCWINDOW", ",$,$,$,.SKYLIGHT.,.SINGLE_PANEL.,$"),
         ElementKind::Stair(s) if s.ramp.is_some() => ("IFCRAMP", ",$,.STRAIGHT_RUN_RAMP."),
         ElementKind::Stair(s) if s.landing.is_some() => ("IFCSTAIR", ",$,.QUARTER_TURN_STAIR."),
+        ElementKind::Lift(_) => ("IFCTRANSPORTELEMENT", ",$,.ELEVATOR."),
         ElementKind::Stair(_) => ("IFCSTAIR", ",$,.STRAIGHT_RUN_STAIR."),
         ElementKind::Footing(f) => match f.kind {
             creabim_core::FootingKind::Strip => ("IFCFOOTING", ",$,.STRIP_FOOTING."),

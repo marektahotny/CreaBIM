@@ -296,6 +296,7 @@ pub fn draws(model: &Model, e: &Element, rules: &masonry::MasonryRules) -> bool 
         | ElementKind::Slab(_)
         | ElementKind::Footing(_)
         | ElementKind::Stair(_)
+        | ElementKind::Lift(_)
         | ElementKind::Grid(_)
         | ElementKind::Level(_)
         | ElementKind::Dimension(_)

@@ -199,7 +199,12 @@ pub fn section_view_revealing<S: std::borrow::Borrow<SceneItem> + Sync>(
         items.extend(void_lines(model, &project, frame.depth, Some((from, to))));
         for s in scene {
             let s: &SceneItem = s.borrow();
-            for loop_ in cut_loops(s, &frame) {
+            let mut loops = cut_loops(s, &frame);
+            // a lift's shaft and car are hollow: what is in them stays open
+            if matches!(model.get(s.id).map(|e| &e.kind), Some(ElementKind::Lift(_))) {
+                loops = crate::lift::hollow(loops);
+            }
+            for loop_ in loops {
                 let pts: Vec<DVec2> = loop_.iter().map(|p| DVec2::new(p.x, p.y)).collect();
                 let (x0, x1) = (from - 1e-6, to + 1e-6);
                 if pts.iter().all(|p| p.x < x0) || pts.iter().all(|p| p.x > x1) {

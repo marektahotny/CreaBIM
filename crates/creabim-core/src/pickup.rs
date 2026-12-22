@@ -42,6 +42,7 @@ fn placement_keys(tag: &str) -> &'static [&'static str] {
             "level", "start", "end", "rise", "up", "extend", "cuts", "lintel",
         ],
         "Stair" => &["level", "start", "direction", "drawn"],
+        "Lift" => &["level", "top_level", "at", "rotation", "stops"],
         "Railing" => &["level", "path", "stair"],
         "Footing" => &["level", "start", "end", "rotation", "host"],
         "Shaft" => &["level", "boundary"],

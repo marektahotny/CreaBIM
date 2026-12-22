@@ -527,6 +527,7 @@ pub fn transformed(model: &Model, e: &Element, t: &Xform) -> Option<Element> {
         | ElementKind::Beam(_)
         | ElementKind::Roof(_)
         | ElementKind::Stair(_)
+        | ElementKind::Lift(_)
         | ElementKind::Railing(_)
         | ElementKind::Footing(_)
         | ElementKind::Part(_)

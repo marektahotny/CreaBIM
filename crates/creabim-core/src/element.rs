@@ -182,6 +182,8 @@ impl Element {
             // a shaft's top level is soft: without it the shaft stops at
             // its own level's height
             ElementKind::Shaft(s) => vec![s.level],
+            // its highest level is soft too, and so are its stops'
+            ElementKind::Lift(l) => vec![l.level],
             // an object's shape is its type's: without it there is nothing
             // to show, so deleting a type deletes its objects
             ElementKind::Object(o) => std::iter::once(o.level)
@@ -302,6 +304,7 @@ impl Element {
             ElementKind::Soffit(_) => "IfcCovering",
             ElementKind::RoofWindow(_) => "IfcWindow",
             ElementKind::Dormer(_) => "IfcElementAssembly",
+            ElementKind::Lift(_) => "IfcTransportElement",
             ElementKind::Valve(v) => v.kind_def().map_or("IfcValve", |k| k.ifc.0),
             ElementKind::Circuit(_) => "IfcDistributionCircuit",
             ElementKind::Guide(_) => "Guide",
@@ -520,6 +523,7 @@ impl Element {
             ElementKind::Soffit(f) => f.validate(),
             ElementKind::RoofWindow(w) => w.validate(),
             ElementKind::Dormer(d) => d.validate(),
+            ElementKind::Lift(l) => l.validate(),
             ElementKind::Valve(v) => v.validate(),
             ElementKind::Circuit(c) => c.validate(),
             ElementKind::Cut(c) => {
@@ -632,6 +636,8 @@ pub enum ElementKind {
     /// A dormer on a roof's slope (vikier): its walls and roof are
     /// elements of their own, made by [`crate::dormer::settle`].
     Dormer(crate::dormer::Dormer),
+    /// A lift with its car, doors, stops and shaft (výťah).
+    Lift(Box<crate::lift::Lift>),
     /// A final circuit of the electrical installation.
     Circuit(crate::electrical::Circuit),
     /// What the calculations found about rooms, pipes, valves and
@@ -666,6 +672,7 @@ impl ElementKind {
             ElementKind::Beam(_) => "Beam",
             ElementKind::Roof(_) => "Roof",
             ElementKind::Stair(_) => "Stair",
+            ElementKind::Lift(_) => "Elevator",
             ElementKind::Railing(_) => "Railing",
             ElementKind::Note(_) => "Note",
             ElementKind::TextStyle(_) => "TextStyle",

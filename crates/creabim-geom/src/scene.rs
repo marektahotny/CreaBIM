@@ -1032,6 +1032,37 @@ fn build_scene_unjoined(
                 }
                 continue;
             }
+            // each part in its look; the shaft in the lift's own material
+            ElementKind::Lift(l) => {
+                for (part, mesh) in crate::lift::parts(model, l) {
+                    let own = creabim_core::material_of(model, e)
+                        .filter(|_| part == crate::lift::LiftPart::Shaft);
+                    let glass = part.is_glass();
+                    let shaft = part == crate::lift::LiftPart::Shaft;
+                    out.push(SceneItem {
+                        id: e.id,
+                        mesh,
+                        color: own.map_or(part.color(), |(_, m)| m.color),
+                        surface: match own {
+                            Some((_, m)) => m.surface(),
+                            None if glass => GLASS_SURFACE,
+                            None if shaft => PLAIN_SURFACE,
+                            None => METAL_SURFACE,
+                        },
+                        ghost: false,
+                        // a piece of its own in a section, not the shaft's
+                        layer: (!shaft).then_some(LayerPart {
+                            index: usize::MAX,
+                            material: None,
+                            function: creabim_core::LayerFunction::Structure,
+                            core: false,
+                            priority: 0,
+                        }),
+                        finish: glass.then_some("Glass"),
+                    });
+                }
+                continue;
+            }
             ElementKind::FreeMesh(f) => {
                 let z = f
                     .level

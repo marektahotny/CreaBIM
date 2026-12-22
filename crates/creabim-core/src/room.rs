@@ -1400,8 +1400,8 @@ pub fn outline(model: &Model, room: ElementId) -> Option<Vec<DVec2>> {
 }
 
 /// A room's floor area, 0 when it is not enclosed: inside its outline,
-/// less the shafts (a stair well, a lift) that open its floor to the
-/// storey below.
+/// less the shafts (a stair well) that open its floor to the storey below
+/// and the lifts standing in it.
 pub fn area(model: &Model, room: ElementId) -> f64 {
     match model.get(room).map(|e| &e.kind) {
         Some(ElementKind::Room(r)) => shape_of(model, r).map_or(0.0, |s| net_area(model, r, &s)),
@@ -1480,7 +1480,21 @@ pub fn net_area(model: &Model, r: &Room, s: &RoomShape) -> f64 {
             _ => None,
         })
         .sum();
-    (s.area() - voids).max(0.0)
+    // and the lifts standing in it
+    let lifts: f64 = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Lift(l) => Some(l.taken(model, floor)),
+            _ => None,
+        })
+        .flatten()
+        .filter(|o| {
+            let middle = o.iter().copied().sum::<DVec2>() / o.len().max(1) as f64;
+            crate::polygon::contains(&s.outline, middle)
+        })
+        .map(|o| crate::polygon::signed_area2(&o).abs() / 2.0)
+        .sum();
+    (s.area() - voids - lifts).max(0.0)
 }
 
 /// How tall a room is: its own height, else up to the underside of the

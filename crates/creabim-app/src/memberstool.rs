@@ -267,6 +267,8 @@ pub struct MemberSettings {
     pub sun_tunnel: crate::roofwindowui::RoofWindowDraft,
     /// What the Dormer tool sets next (George 2026-12-17).
     pub dormer: crate::dormerui::DormerDraft,
+    /// What the Elevator tool sets next (George 2026-12-22).
+    pub lift: crate::liftui::LiftDraft,
     /// Heights and build-ups of new constructions (George 2026-11-24).
     pub place: crate::placement::Placement,
 }
@@ -325,6 +327,7 @@ impl Default for MemberSettings {
             rooflight: crate::roofwindowui::RoofWindowDraft::rooflight(),
             sun_tunnel: crate::roofwindowui::RoofWindowDraft::tunnel(),
             dormer: Default::default(),
+            lift: crate::liftui::LiftDraft::new(),
             place: Default::default(),
         }
     }
@@ -645,6 +648,7 @@ pub fn click(
         Tool::RoofWindow | Tool::Rooflight | Tool::SunTunnel => {
             crate::roofwindowui::click(doc, level, tool, p, state, selection)
         }
+        Tool::Lift => crate::liftui::click(doc, level, p, state, selection),
         Tool::Dormer => crate::dormerui::click(doc, level, p, state, selection),
         Tool::Capping | Tool::ChimneyFlashing | Tool::RoofOutlet => {
             crate::flashingui::roof_metal_click(doc, level, tool, p, state, selection)
@@ -3580,6 +3584,7 @@ pub fn tool_options(state: &PlanState) -> Vec<serde_json::Value> {
         Tool::RoofWindow => crate::roofwindowui::tool_options(&m.roof_window),
         Tool::Rooflight => crate::roofwindowui::tool_options(&m.rooflight),
         Tool::SunTunnel => crate::roofwindowui::tool_options(&m.sun_tunnel),
+        Tool::Lift => crate::liftui::tool_options(&m.lift),
         Tool::Dormer => crate::dormerui::tool_options(&m.dormer),
         // an RC lintel between supports: its size comes from its span
         Tool::Beam if m.free_lintel => vec![
@@ -3865,6 +3870,7 @@ pub fn set_option(state: &mut PlanState, key: &str, v: f64) {
         k if k.starts_with("flashing.") => crate::flashingui::set_option(&mut m.flashing, k, v),
         "beam_depth" => m.beam_depth = v.clamp(0.05, 3.0),
         "pitch" => m.roof_pitch = v.clamp(1.0, 75.0),
+        "lift_rotation" => m.lift.rotation = v.rem_euclid(360.0),
         "stair_width" => m.stair_width = v.clamp(0.5, 5.0),
         "stair_edge" => m.stair_build.edge_offset = v.clamp(0.0, 0.5),
         "stair_well" => m.stair_build.well = v.clamp(0.0, 3.0),
@@ -3915,6 +3921,7 @@ pub fn toggle_option(state: &mut PlanState, what: &str) {
         w if w.starts_with("roofwin.") => {
             crate::roofwindowui::toggle_option(&mut m.roof_window, w);
         }
+        "lift.turn" => m.lift.turn(),
         "niche.inside" => m.niche_outside = false,
         "niche.outside" => m.niche_outside = true,
         "hole.auto" => m.hole_host = 0,

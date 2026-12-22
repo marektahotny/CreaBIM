@@ -140,7 +140,7 @@ impl Layout {
 }
 
 /// The order element categories are listed in: as a house is built.
-pub const CATEGORY_ORDER: [&str; 28] = [
+pub const CATEGORY_ORDER: [&str; 29] = [
     "Openings cut",
     "Walled-up openings",
     "Backfill",
@@ -154,6 +154,7 @@ pub const CATEGORY_ORDER: [&str; 28] = [
     "Lintels",
     "Slabs",
     "Stairs",
+    "Elevators",
     "Chimneys",
     "Roofs",
     "Ceilings",
@@ -543,6 +544,17 @@ fn measured(
                 st.waist,
             )
         }
+        // a lift: a piece, with what its own shaft's walls take
+        ElementKind::Lift(l) => (
+            "Elevators",
+            l.level,
+            Quantity {
+                volume: l.shaft_volume(model),
+                count: 1,
+                ..Default::default()
+            },
+            0.0,
+        ),
         // a railing: its length
         ElementKind::Railing(r) => {
             let path = r.path_in(model);

@@ -113,6 +113,7 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
             },
             T(Tool::Stair),
             T(Tool::Railing),
+            T(Tool::Lift),
             act(
                 "railing:check",
                 "Check railings",

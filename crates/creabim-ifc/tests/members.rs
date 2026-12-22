@@ -179,3 +179,44 @@ fn fittings_chosen_by_hand_go_out_with_their_pipe() {
     let back = import_ifcx(&export_ifcx(&m)).unwrap();
     assert_eq!(back.model.get(id), m.get(id));
 }
+
+/// A lift goes out with its kind and its load, and comes back as it was.
+#[test]
+fn a_lift_goes_out_as_an_elevator_and_comes_back() {
+    use creabim_core::lift::{Lift, LiftSide, KINDS};
+    let mut m = sample_house();
+    let level = m
+        .levels()
+        .min_by(|a, b| a.1.elevation.total_cmp(&b.1.elevation))
+        .unwrap()
+        .0
+        .id;
+    let mut lift = Lift::new(level, glam::DVec2::new(30.0, 4.0), &KINDS[2]);
+    lift.rotation = 30.0;
+    lift.fire = true;
+    lift.top_level = Some(lift.top(&m));
+    lift.set_stop(level, 1.5, vec![LiftSide::Back]);
+    let e = Element::new("Lift", ElementKind::Lift(Box::new(lift)));
+    Transaction::new("lift")
+        .insert(e.clone())
+        .apply(&mut m)
+        .unwrap();
+    let text = export_ifc4(&m, &ExportOptions::default());
+    assert!(text
+        .lines()
+        .any(|l| l.contains("IFCTRANSPORTELEMENT(") && l.contains(".ELEVATOR.")));
+    assert!(text.contains("'CapacityWeight',$,IFCMASSMEASURE(630.)"));
+    assert!(text.contains("'FireFightingLift',$,IFCBOOLEAN(.T.)"));
+    let back = creabim_ifc::import_ifc(&text).unwrap().model;
+    let found = back
+        .iter()
+        .find(|x| matches!(x.kind, ElementKind::Lift(_)))
+        .expect("read back");
+    let (ElementKind::Lift(a), ElementKind::Lift(b)) = (&found.kind, &e.kind) else {
+        panic!()
+    };
+    assert_eq!((a.at, a.load, a.fire), (b.at, b.load, b.fire));
+    assert_eq!((&a.stops, a.top_level), (&b.stops, b.top_level));
+    let r = import_ifcx(&export_ifcx(&m)).unwrap();
+    assert_eq!(r.model.get(e.id), Some(&e));
+}

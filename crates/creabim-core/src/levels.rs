@@ -257,6 +257,17 @@ pub fn rebase(model: &Model, e: &Element, from: ElementId, to: ElementId) -> Ele
                 };
             }
         }
+        ElementKind::Lift(l) => {
+            l.top_level = l.top_level.and_then(|t| shifted(model, from, to, t));
+            l.stops = l
+                .stops
+                .drain(..)
+                .filter_map(|mut s| {
+                    s.level = shifted(model, from, to, s.level)?;
+                    Some(s)
+                })
+                .collect();
+        }
         ElementKind::Shaft(s) => {
             s.level = to;
             s.top_level = s.top_level.and_then(|l| shifted(model, from, to, l));
