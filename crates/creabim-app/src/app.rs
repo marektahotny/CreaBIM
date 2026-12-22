@@ -104,6 +104,8 @@ mod floorheatui;
 mod fragmentui;
 #[path = "framingui.rs"]
 pub(crate) mod framingui;
+#[path = "freeui.rs"]
+mod freeui;
 #[path = "gridvis.rs"]
 mod gridvis;
 #[path = "heatlossui.rs"]
@@ -1752,7 +1754,7 @@ impl CreaBimApp {
             return Default::default();
         }
         let model = self.doc.model();
-        let Some(ElementKind::FreeMesh(m)) = model.get(id).map(|e| &e.kind) else {
+        let Some(m) = model.get(id).and_then(Element::mesh) else {
             return Default::default();
         };
         let Some(md) = m.modifiers.get(i).filter(|md| md.enabled) else {
@@ -1932,13 +1934,13 @@ impl CreaBimApp {
             return;
         };
         let model = self.doc.model();
-        let Some(ElementKind::FreeMesh(m)) = model.get(id).map(|e| &e.kind) else {
+        let Some(m) = model.get(id).and_then(Element::mesh) else {
             return;
         };
         // the model point in the mesh's own axes (its turn and scale undone)
         let local = m.to_local((w - m.origin.truncate()).extend(0.0));
         let r = self.doc.edit(id, "Set radial centre", |e| {
-            if let ElementKind::FreeMesh(m) = &mut e.kind {
+            if let Some(m) = e.mesh_mut() {
                 if let Some(creabim_core::Modifier {
                     kind: creabim_core::ModifierKind::RadialArray { center, .. },
                     ..
@@ -3184,7 +3186,7 @@ impl CreaBimApp {
         };
         let d = self.extrude_distance;
         let r = self.doc.edit(id, "Extrude face", |e| {
-            if let ElementKind::FreeMesh(m) = &mut e.kind {
+            if let Some(m) = e.mesh_mut() {
                 if face < m.mesh.faces.len() {
                     m.mesh.extrude_face(face, d);
                 }
@@ -3670,17 +3672,28 @@ impl CreaBimApp {
                 continue;
             }
             // the face picked, and its copies made by modifiers
-            let face: std::collections::HashSet<usize> =
-                match (self.face, self.doc.model().get(item.id).map(|e| &e.kind)) {
-                    (Some(f), Some(ElementKind::FreeMesh(m))) => {
-                        let ev = m.evaluated();
-                        (0..ev.mesh.faces.len())
-                            .filter(|&i| ev.source[i] == Some(f))
-                            .flat_map(|i| face_triangles(&ev.mesh, i))
-                            .collect()
-                    }
-                    _ => Default::default(),
-                };
+            let of = self.doc.model().get(item.id);
+            let face: std::collections::HashSet<usize> = match (self.face, of.map(|e| &e.kind)) {
+                (Some(f), Some(_)) if of.is_some_and(|e| e.free.is_some()) => {
+                    let model = self.doc.model();
+                    (0..item.mesh.indices.len() / 3)
+                        .filter(|&t| {
+                            of.zip(triangle_middle(&item.mesh, t))
+                                .is_some_and(|(e, (at, n))| {
+                                    creabim_geom::freeform::face_at(model, e, at, n) == Some(f)
+                                })
+                        })
+                        .collect()
+                }
+                (Some(f), Some(ElementKind::FreeMesh(m))) => {
+                    let ev = m.evaluated();
+                    (0..ev.mesh.faces.len())
+                        .filter(|&i| ev.source[i] == Some(f))
+                        .flat_map(|i| face_triangles(&ev.mesh, i))
+                        .collect()
+                }
+                _ => Default::default(),
+            };
             let plain = if mode == crate::render3d::RenderMode::HiddenLine {
                 [0.97, 0.97, 0.96]
             } else {
@@ -4055,9 +4068,23 @@ impl CreaBimApp {
                     .model()
                     .iter()
                     .filter_map(|e| match &e.kind {
-                        ElementKind::FreeMesh(m) => Some((e.id, m.clone())),
+                        ElementKind::FreeMesh(m) if e.free.is_none() => Some((e.id, m.clone())),
                         _ => None,
                     })
+                    .collect()
+            } else {
+                HashMap::new()
+            };
+            // free forms' bodies and how high their levels are
+            let bodies: HashMap<ElementId, (creabim_core::FreeMesh, f64)> = if faces_on {
+                let model = self.doc.model();
+                let up = |l: Option<ElementId>| {
+                    l.and_then(|l| model.level(l)).map_or(0.0, |l| l.elevation)
+                };
+                model
+                    .iter()
+                    .filter_map(|e| Some((e.id, &e.free.as_deref()?.body)))
+                    .map(|(id, m)| (id, (m.clone(), up(m.level))))
                     .collect()
             } else {
                 HashMap::new()
@@ -4071,7 +4098,9 @@ impl CreaBimApp {
                         let face = pick::face_of_triangle(&ev.mesh, f.hit.triangle)?;
                         ev.source.get(face).copied().flatten()
                     }
-                    _ => None,
+                    _ => bodies.get(&f.hit.id).and_then(|(m, up)| {
+                        creabim_geom::freeform::face_of_body(m, *up, f.point, f.normal)
+                    }),
                 };
                 Some(crate::modal::FacePick {
                     id: f.hit.id,
@@ -4727,14 +4756,19 @@ impl CreaBimApp {
 
     /// The face of a mass a hit lands on.
     fn face_of_hit(&self, h: &pick::Hit) -> Option<usize> {
-        match self.doc.model().get(h.id).map(|e| &e.kind) {
-            Some(ElementKind::FreeMesh(m)) => {
-                let ev = m.evaluated();
-                let f = pick::face_of_triangle(&ev.mesh, h.triangle)?;
-                ev.source.get(f).copied().flatten()
-            }
-            _ => None,
+        let model = self.doc.model();
+        let e = model.get(h.id)?;
+        if e.free.is_some() {
+            let mesh = &self.scene.get(h.item)?.mesh;
+            let (at, n) = triangle_middle(mesh, h.triangle)?;
+            return creabim_geom::freeform::face_at(model, e, at, n);
         }
+        let ElementKind::FreeMesh(m) = &e.kind else {
+            return None;
+        };
+        let ev = m.evaluated();
+        let f = pick::face_of_triangle(&ev.mesh, h.triangle)?;
+        ev.source.get(f).copied().flatten()
     }
 
     /// The element a click on the 3D view takes along a ray: the nearest,
@@ -5880,8 +5914,7 @@ impl CreaBimApp {
     /// its settings; Add modifier above them.
     fn modifiers_tab(&mut self, ui: &mut egui::Ui, id: ElementId) {
         use creabim_core::{Modifier, ModifierKind};
-        let Some(ElementKind::FreeMesh(before)) = self.doc.model().get(id).map(|e| e.kind.clone())
-        else {
+        let Some(before) = self.doc.model().get(id).and_then(|e| e.mesh().cloned()) else {
             ui.label(
                 egui::RichText::new(crate::i18n::t("This element takes no modifiers yet.")).weak(),
             );
@@ -6392,9 +6425,7 @@ impl CreaBimApp {
             None => {}
         }
         if m != before && !label.is_empty() {
-            let r = self
-                .doc
-                .edit_merged(id, label, |e| e.kind = ElementKind::FreeMesh(m.clone()));
+            let r = self.doc.edit_merged(id, label, |e| e.set_mesh(m.clone()));
             self.report(r, format!("{label}."));
         }
     }
@@ -6402,8 +6433,7 @@ impl CreaBimApp {
     /// A mass's face tools (MU39): pick a face in a view, then extrude it,
     /// move it, inset it or taper it; or subdivide the whole mesh.
     fn mesh_edit_section(&mut self, ui: &mut egui::Ui, id: ElementId) {
-        let Some(ElementKind::FreeMesh(before)) = self.doc.model().get(id).map(|e| e.kind.clone())
-        else {
+        let Some(before) = self.doc.model().get(id).and_then(|e| e.mesh().cloned()) else {
             return;
         };
         let hint = "say:Click a face of the mass in a view to pick it, then: Extrude pushes it out with new sides (E), Move slides it, Inset draws a smaller face inside its edges (for a reveal, a recessed panel, a parapet: inset the roof face, then push it down), Taper shrinks it. The tools change the mesh under its modifiers.";
@@ -6492,9 +6522,7 @@ impl CreaBimApp {
             label = "Subdivide mesh";
         }
         if !label.is_empty() && m != before {
-            let r = self
-                .doc
-                .edit(id, label, |e| e.kind = ElementKind::FreeMesh(m.clone()));
+            let r = self.doc.edit(id, label, |e| e.set_mesh(m.clone()));
             self.report(
                 r,
                 if label == "Inset face" {
@@ -10904,6 +10932,9 @@ crate::props::row(ui, "File names", |ui| {
             }
         }
         self.bond_rows(ui, &e);
+        self.free_rows(ui, &e);
+        // a free form's shape is its body's: the sizes it had are only shown
+        crate::props::lock_sizes(e.free.is_some());
         if self.prop_header(ui, "element", section, true, None) {
             match &mut edited.kind {
                 ElementKind::Level(l) => {
@@ -10930,7 +10961,7 @@ crate::props::row(ui, "File names", |ui| {
                 }
                 ElementKind::Wall(w) => {
                     let mut curtain = w.curtain.is_some();
-                    if crate::props::switch(ui, &mut curtain, "Curtain wall")
+                    if e.free.is_none() && crate::props::switch(ui, &mut curtain, "Curtain wall")
                     .on_hover_text(crate::i18n::t("A grid of mullions holding glass or solid panels; doors in it take the place of panels"))
                     .changed()
                 {
@@ -14016,6 +14047,7 @@ crate::props::row(ui, "File names", |ui| {
         if new_style {
             self.status = "New text style: set its font, size and colour below.".into();
         }
+        crate::props::lock_sizes(false);
         if let Some(msg) = crate::annotate::style_inline(ui, &mut self.doc, &edited.kind, new_style)
         {
             self.status = msg;
@@ -14347,11 +14379,11 @@ crate::props::row(ui, "File names", |ui| {
         if self.selection.active.is_none() {
             out.push(PropTab::Model3d);
         }
-        if let Some(ElementKind::FreeMesh(_)) = self
+        if self
             .selection
             .active
             .and_then(|id| self.doc.model().get(id))
-            .map(|e| &e.kind)
+            .is_some_and(|e| e.mesh().is_some())
         {
             if let Some(at) = out.iter().position(|t| *t == PropTab::Element) {
                 out.insert(at + 1, PropTab::Modifiers);
@@ -16332,6 +16364,14 @@ fn ground_spacing(s: f64) -> f64 {
     } else {
         1.0
     }
+}
+
+/// The middle of triangle `t` of a mesh, and the way it faces.
+fn triangle_middle(mesh: &creabim_geom::TriMesh, t: usize) -> Option<(DVec3, DVec3)> {
+    let i = mesh.indices.get(t * 3..t * 3 + 3)?;
+    let p = [i[0], i[1], i[2]].map(|v| glam::Vec3::from(mesh.positions[v as usize]).as_dvec3());
+    let n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero();
+    Some(((p[0] + p[1] + p[2]) / 3.0, n))
 }
 
 /// Framing that stays solid in X-ray: columns, beams, stairs and railings,

@@ -252,6 +252,20 @@ pub fn floor_area_perimeter(model: &Model, level: creabim_core::ElementId) -> Op
     (p > 1e-6 && a > 1e-6).then_some((a, p))
 }
 
+/// How many times the area its sizes give `e` has: 1 but for a free form,
+/// whose body may be larger or smaller; noted when its U is only its
+/// build-up's.
+fn free_share(model: &Model, e: &creabim_core::Element, miss: &mut impl FnMut(Missing)) -> f64 {
+    use creabim_core::freeform;
+    if e.free.is_none() {
+        return 1.0;
+    }
+    if freeform::missing(e).contains(&freeform::Datum::U) {
+        miss(Missing::FreeForm);
+    }
+    freeform::factors(model, e).0
+}
+
 /// The heat loss of every room by the detailed method.
 pub fn building(model: &Model, o: &Opts) -> BuildingLoss {
     let rooms = rooms_of(model);
@@ -392,6 +406,8 @@ pub fn building(model: &Model, o: &Opts) -> BuildingLoss {
             };
             let len = ring[i].distance(ring[(i + 1) % n]);
             let gross = len * hs;
+            // a free wall's face against the one its sizes give
+            let own = free_share(model, we, &mut miss);
             match edges[k][i] {
                 Edge::Outside(_) => {
                     a_env += gross;
@@ -478,7 +494,14 @@ pub fn building(model: &Model, o: &Opts) -> BuildingLoss {
                                     None => miss(Missing::WallBuildUp),
                                 }
                             }
-                            add("Outside wall", &name, net.max(0.0), uw + tb, 1.0, Some(az))
+                            add(
+                                "Outside wall",
+                                &name,
+                                net.max(0.0) * own,
+                                uw + tb,
+                                1.0,
+                                Some(az),
+                            )
                         }
                         None => miss(Missing::WallBuildUp),
                     }
@@ -491,7 +514,14 @@ pub fn building(model: &Model, o: &Opts) -> BuildingLoss {
                     ) {
                         (Ok(f), Some((uw, _))) if f > 0.0 => {
                             let label = format!("{} {} (nevykurovaná)", room_number(x.e), x.e.name);
-                            add("To the room", label.trim(), gross, uw, round3(f), None)
+                            add(
+                                "To the room",
+                                label.trim(),
+                                gross * own,
+                                uw,
+                                round3(f),
+                                None,
+                            )
                         }
                         (Ok(_), Some(_)) => {}
                         (Err(m), _) => miss(m),
@@ -505,7 +535,7 @@ pub fn building(model: &Model, o: &Opts) -> BuildingLoss {
                         Some((uw, _)) => add(
                             "To the room",
                             label.trim(),
-                            gross,
+                            gross * own,
                             uw,
                             round3((ti - x.ti) / dt),
                             None,
@@ -611,7 +641,7 @@ pub fn building(model: &Model, o: &Opts) -> BuildingLoss {
                             "To the room below"
                         },
                         label.trim(),
-                        shared,
+                        shared * slab.map_or(1.0, |s| free_share(model, s, &mut miss)),
                         u,
                         round3((ti - x.ti) / dt),
                         None,
@@ -640,6 +670,7 @@ pub fn building(model: &Model, o: &Opts) -> BuildingLoss {
             match slab.and_then(|s| u_of(model, s, R_FLOOR)) {
                 Some((u, name)) => {
                     a_env += area_out;
+                    let own_area = slab.map_or(1.0, |s| free_share(model, s, &mut miss));
                     // B′ of the whole storey for a room with no outside wall
                     // or a well insulated floor, else the room's own (E.2)
                     let own = exposed(k);
@@ -658,7 +689,7 @@ pub fn building(model: &Model, o: &Opts) -> BuildingLoss {
                             add(
                                 "Floor on the ground",
                                 &name,
-                                area_out,
+                                area_out * own_area,
                                 round3(ue),
                                 round3(fa * f_ig * fg),
                                 None,
@@ -709,7 +740,8 @@ pub fn building(model: &Model, o: &Opts) -> BuildingLoss {
                         Some((u, name)) => {
                             a_env += area_out * slope;
                             along_with(Joint::Roof, 1.0);
-                            add("Roof", &name, area_out * slope, u + tb, 1.0, None)
+                            let own = free_share(model, e, &mut miss);
+                            add("Roof", &name, area_out * slope * own, u + tb, 1.0, None)
                         }
                         None => miss(Missing::RoofBuildUp),
                     }

@@ -803,6 +803,7 @@ pub fn import_ifcx(json: &str) -> Result<ImportResult, ImportError> {
         list.push(Element {
             locked: false,
             display: vec![],
+            free: None,
             mark: None,
             reno: None,
             id,
@@ -865,6 +866,7 @@ impl Builder {
             Some((name, kind @ ElementKind::Material(_))) => Element {
                 locked: false,
                 display: vec![],
+                free: None,
                 mark: None,
                 reno: None,
                 id,
@@ -893,6 +895,7 @@ impl Builder {
                 Element {
                     locked: false,
                     display: vec![],
+                    free: None,
                     mark: None,
                     reno: None,
                     source: None,
@@ -949,6 +952,7 @@ impl Builder {
             self.levels.push(Element {
                 locked: false,
                 display: vec![],
+                free: None,
                 mark: None,
                 reno: None,
                 source: None,
@@ -1014,6 +1018,7 @@ impl Builder {
                 let e = Element {
                     locked: false,
                     display: vec![],
+                    free: None,
                     mark: None,
                     reno: None,
                     id,
@@ -1085,6 +1090,7 @@ impl Builder {
                         self.main.push(Element {
                             locked: false,
                             display: vec![],
+                            free: None,
                             mark: None,
                             reno: None,
                             source: None,
@@ -1119,6 +1125,7 @@ impl Builder {
                     self.main.push(Element {
                         locked: false,
                         display: vec![],
+                        free: None,
                         mark: None,
                         reno: None,
                         source: None,
@@ -1161,6 +1168,7 @@ impl Builder {
                         self.main.push(Element {
                             locked: false,
                             display: vec![],
+                            free: None,
                             mark: None,
                             reno: None,
                             source: None,
@@ -1205,6 +1213,7 @@ impl Builder {
                     self.openings.push(Element {
                         locked: false,
                         display: vec![],
+                        free: None,
                         mark: None,
                         reno: None,
                         source: None,
@@ -1252,6 +1261,7 @@ impl Builder {
             self.main.push(Element {
                 locked: false,
                 display: vec![],
+                free: None,
                 mark: None,
                 reno: None,
                 source: None,

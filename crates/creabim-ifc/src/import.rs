@@ -575,6 +575,7 @@ impl<'a> Importer<'a> {
             self.type_elems.push(Element {
                 locked: false,
                 display: vec![],
+                free: None,
                 mark: None,
                 reno: None,
                 id: eid,
@@ -644,6 +645,7 @@ impl<'a> Importer<'a> {
         self.wall_elems.push(Element {
             locked: false,
             display: vec![],
+            free: None,
             mark: None,
             reno: None,
             source: None,
@@ -672,6 +674,7 @@ impl<'a> Importer<'a> {
         self.opening_elems.push(Element {
             locked: false,
             display: vec![],
+            free: None,
             mark: None,
             reno: None,
             source: None,
@@ -713,6 +716,7 @@ impl<'a> Importer<'a> {
                 self.opening_elems.push(Element {
                     locked: false,
                     display: vec![],
+                    free: None,
                     mark: None,
                     reno: None,
                     source: None,
@@ -911,6 +915,7 @@ impl<'a> Importer<'a> {
             self.level_elems.push(Element {
                 locked: false,
                 display: vec![],
+                free: None,
                 mark: None,
                 reno: None,
                 source: None,
@@ -1406,6 +1411,9 @@ impl<'a> Importer<'a> {
         if self.written_as_mesh(id) {
             return self.import_free_mesh(id);
         }
+        if self.own_form(id, e) {
+            return;
+        }
         let world = self.g.placement(e.arg(5));
         let walls = match self.multi_wall(id, e, &world) {
             Some(walls) => walls,
@@ -1492,6 +1500,7 @@ impl<'a> Importer<'a> {
         self.wall_elems.push(Element {
             locked: false,
             display: vec![],
+            free: None,
             mark: None,
             reno: None,
             source: None,
@@ -1672,6 +1681,9 @@ impl<'a> Importer<'a> {
         if self.written_as_mesh(id) {
             return self.import_free_mesh(id);
         }
+        if self.own_form(id, e) {
+            return;
+        }
         let world = self.g.placement(e.arg(5));
         let p = match self.slab_shape(e, &world) {
             Ok(p) => p,
@@ -1708,6 +1720,7 @@ impl<'a> Importer<'a> {
         self.wall_elems.push(Element {
             locked: false,
             display: vec![],
+            free: None,
             mark: None,
             reno: None,
             source: None,
@@ -1919,6 +1932,7 @@ impl<'a> Importer<'a> {
         self.opening_elems.push(Element {
             locked: false,
             display: vec![],
+            free: None,
             mark: None,
             reno: None,
             source: None,
@@ -2002,6 +2016,7 @@ impl<'a> Importer<'a> {
         self.other_elems.push(Element {
             locked: false,
             display: vec![],
+            free: None,
             mark: None,
             reno: None,
             source: None,

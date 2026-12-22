@@ -112,6 +112,15 @@ pub fn push_face(
     s: f64,
 ) -> Option<Vec<Element>> {
     let first = elements.first()?;
+    if first.free.is_some() {
+        // only its own body: what is cut in it stays where it is
+        let mut e = first.clone();
+        let done = push_face(model, &[first.as_mass()?], face, s)?;
+        e.set_mesh(done.first()?.mesh()?.clone());
+        let mut out = elements.to_vec();
+        out[0] = e;
+        return Some(out);
+    }
     let mut out = elements.to_vec();
     let n = face.normal.normalize_or_zero();
     let look = facing(n);

@@ -13,7 +13,7 @@
 use crate::schedule::{Column, Field, Row, Schedule};
 use creabim_core::takeoff::{self, GroupBy, Layout, Line, Quantity, CATEGORY_ORDER};
 use creabim_core::words::tr;
-use creabim_core::{ElementId, Model, ScheduleCategory};
+use creabim_core::{Element, ElementId, Model, ScheduleCategory};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -104,6 +104,11 @@ pub fn measure(model: &Model, scene: &[crate::scene::SceneItem]) -> Vec<Line> {
             continue;
         };
         if v <= 1e-9 || v > room * 1.01 + 1e-6 {
+            continue;
+        }
+        // a free form's typed area counts
+        let typed = |e: &Element| e.free.as_ref().is_some_and(|f| f.data.area.is_some());
+        if model.get(l.element).is_some_and(typed) {
             continue;
         }
         l.quantity.volume = v;

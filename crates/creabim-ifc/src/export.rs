@@ -336,6 +336,8 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
         .iter()
         .filter(|e| {
             creabim_core::screen::screen_of(model, e).is_some()
+                || (e.free.is_some()
+                    && matches!(e.kind, ElementKind::Wall(_) | ElementKind::Slab(_)))
                 || matches!(&e.kind, ElementKind::Wall(w) if !w.attach_base.is_empty())
         })
         .map(|e| e.id)
@@ -609,10 +611,11 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
                     ",$,.PARTITIONING."
                 };
                 let r = product(&mut c, "IFCWALL", e, pl, shape, tail);
+                own_form(&mut c, e, r);
                 of_type(e, r);
                 wall_refs.insert(e.id, (r, pl));
                 contained.entry(Some(wall.level)).or_default().push(r);
-                if cut.is_none() || layers_mode {
+                if cut.is_none() || layers_mode || e.free.is_some() {
                     let z = elevation(Some(wall.level));
                     write_layer_parts(
                         &mut c,
@@ -678,9 +681,10 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
                     creabim_core::SlabKind::Floor => ",$,.FLOOR.",
                 };
                 let r = product(&mut c, "IFCSLAB", e, pl, shape, tail);
+                own_form(&mut c, e, r);
                 of_type(e, r);
                 contained.entry(Some(slab.level)).or_default().push(r);
-                if cut.is_none() || layers_mode {
+                if cut.is_none() || layers_mode || e.free.is_some() {
                     let z = elevation(Some(slab.level));
                     write_layer_parts(
                         &mut c,
@@ -848,10 +852,18 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
                 } else if let Ok(json) = serde_json::to_string(k) {
                     // its own definition, so CreaBIM reads it back as the
                     // same column, beam, roof, stair or railing
-                    let props = [("Definition", Prop::Text(json))];
+                    let mut props = vec![("Definition", Prop::Text(json))];
+                    // and a free form's own body with its calculation data
+                    if let Some(own) = e
+                        .free
+                        .as_deref()
+                        .and_then(|f| serde_json::to_string(f).ok())
+                    {
+                        props.push(("FreeForm", Prop::Text(own)));
+                    }
                     c.pset_on(&[r], crate::import::MEMBER_PSET, &props);
                 }
-                if cut.is_none() || layers_mode {
+                if cut.is_none() || layers_mode || e.free.is_some() {
                     write_layer_parts(
                         &mut c,
                         model,
@@ -1528,6 +1540,19 @@ fn layers_differ(e: &Element, joins: &HashMap<ElementId, creabim_core::WallEnds>
         ElementKind::Slab(s) => !s.layer_edges.is_empty(),
         ElementKind::Roof(r) => !r.layer_edges.is_empty(),
         _ => false,
+    }
+}
+
+/// A wall or slab turned into a free form: its definition and its own body
+/// with its calculation data, so CreaBIM reads it back as it was.
+fn own_form(c: &mut Ctx, e: &Element, r: Ref) {
+    let Some(f) = e.free.as_deref() else { return };
+    if let (Ok(kind), Ok(own)) = (serde_json::to_string(&e.kind), serde_json::to_string(f)) {
+        let props = [
+            ("Definition", Prop::Text(kind)),
+            ("FreeForm", Prop::Text(own)),
+        ];
+        c.pset_on(&[r], crate::import::MEMBER_PSET, &props);
     }
 }
 

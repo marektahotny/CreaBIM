@@ -24,6 +24,19 @@ A railing along a stair, a profile swept along a wall, the insulation and render
 
 *Manage › Model checks › Elements edited by hand* lists every detached element. Click a name to show it, or make it follow again from there.
 
+## Turn an element into a free form {#freeform}
+
+What sizes can't describe, such as a gable wall with a broken top, a roof plane at another height or a stair with an irregular landing, is shaped by hand. Select a wall, slab, roof, stair, column or beam and press *Turn into a free form* in *Properties*. It works on several picked elements at once.
+
+- The element looks as before. It keeps its name, type, build-up, material, level and IFC class, its doors, windows and holes, and its place in schedules and calculations.
+- `Tab` opens Edit mode. Drag the body's points, edges and faces. In a section or elevation they also go up and down, and a point moves together with the one hidden behind it.
+- Right-click an edge for *Add point here*, right-click a point for *Remove point*.
+- It moves with its level. *Top follows* ties its top to a level above: when that level moves, so does the top. Otherwise the body keeps its own height.
+- **Calculation data** say what the calculations take. The area and volume are measured on the body. When its thickness no longer matches its build-up, type the thickness, U and self-weight (or the cross-section of a column or beam). Until then the calculations take the original element's values and warn about it.
+- *Original shape* returns the shape its sizes give; what was changed by hand is then lost.
+
+*Manage › Model checks › Elements edited by hand* lists the free forms too, with the data they lack.
+
 ## Split
 
 **Split** cuts an element in two along a line you choose, where [Divide](divide) cuts it into even parts.

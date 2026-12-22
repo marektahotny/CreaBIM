@@ -57,6 +57,7 @@ pub mod fragment;
 pub mod fragmentdesc;
 pub mod fragmentplace;
 pub mod framing;
+pub mod freeform;
 pub mod gbxml;
 pub mod heatplan;
 pub mod heatscheme;

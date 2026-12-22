@@ -108,23 +108,28 @@ fn layer_items(
                 level.elevation,
                 plain,
             );
-            let mut parts: Vec<(assembly::Band, TriMesh)> = assembly::wall_bands(a, w)
-                .into_iter()
-                .map(|b| {
-                    let m = crate::wall::wall_layer_mesh_v(
-                        w,
-                        level.elevation,
-                        &openings,
-                        &ends,
-                        top.as_ref(),
-                        (b.s0, b.s1),
-                        b.core,
-                        b.ext,
-                        b.vext,
-                    );
-                    (b, m)
-                })
-                .collect();
+            let own = crate::freeform::wall_layers(model, e, w, a, &openings);
+            let mut parts: Vec<(assembly::Band, TriMesh)> = if let Some(own) = own {
+                own
+            } else {
+                assembly::wall_bands(a, w)
+                    .into_iter()
+                    .map(|b| {
+                        let m = crate::wall::wall_layer_mesh_v(
+                            w,
+                            level.elevation,
+                            &openings,
+                            &ends,
+                            top.as_ref(),
+                            (b.s0, b.s1),
+                            b.core,
+                            b.ext,
+                            b.vext,
+                        );
+                        (b, m)
+                    })
+                    .collect()
+            };
             // a round penetration: its square's corners filled back, each
             // layer's a solid of its own beside the layer's (sections
             // slice each solid on its own)
@@ -228,6 +233,9 @@ fn layer_items(
                 &mut parts,
             );
             parts
+        }
+        ElementKind::Slab(_) | ElementKind::Roof(_) if e.free.is_some() => {
+            crate::freeform::plate_layers(model, e, a)
         }
         ElementKind::Slab(s) => {
             let level = model.level(s.level)?;
@@ -754,7 +762,17 @@ fn build_scene_unjoined(
             out.extend(layers);
             continue;
         }
+        let own = crate::freeform::body(model, e);
         let (mesh, color) = match &e.kind {
+            // a free form shows its own body (a wall below, with the
+            // fillers of its round openings)
+            _ if own.is_some() && !matches!(e.kind, ElementKind::Wall(_)) => {
+                let color = match &e.kind {
+                    ElementKind::Slab(_) => plain,
+                    _ => crate::members::member_mesh(model, e).map_or(plain, |m| m.1),
+                };
+                (own.unwrap_or_default(), color)
+            }
             ElementKind::Wall(w) => {
                 let Some(level) = model.level(w.level) else {
                     continue;
@@ -764,7 +782,9 @@ fn build_scene_unjoined(
                 let openings: Vec<&Opening> = owned.iter().collect();
                 let ends = joins.get(&e.id).cloned().unwrap_or_default();
                 let top = creabim_core::walls::wall_profile(model, w);
-                let mesh = wall_mesh(w, level.elevation, &openings, &ends, top.as_ref());
+                let mesh = own.unwrap_or_else(|| {
+                    wall_mesh(w, level.elevation, &openings, &ends, top.as_ref())
+                });
                 // a round penetration: its square's corners filled back, a
                 // solid of its own (sections slice each solid on its own)
                 let t = w.thickness / 2.0;
@@ -1609,9 +1629,13 @@ pub fn boolean_mesh(a: &TriMesh, b: &TriMesh, op: BoolOp) -> TriMesh {
             })
             .collect()
     };
-    let result = csg::boolean(polys(a), polys(b), op);
+    polygons_mesh(&csg::boolean(polys(a), polys(b), op))
+}
+
+/// What a boolean gave, as a mesh.
+pub(crate) fn polygons_mesh(polys: &[csg::Polygon]) -> TriMesh {
     let mut out = TriMesh::default();
-    for p in &result {
+    for p in polys {
         let n = (p.points[1] - p.points[0])
             .cross(p.points[2] - p.points[0])
             .normalize_or_zero();

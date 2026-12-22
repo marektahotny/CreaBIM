@@ -895,7 +895,62 @@ pub fn build_up(model: &Model, id: ElementId) -> (f64, Vec<Part>) {
             });
         }
     }
+    // a free form: its weight as typed (over its own area), else by how
+    // much more or less of it there is than its sizes give
+    if let Some(f) = &e.free {
+        let sum: f64 = parts.iter().map(|p| p.load).sum();
+        let mut add = |name: &str, load: f64| {
+            parts.push(Part {
+                name: name.into(),
+                size: 0.0,
+                unit_weight: None,
+                load,
+            });
+        };
+        match f.data.weight {
+            Some(g) => {
+                let total = g * creabim_core::freeform::factors(model, e).0;
+                add("Voľný tvar – tiaž zadaná ručne", total - sum);
+            }
+            None => {
+                let k = creabim_core::freeform::weight_factor(model, e);
+                if (k - 1.0).abs() > 1e-6 {
+                    add("Voľný tvar – podľa objemu telesa", sum * (k - 1.0));
+                }
+            }
+        }
+    }
     (parts.iter().map(|p| p.load).sum(), parts)
+}
+
+/// What the calculation of loads has to say about the free forms in the
+/// model: which data it took from the original element.
+fn free_form_warnings(model: &Model) -> Vec<String> {
+    use creabim_core::freeform::{missing, reshaped, Datum};
+    let mut out = vec![];
+    for e in model.iter().filter(|e| e.free.is_some()) {
+        if matches!(e.kind, ElementKind::Stair(_)) {
+            continue;
+        }
+        let name = e.mark.as_ref().unwrap_or(&e.name);
+        let missing = missing(e);
+        if missing.contains(&Datum::Weight) {
+            out.push(format!(
+                "{name}: voľný tvar nemá všade rovnakú hrúbku, tiaž sa počíta podľa objemu telesa. Presnú tiaž zadajte vo Vlastnostiach."
+            ));
+        }
+        if missing.contains(&Datum::Section) {
+            out.push(format!(
+                "{name}: voľný tvar má iný prierez ako pôvodný prvok, počíta sa s pôvodným prierezom. Prierez zadajte vo Vlastnostiach."
+            ));
+        }
+        if reshaped(e) {
+            out.push(format!(
+                "{name}: voľný tvar má iné rozmery ako pôvodný prvok, rozpätie, uloženie a zaťažovacia plocha sa berú z pôvodného."
+            ));
+        }
+    }
+    out
 }
 
 // ------------------------------------------------------------ take-down
@@ -1843,7 +1898,10 @@ fn nearest_truss(
 
 /// The loads of the model, run down from the roof to the footings.
 pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown {
-    let mut out = TakeDown::default();
+    let mut out = TakeDown {
+        warnings: free_form_warnings(model),
+        ..TakeDown::default()
+    };
     let altitude = site_altitude(model, s);
     out.altitude = altitude;
     out.sk = ground_snow(tables, &s.snow_zone, altitude);
@@ -3674,7 +3732,12 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
         let mut own = 0.0;
         let mut notes: Vec<String> = vec![];
         match unit_weight(c.material) {
-            Some(g) => own += g * c.profile.area() * h,
+            Some(g) => {
+                let k = model
+                    .get(*id)
+                    .map_or(1.0, |e| creabim_core::freeform::weight_factor(model, e));
+                own += g * c.profile.area() * h * k;
+            }
             None => notes.push("chýba objemová hmotnosť materiálu stĺpa".into()),
         }
         for e in model.iter() {

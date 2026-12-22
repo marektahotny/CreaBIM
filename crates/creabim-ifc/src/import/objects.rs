@@ -131,6 +131,7 @@ impl Importer<'_> {
             self.type_elems.push(Element {
                 locked: false,
                 display: vec![],
+                free: None,
                 mark: None,
                 reno: None,
                 id: eid,
@@ -204,6 +205,7 @@ impl Importer<'_> {
             self.other_elems.push(Element {
                 locked: false,
                 display: vec![],
+                free: None,
                 mark: None,
                 reno: None,
                 id: eid,

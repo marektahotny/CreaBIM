@@ -115,6 +115,10 @@ pub fn level_of(kind: &ElementKind) -> Option<ElementId> {
 pub fn rehost(e: &Element, to: ElementId, from_elevation: f64, to_elevation: f64) -> Element {
     let dz = from_elevation - to_elevation;
     let mut out = e.clone();
+    if let Some(f) = out.free.as_deref_mut() {
+        f.body.level = Some(to);
+        f.body.origin.z += dz;
+    }
     match &mut out.kind {
         ElementKind::Wall(w) => {
             w.level = to;

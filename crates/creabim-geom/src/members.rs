@@ -498,6 +498,16 @@ pub fn tenon_boxes(model: &Model, e: &Element) -> Vec<(DVec3, DVec3)> {
 
 /// The mesh and default colour of a member; `None` for other elements.
 pub fn member_mesh(model: &Model, e: &Element) -> Option<(TriMesh, [f32; 3])> {
+    // a free form's own body, in its kind's colour
+    if let Some(m) = crate::freeform::body(model, e) {
+        let color = match &e.kind {
+            ElementKind::Column(_) => [0.78, 0.76, 0.72],
+            ElementKind::Beam(_) => [0.72, 0.64, 0.52],
+            ElementKind::Stair(_) => [0.82, 0.80, 0.76],
+            _ => [0.66, 0.34, 0.26],
+        };
+        return Some((m, color));
+    }
     Some(match &e.kind {
         ElementKind::Column(c) => {
             let (z0, z1) = c.span(model);
@@ -1391,6 +1401,13 @@ pub fn roof_low(model: &Model, r: &Roof) -> f64 {
 }
 
 pub fn member_plan(model: &Model, e: &Element, cut: f64) -> Vec<PlanItem> {
+    if e.free.is_some() {
+        let mut sized = e.clone();
+        sized.free = None;
+        let z = members::level_of(&e.kind).map_or(0.0, |l| members::elevation(model, l)) + cut;
+        let sized = member_plan(model, &sized, cut);
+        return crate::freeform::member_plan(model, e, z, sized);
+    }
     let mut items = Vec::new();
     let Some(level) = members::level_of(&e.kind) else {
         return items;

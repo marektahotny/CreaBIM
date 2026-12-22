@@ -438,22 +438,34 @@ pub fn clear_spot(u: f64, span: (f64, f64), blocked: &[(f64, f64)], len: f64) ->
         .min_by(|a, b| (a - u).abs().total_cmp(&(b - u).abs()))
 }
 
-/// An element edited by hand though made from another one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// An element edited by hand: detached from another one, or a free form.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HandEdited {
     pub id: crate::ElementId,
-    /// What it was made from (it may be gone).
-    pub from: crate::ElementId,
+    /// What it was made from (it may be gone); none for a free form.
+    pub from: Option<crate::ElementId>,
+    /// The calculation data a free form lacks.
+    pub missing: Vec<crate::freeform::Datum>,
 }
 
 /// The elements detached from what they were made from
-/// ([`crate::detach`]), so nothing keeps them in step with it.
+/// ([`crate::detach`]), so nothing keeps them in step with it, and the
+/// free forms ([`crate::freeform`]).
 pub fn hand_edited(model: &Model) -> Vec<HandEdited> {
     model
         .iter()
-        .filter_map(|e| {
-            let (_, from) = crate::detach::detached(e)?;
-            Some(HandEdited { id: e.id, from })
+        .flat_map(|e| {
+            let detached = crate::detach::detached(e).map(|(_, from)| HandEdited {
+                id: e.id,
+                from: Some(from),
+                missing: vec![],
+            });
+            let free = e.free.is_some().then(|| HandEdited {
+                id: e.id,
+                from: None,
+                missing: crate::freeform::missing(e),
+            });
+            detached.into_iter().chain(free)
         })
         .collect()
 }
@@ -463,12 +475,21 @@ pub fn hand_report(model: &Model, found: &[HandEdited]) -> Vec<String> {
     let name = |id| model.get(id).map_or("deleted", |e| e.name.as_str());
     found
         .iter()
-        .map(|h| {
-            format!(
+        .map(|h| match h.from {
+            Some(from) => format!(
                 "{} is edited by hand: detached from {}",
                 name(h.id),
-                name(h.from)
-            )
+                name(from)
+            ),
+            None if h.missing.is_empty() => format!("{} is a free form", name(h.id)),
+            None => {
+                let lacks: Vec<&str> = h.missing.iter().map(|d| d.label()).collect();
+                format!(
+                    "{} is a free form; its calculation data lack {}",
+                    name(h.id),
+                    lacks.join(", ")
+                )
+            }
         })
         .collect()
 }

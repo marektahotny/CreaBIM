@@ -259,6 +259,340 @@ fn lintel_label(model: &Model, e: &crate::Element) -> Option<String> {
     ))
 }
 
+/// The measure of the whole element (its category, level, quantity and
+/// thickness) as its sizes give it.
+fn measured(
+    model: &Model,
+    e: &crate::Element,
+    strips: &std::collections::HashMap<ElementId, Vec<Vec<glam::DVec2>>>,
+    joins: &std::collections::HashMap<ElementId, crate::WallEnds>,
+) -> Option<(&'static str, ElementId, Quantity, f64)> {
+    Some(match &e.kind {
+        ElementKind::Wall(w) => {
+            let openings: f64 = model
+                .dependents(e.id)
+                .into_iter()
+                .filter_map(|d| match &model.get(d)?.kind {
+                    ElementKind::Opening(o) if !o.is_niche() => Some(o.width * o.height),
+                    _ => None,
+                })
+                .sum();
+            // a niche takes its own volume out, the face left whole
+            let niches: f64 = model
+                .dependents(e.id)
+                .into_iter()
+                .filter_map(|d| match &model.get(d)?.kind {
+                    ElementKind::Opening(o) if o.is_niche() => {
+                        Some(o.width * o.height * o.niche_depth_in(w))
+                    }
+                    _ => None,
+                })
+                .sum();
+            // measured on its joined footprint, so where two walls meet
+            // the corner is counted once (A7-13)
+            let along = joins
+                .get(&e.id)
+                .map(|ends| crate::polygon::signed_area2(&ends.footprint(w)).abs() / 2.0)
+                .filter(|a| *a > 0.0 && w.thickness > 0.0)
+                .map_or(w.length(), |a| a / w.thickness);
+            let area = (along * w.height - openings).max(0.0);
+            (
+                "Walls",
+                w.level,
+                Quantity {
+                    area,
+                    volume: (area * w.thickness - niches).max(0.0),
+                    length: w.length(),
+                    count: 1,
+                },
+                w.thickness,
+            )
+        }
+        ElementKind::Slab(s) => {
+            // a sloped slab's area along its slope
+            let area = s.sloped_area();
+            (
+                match crate::slab::kind_of(model, s) {
+                    crate::SlabKind::Foundation | crate::SlabKind::Base => "Foundation slabs",
+                    crate::SlabKind::Floor => "Slabs",
+                },
+                s.level,
+                Quantity {
+                    area,
+                    volume: area * s.thickness,
+                    length: 0.0,
+                    count: 1,
+                },
+                s.thickness,
+            )
+        }
+        ElementKind::Roof(r) => {
+            // each face's plan area, tilted up its slope
+            let faces = r.faces();
+            let tilt = |f: &crate::members::RoofFace| (1.0 + f.g.length_squared()).sqrt();
+            let mut area: f64 = faces
+                .iter()
+                .map(|f| crate::polygon::signed_area2(&f.outline).abs() / 2.0 * tilt(f))
+                .sum();
+            // less the openings its dormers stand in
+            for h in crate::dormer::roof_holes(model, e.id) {
+                let c = h.iter().copied().sum::<glam::DVec2>() / h.len().max(1) as f64;
+                if let Some(f) = faces
+                    .iter()
+                    .find(|f| crate::polygon::contains(&f.outline, c))
+                {
+                    area -= crate::polygon::signed_area2(&h).abs() / 2.0 * tilt(f);
+                }
+            }
+            let area = area.max(0.0);
+            (
+                "Roofs",
+                r.level,
+                Quantity {
+                    area,
+                    volume: area * r.thickness,
+                    length: 0.0,
+                    count: 1,
+                },
+                r.thickness,
+            )
+        }
+        ElementKind::Ceiling(c) => {
+            let outline = c.outline(model).unwrap_or_default();
+            let area = crate::polygon::signed_area2(&outline).abs() / 2.0;
+            (
+                "Ceilings",
+                c.level,
+                Quantity {
+                    area,
+                    volume: area * c.thickness,
+                    length: 0.0,
+                    count: 1,
+                },
+                c.thickness,
+            )
+        }
+        // a truss roof's soffit (podhľad strechy): its outer face
+        ElementKind::Soffit(so) => {
+            let size = crate::soffit::takeoff(model, so);
+            let t = so.total(model);
+            (
+                "Ceilings",
+                so.level,
+                Quantity {
+                    area: size.area,
+                    volume: size.area * t,
+                    length: size.length,
+                    count: 1,
+                },
+                t,
+            )
+        }
+        ElementKind::Column(c) => {
+            let height = c.height_in(model);
+            // a board of insulation or render round a column: its face
+            let area = match (c.piece, c.profile) {
+                (Some(p), crate::Profile::Rectangle { width, depth }) => {
+                    (if p.side % 2 == 0 { width } else { depth }) * height
+                }
+                _ => 0.0,
+            };
+            (
+                "Columns",
+                c.level,
+                Quantity {
+                    area,
+                    volume: c.profile.area() * height,
+                    length: height,
+                    count: 1,
+                },
+                0.0,
+            )
+        }
+        ElementKind::Beam(b) => (
+            if b.lintel.is_some() {
+                "Lintels"
+            } else {
+                "Beams"
+            },
+            b.level,
+            Quantity {
+                // a board of insulation or render along a beam: its face
+                area: b.piece.map_or(0.0, |p| {
+                    b.length() * if p.side < 2 { b.depth } else { b.width }
+                }),
+                volume: b.width * b.depth * b.length(),
+                length: b.length(),
+                count: 1,
+            },
+            0.0,
+        ),
+        ElementKind::Footing(f) => {
+            let (area, length) = match f.kind {
+                // its outline as joined: corners and overlaps counted once (A7-12)
+                FootingKind::Strip => {
+                    let (a, b) = f.line(model);
+                    let area = strips
+                        .get(&e.id)
+                        .map(|ps| {
+                            ps.iter()
+                                .map(|p| crate::polygon::signed_area2(p).abs() / 2.0)
+                                .sum()
+                        })
+                        .unwrap_or(a.distance(b) * f.width);
+                    (area, a.distance(b))
+                }
+                FootingKind::Pad | FootingKind::Pile => (
+                    crate::polygon::signed_area2(&f.pad_outline(model)).abs() / 2.0,
+                    0.0,
+                ),
+            };
+            (
+                "Footings",
+                f.level,
+                Quantity {
+                    area,
+                    volume: area * f.thickness,
+                    length,
+                    count: 1,
+                },
+                f.thickness,
+            )
+        }
+        // doors and windows: pieces, with their size as area (A7-13)
+        ElementKind::Opening(o) if o.is_joinery() => {
+            let Some(ElementKind::Wall(host)) = model.get(o.host).map(|h| &h.kind) else {
+                return None;
+            };
+            (
+                if o.kind == crate::OpeningKind::Door {
+                    "Doors"
+                } else {
+                    "Windows"
+                },
+                host.level,
+                Quantity {
+                    area: o.width * o.height,
+                    volume: 0.0,
+                    length: 0.0,
+                    count: 1,
+                },
+                0.0,
+            )
+        }
+        // a roof window: pieces of its kind and size, the frame's size
+        // as area
+        ElementKind::RoofWindow(w) => (
+            "Windows",
+            w.level,
+            Quantity {
+                area: w.width * w.length,
+                volume: 0.0,
+                length: 0.0,
+                count: 1,
+            },
+            0.0,
+        ),
+        // furniture and fixtures: pieces
+        ElementKind::Object(o) => (
+            "Objects",
+            o.level,
+            Quantity {
+                count: 1,
+                ..Default::default()
+            },
+            0.0,
+        ),
+        // a stair: its run along the flights and its concrete, the waist
+        // slab plus the steps' triangles (an estimate, as a builder's)
+        ElementKind::Stair(st) => {
+            let rise = st.rise(model);
+            let layout = st.layout(rise);
+            let n = layout.risers as f64;
+            let going = (n - 1.0).max(0.0) * st.tread;
+            let slope = (going * going + rise * rise).sqrt();
+            let volume = st.width * (st.waist * slope + 0.5 * layout.riser * st.tread * n);
+            (
+                "Stairs",
+                st.level,
+                Quantity {
+                    area: st.width * going,
+                    volume,
+                    length: going,
+                    count: 1,
+                },
+                st.waist,
+            )
+        }
+        // a railing: its length
+        ElementKind::Railing(r) => {
+            let path = r.path_in(model);
+            let length: f64 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
+            (
+                "Railings",
+                r.level,
+                Quantity {
+                    length,
+                    count: 1,
+                    ..Default::default()
+                },
+                0.0,
+            )
+        }
+        // a Schiedel chimney: its height, as the maker prices it per
+        // running metre, and its solid between the flue and the outside
+        ElementKind::Part(p) if p.chimney.is_some() && !p.void => {
+            let crate::parts::Form::Extrusion {
+                outline,
+                holes,
+                height,
+                ..
+            } = &p.form
+            else {
+                return None;
+            };
+            let area = (crate::polygon::signed_area2(outline).abs() / 2.0)
+                - holes
+                    .iter()
+                    .map(|h| crate::polygon::signed_area2(h).abs() / 2.0)
+                    .sum::<f64>();
+            (
+                "Chimneys",
+                p.level,
+                Quantity {
+                    length: *height,
+                    volume: area * height,
+                    count: 1,
+                    ..Default::default()
+                },
+                0.0,
+            )
+        }
+        // a mass: its volume as modelled, modifiers and scale included
+        ElementKind::FreeMesh(m) => {
+            let level = m.level?;
+            let volume = m.evaluated().mesh.volume().abs() * m.scale.powi(3);
+            (
+                "Masses",
+                level,
+                Quantity {
+                    volume,
+                    count: 1,
+                    ..Default::default()
+                },
+                0.0,
+            )
+        }
+        _ => return None,
+    })
+}
+
+/// The quantity `e`'s sizes give, of the whole element.
+pub fn whole_of(model: &Model, e: &crate::Element) -> Option<Quantity> {
+    let strips = crate::footing::strip_outlines(model);
+    measured(model, e, &strips, &crate::wall_joins(model)).map(|m| m.2)
+}
+
 /// Every take-off line of the model, element by element in model order.
 pub fn lines(model: &Model) -> Vec<Line> {
     let mut out = Vec::new();
@@ -271,326 +605,22 @@ pub fn lines(model: &Model) -> Vec<Line> {
             continue;
         }
         // the measure of the whole element and its thickness
-        let (category, level, whole, thickness) = match &e.kind {
-            ElementKind::Wall(w) => {
-                let openings: f64 = model
-                    .dependents(e.id)
-                    .into_iter()
-                    .filter_map(|d| match &model.get(d)?.kind {
-                        ElementKind::Opening(o) if !o.is_niche() => Some(o.width * o.height),
-                        _ => None,
-                    })
-                    .sum();
-                // a niche takes its own volume out, the face left whole
-                let niches: f64 = model
-                    .dependents(e.id)
-                    .into_iter()
-                    .filter_map(|d| match &model.get(d)?.kind {
-                        ElementKind::Opening(o) if o.is_niche() => {
-                            Some(o.width * o.height * o.niche_depth_in(w))
-                        }
-                        _ => None,
-                    })
-                    .sum();
-                // measured on its joined footprint, so where two walls meet
-                // the corner is counted once (A7-13)
-                let along = joins
-                    .get(&e.id)
-                    .map(|ends| crate::polygon::signed_area2(&ends.footprint(w)).abs() / 2.0)
-                    .filter(|a| *a > 0.0 && w.thickness > 0.0)
-                    .map_or(w.length(), |a| a / w.thickness);
-                let area = (along * w.height - openings).max(0.0);
-                (
-                    "Walls",
-                    w.level,
-                    Quantity {
-                        area,
-                        volume: (area * w.thickness - niches).max(0.0),
-                        length: w.length(),
-                        count: 1,
-                    },
-                    w.thickness,
-                )
-            }
-            ElementKind::Slab(s) => {
-                // a sloped slab's area along its slope
-                let area = s.sloped_area();
-                (
-                    match crate::slab::kind_of(model, s) {
-                        crate::SlabKind::Foundation | crate::SlabKind::Base => "Foundation slabs",
-                        crate::SlabKind::Floor => "Slabs",
-                    },
-                    s.level,
-                    Quantity {
-                        area,
-                        volume: area * s.thickness,
-                        length: 0.0,
-                        count: 1,
-                    },
-                    s.thickness,
-                )
-            }
-            ElementKind::Roof(r) => {
-                // each face's plan area, tilted up its slope
-                let faces = r.faces();
-                let tilt = |f: &crate::members::RoofFace| (1.0 + f.g.length_squared()).sqrt();
-                let mut area: f64 = faces
-                    .iter()
-                    .map(|f| crate::polygon::signed_area2(&f.outline).abs() / 2.0 * tilt(f))
-                    .sum();
-                // less the openings its dormers stand in
-                for h in crate::dormer::roof_holes(model, e.id) {
-                    let c = h.iter().copied().sum::<glam::DVec2>() / h.len().max(1) as f64;
-                    if let Some(f) = faces
-                        .iter()
-                        .find(|f| crate::polygon::contains(&f.outline, c))
-                    {
-                        area -= crate::polygon::signed_area2(&h).abs() / 2.0 * tilt(f);
-                    }
-                }
-                let area = area.max(0.0);
-                (
-                    "Roofs",
-                    r.level,
-                    Quantity {
-                        area,
-                        volume: area * r.thickness,
-                        length: 0.0,
-                        count: 1,
-                    },
-                    r.thickness,
-                )
-            }
-            ElementKind::Ceiling(c) => {
-                let outline = c.outline(model).unwrap_or_default();
-                let area = crate::polygon::signed_area2(&outline).abs() / 2.0;
-                (
-                    "Ceilings",
-                    c.level,
-                    Quantity {
-                        area,
-                        volume: area * c.thickness,
-                        length: 0.0,
-                        count: 1,
-                    },
-                    c.thickness,
-                )
-            }
-            // a truss roof's soffit (podhľad strechy): its outer face
-            ElementKind::Soffit(so) => {
-                let size = crate::soffit::takeoff(model, so);
-                let t = so.total(model);
-                (
-                    "Ceilings",
-                    so.level,
-                    Quantity {
-                        area: size.area,
-                        volume: size.area * t,
-                        length: size.length,
-                        count: 1,
-                    },
-                    t,
-                )
-            }
-            ElementKind::Column(c) => {
-                let height = c.height_in(model);
-                // a board of insulation or render round a column: its face
-                let area = match (c.piece, c.profile) {
-                    (Some(p), crate::Profile::Rectangle { width, depth }) => {
-                        (if p.side % 2 == 0 { width } else { depth }) * height
-                    }
-                    _ => 0.0,
-                };
-                (
-                    "Columns",
-                    c.level,
-                    Quantity {
-                        area,
-                        volume: c.profile.area() * height,
-                        length: height,
-                        count: 1,
-                    },
-                    0.0,
-                )
-            }
-            ElementKind::Beam(b) => (
-                if b.lintel.is_some() {
-                    "Lintels"
-                } else {
-                    "Beams"
-                },
-                b.level,
-                Quantity {
-                    // a board of insulation or render along a beam: its face
-                    area: b.piece.map_or(0.0, |p| {
-                        b.length() * if p.side < 2 { b.depth } else { b.width }
-                    }),
-                    volume: b.width * b.depth * b.length(),
-                    length: b.length(),
-                    count: 1,
-                },
-                0.0,
-            ),
-            ElementKind::Footing(f) => {
-                let (area, length) = match f.kind {
-                    // its outline as joined: corners and overlaps counted once (A7-12)
-                    FootingKind::Strip => {
-                        let (a, b) = f.line(model);
-                        let area = strips
-                            .get(&e.id)
-                            .map(|ps| {
-                                ps.iter()
-                                    .map(|p| crate::polygon::signed_area2(p).abs() / 2.0)
-                                    .sum()
-                            })
-                            .unwrap_or(a.distance(b) * f.width);
-                        (area, a.distance(b))
-                    }
-                    FootingKind::Pad | FootingKind::Pile => (
-                        crate::polygon::signed_area2(&f.pad_outline(model)).abs() / 2.0,
-                        0.0,
-                    ),
-                };
-                (
-                    "Footings",
-                    f.level,
-                    Quantity {
-                        area,
-                        volume: area * f.thickness,
-                        length,
-                        count: 1,
-                    },
-                    f.thickness,
-                )
-            }
-            // doors and windows: pieces, with their size as area (A7-13)
-            ElementKind::Opening(o) if o.is_joinery() => {
-                let Some(ElementKind::Wall(host)) = model.get(o.host).map(|h| &h.kind) else {
-                    continue;
-                };
-                (
-                    if o.kind == crate::OpeningKind::Door {
-                        "Doors"
-                    } else {
-                        "Windows"
-                    },
-                    host.level,
-                    Quantity {
-                        area: o.width * o.height,
-                        volume: 0.0,
-                        length: 0.0,
-                        count: 1,
-                    },
-                    0.0,
-                )
-            }
-            // a roof window: pieces of its kind and size, the frame's size
-            // as area
-            ElementKind::RoofWindow(w) => (
-                "Windows",
-                w.level,
-                Quantity {
-                    area: w.width * w.length,
-                    volume: 0.0,
-                    length: 0.0,
-                    count: 1,
-                },
-                0.0,
-            ),
-            // furniture and fixtures: pieces
-            ElementKind::Object(o) => (
-                "Objects",
-                o.level,
-                Quantity {
-                    count: 1,
-                    ..Default::default()
-                },
-                0.0,
-            ),
-            // a stair: its run along the flights and its concrete, the waist
-            // slab plus the steps' triangles (an estimate, as a builder's)
-            ElementKind::Stair(st) => {
-                let rise = st.rise(model);
-                let layout = st.layout(rise);
-                let n = layout.risers as f64;
-                let going = (n - 1.0).max(0.0) * st.tread;
-                let slope = (going * going + rise * rise).sqrt();
-                let volume = st.width * (st.waist * slope + 0.5 * layout.riser * st.tread * n);
-                (
-                    "Stairs",
-                    st.level,
-                    Quantity {
-                        area: st.width * going,
-                        volume,
-                        length: going,
-                        count: 1,
-                    },
-                    st.waist,
-                )
-            }
-            // a railing: its length
-            ElementKind::Railing(r) => {
-                let path = r.path_in(model);
-                let length: f64 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
-                (
-                    "Railings",
-                    r.level,
-                    Quantity {
-                        length,
-                        count: 1,
-                        ..Default::default()
-                    },
-                    0.0,
-                )
-            }
-            // a Schiedel chimney: its height, as the maker prices it per
-            // running metre, and its solid between the flue and the outside
-            ElementKind::Part(p) if p.chimney.is_some() && !p.void => {
-                let crate::parts::Form::Extrusion {
-                    outline,
-                    holes,
-                    height,
-                    ..
-                } = &p.form
-                else {
-                    continue;
-                };
-                let area = (crate::polygon::signed_area2(outline).abs() / 2.0)
-                    - holes
-                        .iter()
-                        .map(|h| crate::polygon::signed_area2(h).abs() / 2.0)
-                        .sum::<f64>();
-                (
-                    "Chimneys",
-                    p.level,
-                    Quantity {
-                        length: *height,
-                        volume: area * height,
-                        count: 1,
-                        ..Default::default()
-                    },
-                    0.0,
-                )
-            }
-            // a mass: its volume as modelled, modifiers and scale included
-            ElementKind::FreeMesh(m) => {
-                let Some(level) = m.level else {
-                    continue;
-                };
-                let volume = m.evaluated().mesh.volume().abs() * m.scale.powi(3);
-                (
-                    "Masses",
-                    level,
-                    Quantity {
-                        volume,
-                        count: 1,
-                        ..Default::default()
-                    },
-                    0.0,
-                )
-            }
-            _ => continue,
+        let Some((category, level, mut whole, mut thickness)) = measured(model, e, &strips, &joins)
+        else {
+            continue;
         };
+        // a free form is measured by its body
+        let mut fill = 1.0;
+        if let Some(q) = crate::freeform::quantity(model, e) {
+            whole = q;
+            if let (Some(t), Some(was)) = (
+                crate::freeform::thickness(e),
+                crate::freeform::plate_thickness(e),
+            ) {
+                fill = t / was.max(1e-9);
+                thickness = t;
+            }
+        }
         let layered = match &e.kind {
             ElementKind::Wall(_) | ElementKind::Slab(_) | ElementKind::Roof(_) => {
                 assembly_of(model, e)
@@ -610,7 +640,7 @@ pub fn lines(model: &Model) -> Vec<Line> {
                     layer: Some((i, l.function)),
                     thickness: l.thickness,
                     quantity: Quantity {
-                        volume: whole.area * l.thickness,
+                        volume: whole.area * l.thickness * fill,
                         ..whole
                     },
                     perimeter: 0.0,

@@ -1723,7 +1723,8 @@ fn above_cut_roofs(model: &Model, level: ElementId, cut_z: f64, top_z: f64) -> V
         if r.level == level {
             continue;
         }
-        let low = crate::members::roof_low(model, r);
+        let low = crate::freeform::span(model, e)
+            .map_or_else(|| crate::members::roof_low(model, r), |s| s.0);
         if !(low > cut_z + 1e-3 && low < top_z - 1e-3) {
             continue;
         }
@@ -1769,7 +1770,7 @@ fn other_level_columns(
         if core_only && c.piece.is_some() {
             continue;
         }
-        let (z0, z1) = c.span(model);
+        let (z0, z1) = crate::freeform::span(model, e).unwrap_or_else(|| c.span(model));
         if z0 >= top_z - 1e-3 || z1 <= cut_z + 1e-3 {
             continue;
         }
@@ -1784,6 +1785,10 @@ fn other_level_columns(
         // its own level's columns standing above the cut (porch posts on
         // the foundation level, their base over the footings) are seen
         // from above too
+        if e.free.is_some() {
+            out.extend(crate::freeform::over_cut(model, e));
+            continue;
+        }
         let points = c.outline();
         for i in 0..points.len() {
             out.push(PlanItem::Line {
@@ -2012,7 +2017,17 @@ pub fn plan_view_with(
         if cutters.contains(&e.id) || (borrowed && matches!(e.kind, ElementKind::Site(_))) {
             continue;
         }
+        // a free form's own height: its bottom and top
+        let own_span = crate::freeform::span(model, e);
+        let cut_z = model.level(level).map_or(0.0, |l| l.elevation) + cut_height;
         let on_level = match &e.kind {
+            // a free wall or column in every plan whose cut passes it
+            ElementKind::Wall(_) | ElementKind::Column(_)
+                if own_span.is_some_and(|(lo, hi)| lo < cut_z - 1e-3 && hi > cut_z + 1e-3) =>
+            {
+                true
+            }
+            ElementKind::Wall(w) if own_span.is_some() => w.level == level,
             ElementKind::Wall(w) => wall_rise(model, w, level, cut_height).is_some(),
             ElementKind::Slab(s) => s.level == level,
             // an imported mesh with no level of its own is on the level its
@@ -2073,9 +2088,15 @@ pub fn plan_view_with(
                     text: creabim_core::grids::display_label(model, g),
                 });
             }
-            ElementKind::Wall(w) if wall_rise(model, w, level, cut_height).is_some() => {
+            ElementKind::Wall(w) if on_level => {
                 // how far above the wall's own level this plan's lies
-                let rise = wall_rise(model, w, level, cut_height).unwrap_or(0.0);
+                let rise = match own_span {
+                    Some(_) => {
+                        let z = |l| model.level(l).map_or(0.0, |l| l.elevation);
+                        z(level) - z(w.level)
+                    }
+                    None => wall_rise(model, w, level, cut_height).unwrap_or(0.0),
+                };
                 let d = w.direction();
                 let n = DVec2::new(-d.y, d.x);
                 let t = w.thickness / 2.0;
@@ -2098,7 +2119,11 @@ pub fn plan_view_with(
                 let cut_v = cut_height + rise - w.base_offset;
                 let top_v = wall_top_height(model, w);
                 let asm_of = creabim_core::assembly_of(model, e).map(|x| x.1);
-                if cut_v <= 0.0 || cut_v >= top_v {
+                if own_span.is_some_and(|(lo, hi)| cut_z <= lo || cut_z >= hi) {
+                    items.extend(crate::freeform::below_cut(model, e, cut_z, &[]));
+                    continue;
+                }
+                if own_span.is_none() && (cut_v <= 0.0 || cut_v >= top_v) {
                     // wall entirely below or above the cut: show its outline in projection
                     if cut_v >= top_v {
                         items.push(PlanItem::Polygon {
@@ -2289,9 +2314,61 @@ pub fn plan_view_with(
                     }
                 }
                 gaps.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+                // a free wall: its body as cut, less the same openings
+                let free_cut = own_span.map(|_| crate::freeform::wall_cut(model, e, w, cut_z));
+                if let Some(cut) = &free_cut {
+                    let whole: Vec<Vec<DVec2>> = crate::freeform::uncut(model, e)
+                        .map_or(vec![], |m| crate::slice::slice(&m, cut_z));
+                    items.extend(crate::freeform::below_cut(model, e, cut_z, &whole));
+                    let far = t + 5.0;
+                    let taken: Vec<[DVec2; 4]> = gaps
+                        .iter()
+                        .map(|g| (g.0, g.1, -far, far))
+                        .chain(niches.iter().map(|n| {
+                            // out through the face it is cut into
+                            (
+                                n.0,
+                                n.1,
+                                if n.2 <= -t + 1e-6 { -far } else { n.2 },
+                                if n.3 >= t - 1e-6 { far } else { n.3 },
+                            )
+                        }))
+                        .map(|(u0, u1, s0, s1)| {
+                            [
+                                w.place(u0, s0),
+                                w.place(u1, s0),
+                                w.place(u1, s1),
+                                w.place(u0, s1),
+                            ]
+                        })
+                        .collect();
+                    for (band, outline) in cut {
+                        if graphics.structure_only
+                            && band.is_some_and(|b| {
+                                b.function != creabim_core::LayerFunction::Structure
+                            })
+                        {
+                            continue;
+                        }
+                        let mut left = vec![outline.clone()];
+                        for r in &taken {
+                            left = left.iter().flat_map(|p| subtract_convex(p, r)).collect();
+                        }
+                        layers.extend(left.into_iter().map(|points| CutPiece {
+                            id: e.id,
+                            points,
+                            layer: band.as_ref().map(crate::scene::LayerPart::of),
+                        }));
+                    }
+                }
                 // the stretches between crossing walls, less the openings
                 let mut pieces = Vec::new();
-                for (lo, hi) in ends.solid_spans(w) {
+                let spans = if free_cut.is_some() {
+                    Vec::new()
+                } else {
+                    ends.solid_spans(w)
+                };
+                for (lo, hi) in spans {
                     let mut u = lo;
                     for &(g0, g1) in &gaps {
                         if g1 <= u || g0 >= hi {
@@ -2383,7 +2460,10 @@ pub fn plan_view_with(
             ElementKind::Slab(s) if s.level == level => {
                 // cut when the plan plane passes through it, else seen below
                 let bottom = s.top_offset - s.thickness;
-                let cut = bottom < cut_height && cut_height < s.top_offset;
+                let cut = match own_span {
+                    Some((lo, hi)) => lo < cut_z && cut_z < hi,
+                    None => bottom < cut_height && cut_height < s.top_offset,
+                };
                 let holes = creabim_core::slab::holes_of(model, e);
                 // layers whose edges were moved by hand (A7-10): counted
                 // from the top, each with its depth below the slab's top
@@ -2396,7 +2476,19 @@ pub fn plan_view_with(
                     .map(|l| l.layer)
                     .filter(|l| *l < layers.len())
                     .collect();
-                if cut {
+                if let (true, Some(m)) = (cut, crate::freeform::body(model, e)) {
+                    for points in crate::slice::slice(&m, cut_z) {
+                        items.insert(
+                            0,
+                            PlanItem::Polygon {
+                                id: e.id,
+                                pen: Pen::Cut,
+                                points,
+                            },
+                        );
+                    }
+                    items.extend(crate::freeform::below_cut(model, e, cut_z, &[]));
+                } else if cut {
                     // the layer the plan plane passes through
                     let mut top = s.top_offset;
                     let mut at = None;
@@ -2422,7 +2514,9 @@ pub fn plan_view_with(
                 } else {
                     // seen from above: the slab's own edge where any layer
                     // still follows it, and each edited layer's edge
-                    if edited.len() < layers.len().max(1) {
+                    if own_span.is_some() {
+                        items.splice(0..0, crate::freeform::slab_seen(model, e));
+                    } else if edited.len() < layers.len().max(1) {
                         items.insert(
                             0,
                             PlanItem::Polygon {
@@ -2432,7 +2526,7 @@ pub fn plan_view_with(
                             },
                         );
                     }
-                    for k in edited.iter().rev() {
+                    for k in edited.iter().rev().filter(|_| own_span.is_none()) {
                         items.insert(
                             0,
                             PlanItem::Polygon {
@@ -2497,7 +2591,10 @@ pub fn plan_view_with(
             // a roof over the top of the range is not seen (George
             // 2026-11-21: the plan's "Horná hrana rezu" decides)
             ElementKind::Roof(r)
-                if on_level && crate::members::roof_low(model, r) >= range_top - 1e-3 => {}
+                if on_level
+                    && crate::freeform::span(model, e)
+                        .map_or_else(|| crate::members::roof_low(model, r), |s| s.0)
+                        >= range_top - 1e-3 => {}
             // a foundation plan: a column of its own level standing over
             // the cut is drawn by `other_level_columns`, only its
             // load-bearing core, as the ASR foundation plan has it (George
@@ -2505,7 +2602,9 @@ pub fn plan_view_with(
             ElementKind::Column(c)
                 if on_level
                     && foundation
-                    && c.span(model).0
+                    && crate::freeform::span(model, e)
+                        .unwrap_or_else(|| c.span(model))
+                        .0
                         >= model.level(level).map_or(0.0, |l| l.elevation) + cut_height => {}
             // a chimney standing on a level below, running up through
             // this plan's cut: cut here too, in its materials (George
@@ -2567,7 +2666,7 @@ pub fn plan_view_with(
                 }
             }
             // a column standing on a level below, running up through this one
-            ElementKind::Column(c) if c.crosses(model, level, cut_height) => {
+            ElementKind::Column(c) if own_span.is_none() && c.crosses(model, level, cut_height) => {
                 items.push(PlanItem::Polygon {
                     id: e.id,
                     pen: Pen::Cut,
@@ -2579,11 +2678,15 @@ pub fn plan_view_with(
             // the roof were missing from the roof plan)
             ElementKind::Column(c)
                 if !on_level && {
-                    let (_, z1) = c.span(model);
+                    let (_, z1) = own_span.unwrap_or_else(|| c.span(model));
                     let floor = model.level(level).map_or(0.0, |l| l.elevation);
                     z1 > floor + 0.05 && z1 <= floor + cut_height
                 } =>
             {
+                if own_span.is_some() {
+                    items.extend(crate::freeform::below_cut(model, e, cut_z, &[]));
+                    continue;
+                }
                 let pts = c.outline();
                 let mut ring = pts.clone();
                 if let Some(f) = pts.first() {
@@ -3350,11 +3453,20 @@ fn stairs_beyond(
             continue;
         }
         let mut lines: Vec<(Pen, DVec2, DVec2)> = Vec::new();
-        crate::members::stair_lines(s, rise, &mut |pen, a, b, z| {
-            if base + z >= bottom - 1e-6 {
-                lines.push((pen, a, b));
-            }
-        });
+        if e.free.is_some() {
+            lines.extend(
+                crate::freeform::seen_edges(model, e)
+                    .into_iter()
+                    .filter(|x| x.a.z.min(x.b.z) >= bottom - 1e-6)
+                    .map(|x| (Pen::Projection, x.a.truncate(), x.b.truncate())),
+            );
+        } else {
+            crate::members::stair_lines(s, rise, &mut |pen, a, b, z| {
+                if base + z >= bottom - 1e-6 {
+                    lines.push((pen, a, b));
+                }
+            });
+        }
         for (pen, a, b) in lines {
             for (p, q) in clip_to_holes(a, b, &holes) {
                 out.push(PlanItem::Line {

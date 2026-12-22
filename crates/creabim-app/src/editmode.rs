@@ -60,6 +60,10 @@ fn elevation(model: &Model, level: Option<ElementId>) -> f64 {
 
 /// Every outline of `e` Edit mode works on.
 pub fn rings(model: &Model, e: &Element) -> Vec<RingInfo> {
+    // a free form's outline is its body's
+    if e.free.is_some() {
+        return vec![];
+    }
     let flat = |ring, pts: &[DVec2], z: f64| RingInfo {
         ring,
         corners: pts.iter().map(|p| p.extend(z)).collect(),
