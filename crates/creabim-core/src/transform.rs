@@ -759,7 +759,8 @@ pub fn pivot(model: &Model, id: ElementId) -> Option<DVec3> {
             let ElementKind::Wall(w) = &model.get(o.host)?.kind else {
                 return None;
             };
-            (w.start + w.direction() * (o.offset + o.width / 2.0))
+            w.opening_mid(o)
+                .0
                 .extend(elevation(Some(w.level)) + w.base_offset + o.sill)
         }
         ElementKind::FreeMesh(m) => m.origin + DVec3::Z * elevation(m.level),

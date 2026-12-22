@@ -331,7 +331,7 @@ fn plan_position(model: &Model, e: &Element) -> Option<DVec2> {
     };
     match &e.kind {
         ElementKind::Opening(o) => match &model.get(o.host)?.kind {
-            ElementKind::Wall(w) => Some(w.start + w.direction() * (o.offset + o.width / 2.0)),
+            ElementKind::Wall(w) => Some(w.opening_mid(o).0),
             _ => None,
         },
         ElementKind::RoofWindow(w) => Some(w.at),

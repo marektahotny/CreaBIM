@@ -410,8 +410,7 @@ pub fn fixed_parts(model: &Model, r: &creabim_core::Room, outline: &[DVec2]) -> 
         if w.level != r.level {
             continue;
         }
-        let along = (w.end - w.start).normalize_or_zero();
-        let mid = w.start + along * (o.offset + o.width / 2.0);
+        let (mid, along) = w.opening_mid(o);
         let n = DVec2::new(-along.y, along.x) * (w.thickness / 2.0 + 0.15);
         if !creabim_core::polygon::contains(outline, mid + n)
             && !creabim_core::polygon::contains(outline, mid - n)

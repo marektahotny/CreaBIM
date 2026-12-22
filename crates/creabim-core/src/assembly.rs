@@ -294,6 +294,11 @@ pub struct WrapLayer {
 }
 
 impl WrapLayer {
+    /// The line across the wall it ends on at the frame.
+    pub fn at_frame(&self) -> f64 {
+        self.face + self.inward * self.frame
+    }
+
     /// Its outline: `x` from the opening's edge into the opening, and
     /// the place across the wall.
     pub fn shape(&self) -> Vec<(f64, f64)> {

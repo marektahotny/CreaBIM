@@ -43,7 +43,7 @@ impl Projector {
 
 /// A wall's frame: a point `u` along it and `s` to its left.
 fn on_wall(w: &Wall, u: f64, s: f64) -> DVec2 {
-    w.start + w.direction() * u + w.direction().perp() * s
+    w.place(u, s)
 }
 
 fn host_wall(model: &Model, id: ElementId) -> Option<(&Wall, f64)> {
@@ -247,9 +247,7 @@ pub fn attach(model: &Model, view: &View, host: Option<ElementId>, at: DVec2) ->
         }),
         (ElementKind::Wall(_) | ElementKind::Opening(_), ViewKind::Plan { .. }) => {
             let (w, base) = host_wall(model, h)?;
-            let d = w.direction();
-            let u = (at - w.start).dot(d);
-            let s = (at - w.start).dot(d.perp());
+            let (u, s) = w.local(at);
             // tied to the line of the wall it touched (George 2026-12-08)
             let across = creabim_core::walls::line_at(model, w, s, TOUCH);
             // points nearer a wall's end are kept relative to the end, so
@@ -480,7 +478,7 @@ pub fn door_hand(model: &Model, id: ElementId) -> Option<&'static str> {
     let ElementKind::Wall(w) = &model.get(o.host)?.kind else {
         return None;
     };
-    let u = w.direction();
+    let u = w.opening_mid(o).1;
     // the side it swings to, and the jamb its hinges are on
     let swing = if o.faces_left(w) { u.perp() } else { -u.perp() };
     let hinge = if o.flip_hand { u } else { -u };
@@ -508,7 +506,7 @@ pub fn tag_normal(model: &Model, view: &View, tag: &creabim_core::Tag) -> Option
         return None;
     };
     let project = Projector::of(model, view)?;
-    let n = w.direction().perp().extend(0.0);
+    let n = w.opening_mid(o).1.perp().extend(0.0);
     let d = project.project(n) - project.project(DVec3::ZERO);
     (d.length() > 0.5).then(|| d.normalize())
 }
@@ -1876,7 +1874,7 @@ pub fn driven(
             else {
                 return Err("It is not in a wall.".into());
             };
-            let offset = o.offset + by.dot(w.direction());
+            let offset = o.offset + by.dot(w.opening_mid(o).1);
             if offset < -1e-9 || offset + o.width > w.length() + 1e-9 {
                 return Err(format!("{} would run past the end of its wall.", e.name));
             }

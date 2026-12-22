@@ -1652,13 +1652,10 @@ fn lock_anchor(
             let ElementKind::Wall(w) = &model.get(o.host)?.kind else {
                 return None;
             };
-            let n = w.direction().perp();
+            let (mid, along) = w.opening_mid(o);
+            let n = along.perp();
             let side = if n.x + n.y >= 0.0 { n } else { -n };
-            Some(
-                w.start
-                    + w.direction() * (o.offset + o.width / 2.0)
-                    + side * (w.thickness / 2.0 + 0.15),
-            )
+            Some(mid + side * (w.thickness / 2.0 + 0.15))
         }
         // its lower right corner, clear of the dimensions from its sides
         _ => footprint(model, id, foot).map(|(lo, hi)| DVec2::new(hi.x, lo.y)),

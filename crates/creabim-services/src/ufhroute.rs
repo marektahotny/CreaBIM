@@ -74,8 +74,7 @@ pub fn doors(model: &Model, level: ElementId, rooms: &[(ElementId, Vec<DVec2>)])
         if w.level != level {
             continue;
         }
-        let along = (w.end - w.start).normalize_or_zero();
-        let at = w.start + along * (o.offset + o.width / 2.0);
+        let (at, along) = w.opening_mid(o);
         let n = DVec2::new(-along.y, along.x) * (w.thickness / 2.0 + 0.2);
         let sides = [at + n, at - n];
         out.push(Door {

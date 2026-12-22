@@ -628,8 +628,7 @@ fn doors_and(model: &Model, level: ElementId, spaces: &[Space], holes: bool) -> 
         if w.level != level {
             continue;
         }
-        let along = (w.end - w.start).normalize_or_zero();
-        let mid = w.start + along * (o.offset + o.width / 2.0);
+        let (mid, along) = w.opening_mid(o);
         let n = along.perp();
         let off = w.thickness / 2.0 + 0.3;
         // a balcony, loggia or terrace is the open air: its door an exit

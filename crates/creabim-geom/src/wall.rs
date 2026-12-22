@@ -129,8 +129,14 @@ pub fn wall_layer_mesh_v(
         .collect();
 
     let mut us = vec![0.0, len];
-    // a curved wall bends at even steps round its arc (MU40)
-    us.extend(wall.bends());
+    // a curved wall bends at even steps round its arc (MU40), clear of the
+    // reveals of its openings, which are parallel to one another
+    let edges: Vec<(f64, f64)> = cuts
+        .iter()
+        .chain(niches.iter().map(|n| &n.0))
+        .map(|c| (c.u0, c.u1))
+        .collect();
+    us.extend(ends.bends(wall, &edges));
     let mut vs = vec![0.0, h];
     for c in cuts.iter().chain(niches.iter().map(|n| &n.0)) {
         us.extend([c.u0, c.u1]);
@@ -174,7 +180,7 @@ pub fn wall_layer_mesh_v(
     };
 
     let d = wall.direction();
-    let n2 = DVec2::new(-d.y, d.x);
+    let n2 = d.perp();
     let z0 = base_z + wall.base_offset;
     // an attached top comes down no lower than the heads of openings
     let floor = vs[vs.len().saturating_sub(2)].max(0.0) + 0.01;
@@ -186,14 +192,9 @@ pub fn wall_layer_mesh_v(
     let lean = top.and_then(|t| t.lean);
     let place = |u: f64, w: f64, end_w: f64| -> DVec2 {
         // the end grid lines and gap sides follow the joins; a curved
-        // wall is laid round its arc, its ends square
+        // wall is laid round its arc
         if wall.is_arc() {
-            // its ends as its joins put them, along its tangent there
-            if u <= 1e-9 || u >= len - 1e-9 {
-                wall.place_end(u > 1e-9, ends.place_layer(wall, u, end_w, core, ext), w)
-            } else {
-                wall.place(u, w)
-            }
+            ends.lay(wall, u, w, core, ext, &edges)
         } else {
             let u = ends.place_layer(wall, u, end_w, core, ext);
             wall.start + d * u + n2 * w
@@ -367,6 +368,7 @@ mod tests {
     use super::*;
     use creabim_core::walls::TopFace;
     use creabim_core::{ElementId, Gap, OpeningKind};
+    use glam::DVec2;
 
     fn wall() -> Wall {
         Wall::new(
@@ -412,6 +414,7 @@ mod tests {
                 lo: [2.0, 2.0],
                 hi: [2.3, 2.3],
                 core: [0.0; 2],
+                at: 0.0,
             }],
             ..Default::default()
         };

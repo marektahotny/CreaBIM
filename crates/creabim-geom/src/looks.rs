@@ -899,7 +899,15 @@ pub fn pattern_lines(p: &HatchPattern, polygon: &[DVec2], k: f64) -> Vec<(DVec2,
     // a layer bent along its length (a roof's insulation cut across a
     // ridge or a hip, a wall's round a corner): a pattern that runs
     // along the layer runs along each straight piece of it
-    let strips = strip_pieces(polygon);
+    // a curved wall's layer: along it is round its arc, so the pattern is
+    // laid out on the layer unrolled flat and rolled back
+    let round = Round::of(polygon);
+    let unrolled = round.as_ref().map(|r| r.unroll(polygon));
+    let strips = if round.is_some() {
+        None
+    } else {
+        strip_pieces(polygon)
+    };
     let pieces: Vec<(Vec<DVec2>, Option<DVec2>)> = match &strips {
         Some(s) => s.iter().map(|(q, d)| (q.clone(), Some(*d))).collect(),
         None => vec![(polygon.to_vec(), None)],
@@ -908,6 +916,23 @@ pub fn pattern_lines(p: &HatchPattern, polygon: &[DVec2], k: f64) -> Vec<(DVec2,
         let spacing = l.spacing * unit;
         let dashes: Vec<f64> = l.dashes.iter().map(|d| d * unit).collect();
         let whole = [(polygon.to_vec(), None)];
+        if let (true, Some(r), Some(flat)) = (l.along_longest, &round, &unrolled) {
+            let mut lines = vec![];
+            if !family(
+                flat,
+                l.angle.to_radians(),
+                spacing,
+                l.offset * unit,
+                l.shift * unit,
+                &dashes,
+                dot,
+                &mut lines,
+            ) {
+                return vec![];
+            }
+            out.extend(r.roll(&lines));
+            continue;
+        }
         let over: &[(Vec<DVec2>, Option<DVec2>)] = if l.along_longest { &pieces } else { &whole };
         for (piece, dir) in over {
             let mut angle = l.angle.to_radians();
@@ -931,15 +956,24 @@ pub fn pattern_lines(p: &HatchPattern, polygon: &[DVec2], k: f64) -> Vec<(DVec2,
         }
     }
     for (piece, dir) in &pieces {
+        let (piece, dir) = match &unrolled {
+            Some(flat) => (flat, Some(DVec2::X)),
+            None => (piece, *dir),
+        };
+        let mut lines = vec![];
         if p.batt {
-            out.extend(batt_lines(piece, *dir, unit));
+            lines.extend(batt_lines(piece, dir, unit));
         }
         if p.membrane {
-            out.extend(membrane_lines(piece, *dir, unit));
+            lines.extend(membrane_lines(piece, dir, unit));
         }
         if p.zigzag {
-            out.extend(zigzag_lines(piece, *dir, unit));
+            lines.extend(zigzag_lines(piece, dir, unit));
         }
+        out.extend(match &round {
+            Some(r) => r.roll(&lines),
+            None => lines,
+        });
     }
     if let Some(t) = &p.tile {
         let (w, h) = (t.size[0] * unit, t.size[1] * unit);
@@ -1024,6 +1058,123 @@ fn zigzag_lines(polygon: &[DVec2], dir: Option<DVec2>, unit: f64) -> Vec<(DVec2,
         y0 = top;
     }
     out
+}
+
+/// The arc a fill runs round: a curved wall's layer.
+struct Round {
+    centre: DVec2,
+    /// Of the layer's middle: lengths along it are true there.
+    radius: f64,
+    /// The way from the centre to the fill, where the unrolled fill starts
+    /// counting.
+    from: f64,
+}
+
+impl Round {
+    /// Most of the outline lies on circles about one centre.
+    fn of(polygon: &[DVec2]) -> Option<Round> {
+        let n = polygon.len();
+        if n < 8 {
+            return None;
+        }
+        let at = |i: usize| polygon[i % n];
+        let centre = |i: usize| -> Option<DVec2> {
+            let (a, b, c) = (at(i), at(i + 1) - at(i), at(i + 2) - at(i));
+            let den = 2.0 * b.perp_dot(c);
+            // three points nearly in line make no circle
+            if den.abs() < 1e-4 * b.length() * c.length() {
+                return None;
+            }
+            let (bb, cc) = (b.length_squared(), c.length_squared());
+            Some(a + DVec2::new(c.y * bb - b.y * cc, b.x * cc - c.x * bb) / den)
+        };
+        let perimeter: f64 = (0..n).map(|i| at(i).distance(at(i + 1))).sum();
+        // four corners running on one circle, the longest such first
+        let mut best: Option<(f64, DVec2)> = None;
+        for i in 0..n {
+            let (Some(a), Some(b)) = (centre(i), centre(i + 1)) else {
+                continue;
+            };
+            let r = a.distance(at(i));
+            if a.distance(b) > 1e-3 * r {
+                continue;
+            }
+            let on: f64 = (0..n)
+                .map(|k| {
+                    let (p, q) = (at(k), at(k + 1));
+                    let same = (p.distance(a) - q.distance(a)).abs() < 1e-3 * r;
+                    if same && p.distance(q) < 0.5 * r {
+                        p.distance(q)
+                    } else {
+                        0.0
+                    }
+                })
+                .sum();
+            if best.is_none_or(|(o, _)| on > o) {
+                best = Some((on, a));
+            }
+            if on > 0.8 * perimeter {
+                break;
+            }
+        }
+        let (on, centre) = best?;
+        if on < 0.5 * perimeter {
+            return None;
+        }
+        let far = polygon.iter().map(|p| p.distance(centre));
+        let (lo, hi) = far.fold((f64::MAX, 0.0f64), |(lo, hi), r| (lo.min(r), hi.max(r)));
+        // a layer, not a pie
+        if lo < 0.3 * hi {
+            return None;
+        }
+        // from the middle of the widest opening of the ring, so the fill
+        // is not cut in two where the angles start again
+        let mut angles: Vec<f64> = polygon.iter().map(|p| (*p - centre).to_angle()).collect();
+        angles.sort_by(f64::total_cmp);
+        let tau = std::f64::consts::TAU;
+        let (gap, after) = (0..n)
+            .map(|i| {
+                let next = if i + 1 < n {
+                    angles[i + 1]
+                } else {
+                    angles[0] + tau
+                };
+                (next - angles[i], next)
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0))?;
+        Some(Round {
+            centre,
+            radius: (lo + hi) / 2.0,
+            from: after - gap / 2.0,
+        })
+    }
+
+    fn unroll(&self, polygon: &[DVec2]) -> Vec<DVec2> {
+        polygon
+            .iter()
+            .map(|p| {
+                let v = *p - self.centre;
+                let a = (v.to_angle() - self.from).rem_euclid(std::f64::consts::TAU);
+                DVec2::new(a * self.radius, v.length())
+            })
+            .collect()
+    }
+
+    /// Lines of the unrolled layer back round the arc, long ones in steps.
+    fn roll(&self, lines: &[(DVec2, DVec2)]) -> Vec<(DVec2, DVec2)> {
+        let back = |p: DVec2| self.centre + DVec2::from_angle(self.from + p.x / self.radius) * p.y;
+        let step = self.radius * creabim_core::element::WALL_ARC_STEP;
+        lines
+            .iter()
+            .flat_map(|&(a, b)| {
+                let n = ((b.x - a.x).abs() / step).ceil().max(1.0) as usize;
+                (0..n).map(move |i| {
+                    let at = |k: usize| back(a.lerp(b, k as f64 / n as f64));
+                    (at(i), at(i + 1))
+                })
+            })
+            .collect()
+    }
 }
 
 /// Batt insulation loops along a fill's longest side, as wide as the fill

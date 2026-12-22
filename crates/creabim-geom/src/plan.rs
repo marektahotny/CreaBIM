@@ -1071,7 +1071,12 @@ fn clean_up_pieces_with(
         }
         let hatch = p.hatch(model, section);
         let mut points = p.points.clone();
-        if hatch == Hatch::Insulation {
+        // a curved wall's flat pieces too: one round fill
+        let round = matches!(
+            model.get(p.id).map(|e| &e.kind),
+            Some(creabim_core::ElementKind::Wall(w)) if w.is_arc()
+        );
+        if hatch == Hatch::Insulation || round {
             let layer = |q: &CutPiece| q.layer.map(|l| l.index);
             let mut group = vec![i];
             let mut k = 0;
@@ -1083,6 +1088,7 @@ fn clean_up_pieces_with(
                         || keys[j] != keys[i]
                         || layer(&polys[j]) != layer(p)
                         || polys[j].hatch(model, section) != hatch
+                        || (hatch != Hatch::Insulation && polys[j].id != p.id)
                         || (polys[j].id != p.id && !runs_along(&polys[j].points, &p.points))
                         || !near(boxes_of(&polys[g].points), boxes_of(&polys[j].points), 1e-4)
                     {
@@ -1835,18 +1841,12 @@ fn above_cut_walls(
             (-w.thickness / 2.0, w.thickness / 2.0)
         };
         if w.is_arc() {
-            let len = w.length();
-            let at = |u: f64, s: f64| {
-                if u <= 1e-9 || u >= len - 1e-9 {
-                    w.place_end(u > 1e-9, ends.place(w, u, s, false), s)
-                } else {
-                    w.place(u, s)
-                }
-            };
+            let at = |u: f64, s: f64| ends.lay(w, u, s, core_only, [0.0; 2], &[]);
+            let bends = ends.bends(w, &[]);
             out.push(PlanItem::Polygon {
                 id: *wid,
                 pen: Pen::Overhead,
-                points: wall_band(w, &at, 0.0, len, s0.min(s1), s0.max(s1)),
+                points: wall_band(&bends, &at, 0.0, w.length(), s0.min(s1), s0.max(s1)),
             });
             continue;
         }
@@ -2097,8 +2097,6 @@ pub fn plan_view_with(
                     }
                     None => wall_rise(model, w, level, cut_height).unwrap_or(0.0),
                 };
-                let d = w.direction();
-                let n = DVec2::new(-d.y, d.x);
                 let t = w.thickness / 2.0;
                 let ends = joins.get(&e.id).cloned().unwrap_or_default();
                 let cut_v = cut_height + rise - w.base_offset;
@@ -2106,16 +2104,31 @@ pub fn plan_view_with(
                 let lean = creabim_core::wallshape::lean(model, w);
                 let lay = |s: f64| lean.map_or(s, |l| l.at(s, cut_v));
                 // wall-local point; the wall's own ends and the sides of the
-                // gaps crossing walls leave follow its joins
-                // a curved wall is laid round its arc, its ends square
+                // gaps crossing walls leave follow its joins; a curved wall
+                // is laid round its arc, the reveals of its openings
+                // parallel to one another
+                let edges: Vec<(f64, f64)> = if w.is_arc() {
+                    let own = model.dependents(e.id).into_iter().filter_map(|oid| {
+                        match &model.get(oid)?.kind {
+                            ElementKind::Opening(o) => Cut::of(o, w),
+                            _ => None,
+                        }
+                    });
+                    let set_in = creabim_core::curtain::voids_in(model, e.id)
+                        .into_iter()
+                        .map(|v| v.1)
+                        .chain(creabim_core::screen::screen_openings(model, e.id));
+                    own.chain(set_in.filter_map(|o| Cut::of(&o, w)))
+                        .map(|c| (c.u0, c.u1))
+                        .collect()
+                } else {
+                    vec![]
+                };
+                let bends = ends.bends(w, &edges);
+                let (d, n) = (w.direction(), w.direction().perp());
                 let at = |u: f64, s: f64| {
                     if w.is_arc() {
-                        // its ends as its joins put them (see Wall::place_end)
-                        if u <= 1e-9 || u >= w.length() - 1e-9 {
-                            w.place_end(u > 1e-9, ends.place(w, u, s, false), s)
-                        } else {
-                            w.place(u, s)
-                        }
+                        ends.lay(w, u, lay(s), false, [0.0; 2], &edges)
                     } else {
                         w.start + d * ends.place(w, u, s, false) + n * lay(s)
                     }
@@ -2136,7 +2149,7 @@ pub fn plan_view_with(
                             id: e.id,
                             pen: Pen::Projection,
                             points: if w.is_arc() {
-                                wall_band(w, &at, 0.0, w.length(), -t, t)
+                                wall_band(&bends, &at, 0.0, w.length(), -t, t)
                             } else {
                                 ends.footprint(w).to_vec()
                             },
@@ -2186,7 +2199,7 @@ pub fn plan_view_with(
                         // around it drew all its lines)
                         items.push(PlanItem::Room {
                             id: oid,
-                            points: wall_band(w, &at, c.u0, c.u1, s0, s1),
+                            points: wall_band(&bends, &at, c.u0, c.u1, s0, s1),
                             rgb: None,
                         });
                         if cut_v > c.v0 && cut_v < c.v1 {
@@ -2249,6 +2262,16 @@ pub fn plan_view_with(
                         if o.kind == OpeningKind::Door {
                             doors.push(vec![at(c.u0, -t), at(c.u1, -t), at(c.u1, t), at(c.u0, t)]);
                         }
+                        // a door or window stands straight, square to the
+                        // wall at its own middle
+                        let (o0, od) = w.opening_frame(c.u0, c.u1);
+                        let at = |u: f64, s: f64| {
+                            if w.is_arc() {
+                                o0 + od * u + od.perp() * s
+                            } else {
+                                at(u, s)
+                            }
+                        };
                         // set into a niche: in what is left of the wall
                         let inset = creabim_core::niche::host_in_niche(model, o, w, asm_of);
                         if creabim_core::joinery::wraps_reveal(o) && inset.is_none() {
@@ -2412,22 +2435,50 @@ pub fn plan_view_with(
                         {
                             continue;
                         }
-                        let at = |u: f64, s: f64| {
-                            if w.is_arc() {
-                                w.place(u, s)
-                            } else {
-                                w.start + d * ends.place_layer(w, u, s, band.core, band.ext) + n * s
-                            }
-                        };
+                        let at = |u: f64, s: f64| ends.lay(w, u, s, band.core, band.ext, &edges);
                         for &(a, b) in &pieces {
                             let Some((s0, s1)) = left(a, b, band.s0, band.s1) else {
                                 continue;
                             };
-                            layers.push(CutPiece {
-                                id: e.id,
-                                points: wall_band(w, &at, a, b, s0, s1),
-                                layer: Some(crate::scene::LayerPart::of(&band)),
-                            });
+                            let mut push = |points: Vec<DVec2>| {
+                                layers.push(CutPiece {
+                                    id: e.id,
+                                    points,
+                                    layer: Some(crate::scene::LayerPart::of(&band)),
+                                })
+                            };
+                            if !w.is_arc() {
+                                push(wall_band(&[], &at, a, b, s0, s1));
+                                continue;
+                            }
+                            // round the arc; a core running on past the
+                            // wall's other layers bends with them where
+                            // they end, so their lines stay one
+                            let face = |u: f64, s: f64| ends.lay(w, u, s, false, [0.0; 2], &edges);
+                            let past = |u: f64, way: f64| {
+                                let layer = ends.place_layer(w, u, s0, band.core, band.ext);
+                                (layer - ends.place(w, u, s0, false)) * way
+                            };
+                            let own = [past(a, -1.0), past(b, 1.0)];
+                            for (u, by) in [(a, own[0]), (b, own[1])] {
+                                if by > 1e-6 {
+                                    let on = [at(u, s0), face(u, s0), face(u, s1), at(u, s1)];
+                                    push(on.to_vec());
+                                }
+                            }
+                            // one held back by hand ends short of them
+                            let side = |u: f64, s: f64| {
+                                let short =
+                                    (u == a && own[0] < -1e-6) || (u == b && own[1] < -1e-6);
+                                if short {
+                                    at(u, s)
+                                } else {
+                                    face(u, s)
+                                }
+                            };
+                            for (a, b) in between_bends(&bends, a, b) {
+                                push(wall_band(&[], &side, a, b, s0, s1));
+                            }
                         }
                     }
                     // the layers turned into the windows' reveals
@@ -2450,7 +2501,15 @@ pub fn plan_view_with(
                                     points: l
                                         .shape()
                                         .into_iter()
-                                        .map(|(x, s)| w.place(edge + into * x, lay(s)))
+                                        .map(|(x, s)| {
+                                            reveal_point(
+                                                w,
+                                                (u0, u1),
+                                                edge + into * x,
+                                                lay(s),
+                                                lay(l.at_frame()),
+                                            )
+                                        })
                                         .collect(),
                                     layer: Some(crate::scene::LayerPart::of(band)),
                                 });
@@ -2463,11 +2522,13 @@ pub fn plan_view_with(
                     let Some((s0, s1)) = left(a, b, -t, t) else {
                         continue;
                     };
-                    items.push(PlanItem::Polygon {
-                        id: e.id,
-                        pen: Pen::Cut,
-                        points: wall_band(w, &at, a, b, s0, s1),
-                    });
+                    for (a, b) in between_bends(&bends, a, b) {
+                        items.push(PlanItem::Polygon {
+                            id: e.id,
+                            pen: Pen::Cut,
+                            points: wall_band(&[], &at, a, b, s0, s1),
+                        });
+                    }
                 }
             }
             ElementKind::Slab(s) if s.level == level => {
@@ -3221,7 +3282,7 @@ fn niche_left(u: f64, s0: f64, s1: f64, niches: &[(f64, f64, f64, f64)]) -> Opti
 }
 
 fn wall_band(
-    w: &creabim_core::Wall,
+    bends: &[f64],
     at: &dyn Fn(f64, f64) -> DVec2,
     a: f64,
     b: f64,
@@ -3230,14 +3291,46 @@ fn wall_band(
 ) -> Vec<DVec2> {
     let mut us = vec![a];
     us.extend(
-        w.bends()
-            .into_iter()
+        bends
+            .iter()
+            .copied()
             .filter(|u| *u > a + 1e-9 && *u < b - 1e-9),
     );
     us.push(b);
     let mut pts: Vec<DVec2> = us.iter().map(|u| at(*u, s0)).collect();
     pts.extend(us.iter().rev().map(|u| at(*u, s1)));
     pts
+}
+
+/// The stretch `a`–`b` of a curved wall in its flat pieces, from bend to
+/// bend: each a four-sided cut, so where it meets other cuts they clean up
+/// as straight walls do (their fills are joined again into one).
+fn between_bends(bends: &[f64], a: f64, b: f64) -> Vec<(f64, f64)> {
+    let mut us = vec![a];
+    us.extend(
+        bends
+            .iter()
+            .copied()
+            .filter(|u| *u > a + 1e-9 && *u < b - 1e-9),
+    );
+    us.push(b);
+    us.windows(2).map(|w| (w[0], w[1])).collect()
+}
+
+/// A point of a layer turned into the reveal of the window `cut` (`u0`,
+/// `u1`), `u` along the wall and `s` across it: on a curved wall the layer
+/// runs from the round face to the frame (on the line `frame` across the
+/// wall), which stands straight.
+fn reveal_point(w: &creabim_core::Wall, cut: (f64, f64), u: f64, s: f64, frame: f64) -> DVec2 {
+    if !w.is_arc() {
+        return w.place(u, s);
+    }
+    let (o, d) = w.opening_frame(cut.0, cut.1);
+    if (s - frame).abs() < 1e-6 {
+        o + d * u + d.perp() * s
+    } else {
+        w.beside_opening(cut.0, cut.1, u - (cut.0 + cut.1) / 2.0, s)
+    }
 }
 
 /// The height of a wall's top above its base where it is highest. A top
