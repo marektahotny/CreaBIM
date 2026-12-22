@@ -162,8 +162,9 @@ pub const T_CF_ROUND: &str = "stat_wind_cf_round";
 
 /// The net pressure coefficients on a piece of an exterior wall of `area`
 /// m², the wind pressing it in and sucking it out: cpe with the internal
-/// pressure of the other sign (no dominant face, 7.2.9(6)). A piece under
-/// 10 m² takes cpe,1. `h_d`: h/d with the wind across the wall and along
+/// pressure of the other sign (no dominant face, 7.2.9(6)). A piece
+/// between 1 and 10 m² takes cpe = cpe,1 − (cpe,1 − cpe,10)·log10 A
+/// (7.2.1, fig. 7.2). `h_d`: h/d with the wind across the wall and along
 /// it; `edge`: the piece reaches into zone A (e/5 from a corner, fig. 7.5).
 pub fn wall_net(
     tables: &[ParamTable],
@@ -173,11 +174,19 @@ pub fn wall_net(
 ) -> Result<(f64, f64), String> {
     let missing = |id: &str| format!("{id} – doplní sa z normy (STN EN 1991-1-4)");
     let t = table(tables, T_CPE_WALLS).ok_or_else(|| missing(T_CPE_WALLS))?;
-    let size = if area >= 10.0 { "10" } else { "1" };
-    let cpe = |zone: &str, h_d: f64| {
+    let at = |zone: &str, h_d: f64, size: &str| {
         at_pitch_of(t, &[zone], h_d.max(0.0), size)
             .map(|p| p[0].lo)
             .ok_or_else(|| missing(T_CPE_WALLS))
+    };
+    let share = area.clamp(1.0, 10.0).log10();
+    let cpe = |zone: &str, h_d: f64| -> Result<f64, String> {
+        let ten = at(zone, h_d, "10")?;
+        if share >= 1.0 {
+            return Ok(ten);
+        }
+        let one = at(zone, h_d, "1")?;
+        Ok(one - (one - ten) * share)
     };
     let ti = table(tables, T_CPI).ok_or_else(|| missing(T_CPI))?;
     let cpi = |key: &str| fireparams::number(ti.cell(key, "value")).ok_or_else(|| missing(T_CPI));
@@ -773,8 +782,10 @@ a2\t2\t-3,0\t-4,0\t-2,0\t-2,5\t2,0\t2,5\t-1,0\t-1,0\n",
         };
         near(wall_net(&t, 12.0, (1.5, 1.5), true).unwrap(), (2.1, 3.4));
         near(wall_net(&t, 12.0, (1.5, 1.5), false).unwrap(), (2.1, 2.4));
-        // under 10 m²: cpe,1
-        near(wall_net(&t, 5.0, (1.0, 1.0), true).unwrap(), (2.1, 4.4));
+        // up to 1 m²: cpe,1; between, by the logarithm of the area
+        near(wall_net(&t, 0.8, (1.0, 1.0), true).unwrap(), (2.1, 4.4));
+        let half = 10f64.sqrt();
+        near(wall_net(&t, half, (1.0, 1.0), true).unwrap(), (1.85, 3.9));
         assert_eq!(member_cf(&t, 0.4, 0.4), None);
         t.extend(fireparams::parse(
             "#table stat_wind_cf_rect\n#columns key\td_b\tcf0\na\t0,5\t3,0\nb\t1,5\t2,0\n",
