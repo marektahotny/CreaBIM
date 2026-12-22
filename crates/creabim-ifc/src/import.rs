@@ -1633,6 +1633,7 @@ impl<'a> Importer<'a> {
             fire_partial: false,
             fire_partial_off: false,
             no_fire_barriers: false,
+            shape: None,
             plinth_steps: Vec::new(),
         };
         Ok((wall, voids))

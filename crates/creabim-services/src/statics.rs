@@ -919,6 +919,18 @@ pub fn build_up(model: &Model, id: ElementId) -> (f64, Vec<Part>) {
                 }
             }
         }
+    } else if matches!(&e.kind, ElementKind::Wall(w) if w.shape.is_some()) {
+        // its own outline and lean, spread over its length times height
+        let k = creabim_core::freeform::weight_factor(model, e);
+        let sum: f64 = parts.iter().map(|p| p.load).sum();
+        if (k - 1.0).abs() > 1e-6 {
+            parts.push(Part {
+                name: "Vlastný tvar steny – podľa objemu".into(),
+                size: 0.0,
+                unit_weight: None,
+                load: sum * (k - 1.0),
+            });
+        }
     }
     (parts.iter().map(|p| p.load).sum(), parts)
 }

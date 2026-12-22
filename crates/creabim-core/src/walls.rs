@@ -448,6 +448,8 @@ impl TopFace {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TopProfile {
     pub faces: Vec<TopFace>,
+    /// How its faces lean ([`crate::wallshape`]); none for a plumb wall.
+    pub lean: Option<crate::wallshape::Lean>,
     /// The tops of the sloped slabs the wall's base stands on
     /// ([`crate::Wall::attach_base`]); none for most walls.
     pub base: Vec<TopFace>,
@@ -574,12 +576,13 @@ pub fn grown(poly: &[DVec2], d: f64) -> Vec<DVec2> {
 }
 
 /// What a wall's top follows, when it is attached to something that is
-/// still there.
+/// still there or has an outline of its own.
 pub fn top_profile(model: &Model, wall: &Wall) -> Option<TopProfile> {
-    if wall.attach_top.is_empty() {
+    if wall.attach_top.is_empty() && wall.shape.is_none() {
         return None;
     }
-    let faces = undersides(model, &wall.attach_top);
+    let mut faces = undersides(model, &wall.attach_top);
+    faces.extend(crate::wallshape::top_planes(model, wall));
     (!faces.is_empty()).then_some(TopProfile {
         faces,
         ..Default::default()
@@ -624,14 +627,16 @@ pub fn slab_tops(model: &Model, ids: &[ElementId]) -> Vec<TopFace> {
 /// What a wall's solid follows: its attached top ([`top_profile`]) and
 /// the sloped slabs its base stands on, when it has either.
 pub fn wall_profile(model: &Model, wall: &Wall) -> Option<TopProfile> {
-    let base = if wall.attach_base.is_empty() {
+    let mut base = if wall.attach_base.is_empty() {
         vec![]
     } else {
         slab_tops(model, &wall.attach_base)
     };
+    base.extend(crate::wallshape::base_planes(model, wall));
     let mut p = top_profile(model, wall).unwrap_or_default();
     p.base = base;
-    (!p.faces.is_empty() || !p.base.is_empty()).then_some(p)
+    p.lean = crate::wallshape::lean(model, wall);
+    (!p.faces.is_empty() || !p.base.is_empty() || p.lean.is_some()).then_some(p)
 }
 
 /// The sloped slabs a wall's base could stand on: those of its level

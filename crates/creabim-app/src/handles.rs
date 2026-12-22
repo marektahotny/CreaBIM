@@ -682,6 +682,7 @@ fn edge_handles(model: &Model, e: &Element) -> Vec<Handle> {
                 })
                 .collect()
         }
+        ElementKind::Roof(r) if r.planes.is_some() => return vec![],
         ElementKind::Roof(r) => {
             let base = r.base(model);
             let k = r.vertical_thickness() / r.thickness.max(1e-9);
@@ -934,11 +935,38 @@ fn handles_of(model: &Model, e: &Element, face: Option<usize>) -> Vec<Handle> {
             } else {
                 (mid, n)
             };
-            bend.into_iter()
+            // the points of its own outline; the grip of its whole top then
+            // stands beside them
+            // and all of them in the middle of a leaning wall where they are
+            let lean = creabim_core::wallshape::lean(model, w);
+            let leant = |p: DVec3| match &lean {
+                Some(l) => {
+                    let (t, up) = (w.thickness / 2.0, p.z - z0);
+                    p + (n * (l.at(t, up) + l.at(-t, up)) / 2.0).extend(0.0)
+                }
+                None => p,
+            };
+            let own: Vec<Handle> = creabim_core::members::grips(model, e)
+                .into_iter()
+                .enumerate()
+                .map(|(i, g)| (i, leant(g.at)))
+                .map(|(i, at)| Handle {
+                    constraint: Constraint::Plane {
+                        point: at,
+                        normal: n.extend(0.0),
+                    },
+                    ..flat(HandleKind::Bend(i), at)
+                })
+                .collect();
+            let high = creabim_core::wallshape::level_spot(w).map_or(mid.extend(w.height), |p| {
+                w.start.lerp(w.end, p.x).extend(p.y)
+            });
+            own.into_iter()
+                .chain(bend)
                 .chain([
                     flat(HandleKind::WallEnd { end: false }, a.extend(z0)),
                     flat(HandleKind::WallEnd { end: true }, b.extend(z0)),
-                    line(HandleKind::WallTop, mid.extend(z0 + w.height), DVec3::Z),
+                    line(HandleKind::WallTop, leant(high + DVec3::Z * z0), DVec3::Z),
                     line(
                         HandleKind::WallFace,
                         (mid + n * w.thickness / 2.0).extend(z0 + w.height / 2.0),
@@ -1529,6 +1557,7 @@ pub fn turn_object(model: &Model, e: &mut Element, by: f64) {
 /// outline grips instead.
 fn outline_grips(e: &Element) -> usize {
     match &e.kind {
+        ElementKind::Roof(r) if r.planes.is_some() => 0,
         ElementKind::Roof(r) => r.boundary.len(),
         ElementKind::Railing(r) if r.stair.is_none() => r.path.len(),
         ElementKind::Dormer(d) => d.own.as_ref().map_or(0, |h| h.len()),

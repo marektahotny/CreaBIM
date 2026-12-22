@@ -1206,6 +1206,13 @@ impl CreaBimApp {
                     }
                     // cutting it up first, where they are found (MU39): Split
                     // for anything, Divide for what has a length
+                    if self.step_lines_picked() {
+                        items.push(
+                            Item::new("stair.lines", "Stair from these lines")
+                                .icon("stair")
+                                .hint("Each line is the front edge of a step, in any order; the stair climbs from the end the first line picked is nearer to and takes the lines' place"),
+                        );
+                    }
                     items.push(Item::new("split", "Split…").icon("split").hint(
                         "Cut it along a guide, a line or two points you click; keep the side you click",
                     ));
@@ -1604,6 +1611,13 @@ impl CreaBimApp {
                     .selection
                     .active
                     .is_some_and(|id| creabim_core::divide::span(self.doc.model(), id).is_some());
+                if self.step_lines_picked() {
+                    items.push(
+                        Item::new("stair.lines", "Stair from these lines")
+                            .icon("stair")
+                            .hint("Each line is the front edge of a step, in any order; the stair climbs from the end the first line picked is nearer to and takes the lines' place"),
+                    );
+                }
                 items.push(
                     Item::new("split", "Split…")
                         .icon("split")
@@ -2782,6 +2796,7 @@ impl CreaBimApp {
                 }
             }
             "split" => self.start_split(),
+            "stair.lines" => self.stair_from_lines(),
             "frame" => self.frame_pane(false),
             "nav.fitsel" => self.frame_selection(),
             "sched.csv" => self.schedule_export = Some("csv".into()),

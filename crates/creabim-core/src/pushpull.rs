@@ -266,6 +266,9 @@ pub fn push_face(
                 r.thickness += s;
                 r.base_offset -= s / n.z.abs();
             } else {
+                if r.planes.is_some() {
+                    return None;
+                }
                 // an eave or a gable end: that edge of the outline moves
                 let want = n.truncate().normalize_or_zero();
                 let i = roof_edge(&r.boundary, want, face.point.truncate())?;
@@ -274,6 +277,11 @@ pub fn push_face(
                 r.boundary[k] += want * s;
             }
         }
+        // drawn steps are edited by their corners
+        ElementKind::Stair(st) if st.drawn.is_some() => match look {
+            Facing::Top => st.height = Some(st.rise(model) + s),
+            _ => return None,
+        },
         ElementKind::Stair(st) => {
             let rise = st.rise(model);
             let lay = st.layout(rise);

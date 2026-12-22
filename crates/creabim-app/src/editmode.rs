@@ -90,7 +90,11 @@ pub fn rings(model: &Model, e: &Element) -> Vec<RingInfo> {
         }
         ElementKind::Roof(r) => {
             let z = r.base(model);
-            let mut out = vec![flat(Ring::Outline, &r.boundary, z)];
+            // one of its own planes has their corners as grips instead
+            let mut out = match r.planes {
+                Some(_) => vec![],
+                None => vec![flat(Ring::Outline, &r.boundary, z)],
+            };
             out.extend(holes(&r.holes, z));
             out
         }

@@ -101,11 +101,13 @@ impl Importer<'_> {
         Some(f)
     }
 
-    /// A wall or slab CreaBIM wrote as a free form, read back as it was;
+    /// A wall CreaBIM wrote with a shape of its own, or a wall or slab it
+    /// wrote as a free form, read back as it was;
     /// false when `id` is none.
     pub(super) fn own_form(&mut self, id: u64, e: &Entity) -> bool {
         let props = self.props(id, MEMBER_PSET);
-        if !props.contains_key("FreeForm") {
+        let free = props.contains_key("FreeForm");
+        if !free && !props.contains_key("OwnShape") {
             return false;
         }
         let kind = props
@@ -133,9 +135,10 @@ impl Importer<'_> {
             }
             _ => return false,
         }
-        let Some(free) = self.free_form(id, &kind) else {
+        let body = self.free_form(id, &kind);
+        if free && body.is_none() {
             return false;
-        };
+        }
         self.done.insert(id);
         let eid = self.new_id(e);
         let fallback = match &kind {
@@ -158,7 +161,7 @@ impl Importer<'_> {
         let mut element = Element::new(Self::name(e, fallback), kind);
         element.id = eid;
         element.of_type = self.type_ref(id);
-        element.free = Some(free);
+        element.free = body;
         self.wall_elems.push(element);
         true
     }

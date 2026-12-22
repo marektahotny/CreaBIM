@@ -348,6 +348,11 @@ pub(super) fn wall_fields(
         }
     }
 
+    let l = super::shapeui::wall_rows(ui, w);
+    if !l.is_empty() {
+        label = l;
+    }
+
     crate::props::row(ui, "Length", |ui| ui.label(crate::units::len(w.length())));
     if w.is_arc() {
         // a curved wall's radius: its ends stay, it bends more or less
