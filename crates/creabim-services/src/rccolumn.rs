@@ -84,6 +84,9 @@ pub struct ColNorm {
     pub ecm: f64,
     pub fcm: f64,
     creep: [f64; 14],
+    /// s of the cement classes S, N, R (3.1.2(6)), for concrete loaded
+    /// before 28 days; none in tables from before.
+    cement_s: [Option<f64>; 3],
 }
 
 impl ColNorm {
@@ -164,6 +167,7 @@ impl ColNorm {
             k("cement_N"),
             k("cement_R"),
         ];
+        let cement_s = ["s_S", "s_N", "s_R"].map(|k| value(tables, T_CREEP, k, "value"));
         if !miss.is_empty() {
             return Err(miss);
         }
@@ -208,7 +212,23 @@ impl ColNorm {
             ecm,
             fcm,
             creep,
+            cement_s,
         })
+    }
+
+    /// fck(t0) of concrete loaded at `t0` days, MPa (3.1.2(5), 3.1, 3.2);
+    /// none before 28 days without the cement's s in the tables.
+    fn fck_at(&self, fck: f64, t0: f64, cement: &str) -> Option<f64> {
+        if t0 >= 28.0 {
+            return Some(fck);
+        }
+        let s = match cement {
+            "S" => self.cement_s[0],
+            "R" => self.cement_s[2],
+            _ => self.cement_s[1],
+        }?;
+        let beta = (s * (1.0 - (28.0 / t0).sqrt())).exp();
+        Some((beta * self.fcm - 8.0).clamp(1.0, fck))
     }
 
     /// φ(∞,t0) by annex B (B.1–B.9, βc(∞,t0) = 1): h0 mm, RH %, t0 days,
@@ -514,6 +534,52 @@ impl Section<'_> {
             }
         }
         Some(self.forces(k, hi.exp()).1.max(0.0))
+    }
+
+    /// The concrete's largest stress (MPa) under a service N (N,
+    /// compression +) and M (N·mm) in direction `k`: elastic, the
+    /// concrete taking no tension.
+    fn service_stress(&self, k: usize, nn: f64, mm: f64) -> f64 {
+        if nn <= 0.0 {
+            return 0.0;
+        }
+        let dd = self.shape.depth(k);
+        let ae = self.n.es / self.c.ecm;
+        // N and M for a stress growing by 1 MPa each mm from the axis
+        let unit = |x: f64| {
+            let s = x.min(dd);
+            let steps = 100;
+            let dy = s / steps as f64;
+            let (mut n1, mut m1) = (0.0, 0.0);
+            for i in 0..steps {
+                let y = (i as f64 + 0.5) * dy;
+                let f = self.shape.width_at(k, y) * (x - y) * dy;
+                n1 += f;
+                m1 += f * (dd / 2.0 - y);
+            }
+            for p in &self.bars {
+                let y = dd / 2.0 - if k == 0 { p.y } else { p.x };
+                // a pressed bar takes the place of concrete
+                let a = if y < x { ae - 1.0 } else { ae };
+                let f = a * self.bar_area * (x - y);
+                n1 += f;
+                m1 += f * (dd / 2.0 - y);
+            }
+            (n1, m1)
+        };
+        let e = mm.abs() / nn;
+        let (mut lo, mut hi) = ((1e-3 * dd).ln(), (1e4 * dd).ln());
+        for _ in 0..50 {
+            let mid = 0.5 * (lo + hi);
+            let (n1, m1) = unit(mid.exp());
+            if m1 > e * n1 {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        let x = hi.exp();
+        nn / unit(x).0 * x
     }
 
     fn as_total(&self) -> f64 {
@@ -1167,6 +1233,14 @@ const FOOT_K: f64 = 0.1;
 /// Under this mechanical reinforcement ratio ω creep is not left out
 /// (5.8.4(4), the note).
 const CREEP_OMEGA: f64 = 0.25;
+
+/// Creep grows faster than the stress above 0,45·fck(t0) (3.1.4(4)):
+/// φnl = φ·exp(1,5·(kσ − 0,45)) (3.7), kσ = σc/fck(t0).
+const CREEP_LINEAR: f64 = 0.45;
+
+fn creep_growth(k_sigma: f64) -> f64 {
+    (1.5 * (k_sigma - CREEP_LINEAR).max(0.0)).exp()
+}
 
 /// A column's longer side is at most this many times the shorter (9.5.1).
 const SLIM_SIDES: f64 = 4.0;
@@ -1961,6 +2035,15 @@ fn check_column(
                                                 // creep (annex B), h0 = 2·Ac/u
     let h0 = 2.0 * ac / shape.perimeter();
     let phi_inf = cn.phi_inf(h0, rh, s.col_t0, &s.col_cement);
+    let fck_t0 = cn.fck_at(n.fck, s.col_t0, &s.col_cement);
+    if fck_t0.is_none() {
+        notes.push(
+            "pozor: pre betón zaťažený pred 28. dňom chýba v tabuľke stat_concrete_creep súčiniteľ s cementu (3.1.2(6)) – nelineárne dotvarovanie (3.1.4(4)) je s fck po 28 dňoch".into(),
+        );
+    }
+    let fck_t0 = fck_t0.unwrap_or(n.fck);
+    // kσ of the layout tried last
+    let mut k_sigma = 0.0f64;
     // the layouts to try, the least steel first
     let phw0 = s.stirrup.max(cn.link_phi_min);
     let gap_need = |phi: f64| (n.gap_k1 * phi).max(s.aggregate + n.gap_k2).max(n.gap_min);
@@ -2042,7 +2125,28 @@ fn check_column(
                 still.into_iter().chain(dirs).map(move |k| (x, k))
             })
             .collect();
+        k_sigma = 0.0;
         for (mi, u) in unit.iter().enumerate() {
+            // the concrete's stress under the quasi-permanent loads, the
+            // leaning in one direction at a time
+            let nqp = (0..3).map(|j| qp[j] * u[j].n).sum::<f64>().max(0.0) * 1000.0;
+            let mqp = |k: usize| {
+                let end = |i: usize| (0..3).map(|j| qp[j] * u[j].m[k][i]).sum::<f64>().abs();
+                end(0).max(end(1)) * 1e6
+            };
+            let even = sec.service_stress(0, nqp, 0.0);
+            let sigma = (0..2)
+                .map(|imp| {
+                    let of = |k: usize| {
+                        let lean = if k == imp { nqp * ei } else { 0.0 };
+                        sec.service_stress(k, nqp, mqp(k) + lean)
+                    };
+                    of(0) + of(1) - even
+                })
+                .fold(0.0, f64::max);
+            let ks = sigma / fck_t0;
+            k_sigma = k_sigma.max(ks);
+            let phi_inf = phi_inf * creep_growth(ks);
             for (set, dir) in &blows {
                 let ned = (0..3).map(|k| set[k] * u[k].n).sum::<f64>(); // kN
                 let nqp = (0..3).map(|k| qp[k] * u[k].n).sum::<f64>();
@@ -2380,6 +2484,14 @@ fn check_column(
         s.col_cement,
         f2(c.phi_ef)
     ));
+    if k_sigma > CREEP_LINEAR {
+        c.notes.push(format!(
+            "napätie betónu pri kvázistálom zaťažení {} MPa > 0,45·fck(t0) = {} MPa: nelineárne dotvarovanie (3.1.4(4)), φnl = {}",
+            f1(k_sigma * fck_t0),
+            f1(CREEP_LINEAR * fck_t0),
+            f2(phi_inf * creep_growth(k_sigma))
+        ));
+    }
     // the starter bars in the footing: pressed, so without their bend
     // (8.4.1(3)), their stress by the column's use
     if let Some(low) = col.embed {
@@ -2994,6 +3106,54 @@ mod tests {
         // β(28) = 1/(0,1 + 28^0,2) = 0,488 → 2,966
         let p = c.phi_inf(100.0, 50.0, 28.0, "N");
         assert!((p - 2.966).abs() < 0.01, "{p}");
+    }
+
+    #[test]
+    fn creep_grows_over_the_linear_stress() {
+        assert_eq!(creep_growth(0.45), 1.0);
+        // exp(1,5·0,15) = 1,252
+        assert!((creep_growth(0.6) - 1.2523).abs() < 1e-3);
+        let mut c = ColNorm::of(&tables(), "C25/30").unwrap();
+        assert_eq!(c.fck_at(25.0, 28.0, "N"), Some(25.0));
+        assert_eq!(c.fck_at(25.0, 7.0, "N"), None);
+        c.cement_s = [Some(0.38), Some(0.25), Some(0.2)];
+        // βcc(7) = exp(0,25·(1 − 2)) = 0,7788 → 0,7788·33 − 8 = 17,70
+        assert!((c.fck_at(25.0, 7.0, "N").unwrap() - 17.70).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_service_stress_is_elastic() {
+        let t = tables();
+        let n = Norm::of(&t, "C25/30", "XC1").unwrap();
+        let c = ColNorm::of(&t, "C25/30").unwrap();
+        let shape = Shape::Rect { b: 300.0, h: 300.0 };
+        let sec = |bar_area: f64| Section {
+            n: &n,
+            c: &c,
+            shape,
+            bars: Layout {
+                n: 4,
+                phi: 16.0,
+                along: (2, 2),
+            }
+            .bars(&shape, 41.0),
+            bar_area,
+        };
+        let plain = sec(0.0);
+        // centric: N/A = 900 000/90 000 = 10
+        let s = plain.service_stress(0, 9e5, 0.0);
+        assert!((s - 10.0).abs() < 0.02, "{s}");
+        // in the kern, e = 25: 10·(1 + 6·25/300) = 15
+        let s = plain.service_stress(1, 9e5, 9e5 * 25.0);
+        assert!((s - 15.0).abs() < 0.02, "{s}");
+        // cracked, e = 100: 2·N/(3·b·(h/2 − e)) = 40
+        let s = plain.service_stress(0, 9e5, 9e5 * 100.0);
+        assert!((s - 40.0).abs() < 0.1, "{s}");
+        // steel takes its share: N/(Ac + (αe − 1)·As)
+        let ae = n.es / c.ecm;
+        let s = sec(201.06).service_stress(0, 9e5, 0.0);
+        let hand = 9e5 / (9e4 + (ae - 1.0) * 804.24);
+        assert!((s - hand).abs() < 0.02, "{s} {hand}");
     }
 
     #[test]
