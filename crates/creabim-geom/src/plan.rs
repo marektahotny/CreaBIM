@@ -5487,6 +5487,7 @@ mod tests {
             "Duct",
             ElementKind::Opening(Opening {
                 niche_depth: None,
+                head: None,
                 host: wall,
                 kind: OpeningKind::Hole,
                 offset: 1.0,
@@ -5567,6 +5568,7 @@ mod tests {
                 "Win",
                 ElementKind::Opening(Opening {
                     niche_depth: None,
+                    head: None,
                     host: w.id,
                     kind: OpeningKind::Window,
                     offset: 1.0,
@@ -5655,6 +5657,7 @@ mod tests {
             "Win",
             ElementKind::Opening(Opening {
                 niche_depth: None,
+                head: None,
                 host: wall,
                 kind: OpeningKind::Window,
                 offset: 1.0,

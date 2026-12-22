@@ -537,7 +537,7 @@ pub fn export(model: &Model) -> (String, Vec<String>) {
                             let p1 = p0 + wd * op.width;
                             let (u0, u1) = ((p0 - a).dot(dir), (p1 - a).dot(dir));
                             let (lo, hi) = (u0.min(u1), u0.max(u1));
-                            let (bot, top) = (base + op.sill, base + op.sill + op.height);
+                            let (bot, top) = (base + op.sill, base + op.sill + op.even_height());
                             let (c, cz) = ((lo + hi) / 2.0, (bot + top) / 2.0);
                             if c < t0 || c > t1 || cz < zb || cz > zt {
                                 continue;

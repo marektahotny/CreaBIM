@@ -17,6 +17,12 @@ Select one, then:
 - drag its jamb handles to widen it, or its head and sill handles to change its height, in a plan or in 3D;
 - pick a material, and its frame: *Frame width* and *Frame depth*, and for windows *Panes across* and *Panes up*.
 
+## Arches, triangles and other heads
+
+*Head shape* in *Properties* sets how a door, a window or a bare opening ends at the top: straight, a segmental, semicircular, elliptical or pointed arch, a triangle, cut or rounded corners, a sloping head, or the whole opening round (windows and bare openings). Under it is how far the head rises above where the sides end (or the corners' radius); left alone, it follows the width. The height of the opening is always measured to its very top.
+
+The wall, the frame, the glass, the leaf, the reveals, the elevations, the list of windows and doors, the areas and the IFC export all follow the shape. The same choice is in the tool options before you place an opening, in a door or window type, and in the window and door editor. A lintel over it stays straight, above the top of the opening.
+
 ## Flip, hand and swing
 
 A door has a **hand** (which jamb the hinges are on) and a **swing** (which side it opens to). *Properties* reads, for example, *Hung right, in*.

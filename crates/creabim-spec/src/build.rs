@@ -978,6 +978,11 @@ fn opening(c: &mut Ctx, o: &f::Opening, at: &Path) {
         reveal: o.reveal.map(|v| c.l(v)),
         division,
         door,
+        head: o.head.as_ref().map(|h| core::headshape::Head {
+            kind: head_kind(&h.shape),
+            rise: h.rise.map(|v| c.l(v)),
+            flip: h.flip,
+        }),
         texts: None,
         performance: None,
     };
@@ -1928,5 +1933,20 @@ fn sheet(c: &mut Ctx, s: &f::Sheet, at: &Path) {
                 .insert(Element::new("Viewport", ElementKind::Viewport(viewport))),
             &vat,
         );
+    }
+}
+
+fn head_kind(s: &f::HeadShape) -> core::headshape::HeadKind {
+    use core::headshape::HeadKind as K;
+    match s {
+        f::HeadShape::Segmental => K::Segmental,
+        f::HeadShape::Round => K::Round,
+        f::HeadShape::Elliptical => K::Elliptical,
+        f::HeadShape::Pointed => K::Pointed,
+        f::HeadShape::Triangle => K::Triangle,
+        f::HeadShape::Trapezoid => K::Trapezoid,
+        f::HeadShape::Slanted => K::Slanted,
+        f::HeadShape::Radiused => K::Radiused,
+        f::HeadShape::Circle => K::Circle,
     }
 }

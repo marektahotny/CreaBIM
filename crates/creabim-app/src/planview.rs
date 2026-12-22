@@ -5511,6 +5511,7 @@ fn section_tool(
                     name,
                     ElementKind::Opening(Opening {
                         niche_depth: None,
+                        head: None,
                         host,
                         kind,
                         offset: 0.0,
@@ -5547,6 +5548,9 @@ fn section_tool(
             let ElementKind::Opening(op) = &mut e.kind else {
                 return Ok(());
             };
+            if let Some(k) = (state.members.head).filter(|_| kind != OpeningKind::Niche) {
+                op.head = Some(creabim_core::headshape::Head::new(k));
+            }
             if kind == OpeningKind::Niche {
                 // into the face seen, as wide and deep as the bar says
                 op.width = state.members.niche[0];
@@ -11386,6 +11390,7 @@ fn place_opening(
             name,
             ElementKind::Opening(Opening {
                 niche_depth: None,
+                head: None,
                 host,
                 kind,
                 offset: 0.0,
@@ -11417,6 +11422,10 @@ fn place_opening(
     // centred on the click, as wide as its type makes it
     let typed = e.of_type.is_some();
     if let ElementKind::Opening(o) = &mut e.kind {
+        // as the bar says, else as its type has it
+        if let Some(k) = (state.members.head).filter(|_| kind != OpeningKind::Niche) {
+            o.head = Some(creabim_core::headshape::Head::new(k));
+        }
         if kind == OpeningKind::Hole && state.members.hole_round {
             o.penetration = Some(creabim_core::Penetration {
                 round: true,
@@ -13086,6 +13095,7 @@ mod tests {
                 "Penetration",
                 ElementKind::Opening(creabim_core::Opening {
                     niche_depth: None,
+                    head: None,
                     host: wall,
                     kind: OpeningKind::Hole,
                     offset: off,
@@ -13144,6 +13154,36 @@ mod tests {
     /// The Penetration tool off a wall goes into the floor slab, or (set
     /// so) the ceiling slab over the storey: PilonDesigner's marks, solid
     /// in the floor, a dash and two dots and "(strop)" in the ceiling.
+    #[test]
+    fn a_window_is_placed_with_the_head_the_bar_says() {
+        use creabim_core::headshape::HeadKind;
+        let m = creabim_core::sample::sample_house();
+        let wall = m
+            .iter()
+            .find_map(|e| match &e.kind {
+                ElementKind::Wall(w) if w.length() > 4.0 => Some(w.clone()),
+                _ => None,
+            })
+            .unwrap();
+        let mut doc = Document::from_model(m);
+        let mut state = PlanState::default();
+        state.members.window = [0.4, 0.6, 0.9];
+        state.members.head = Some(HeadKind::Round);
+        let mut sel = Selection::default();
+        let at = wall.start + wall.direction() * (wall.length() / 2.0);
+        place_opening(&mut doc, wall.level, at, Tool::Window, &state, &mut sel).unwrap();
+        let id = sel.active.unwrap();
+        let ElementKind::Opening(o) = &doc.model().get(id).unwrap().kind else {
+            panic!("no opening");
+        };
+        assert_eq!(o.head.map(|h| h.kind), Some(HeadKind::Round));
+        assert!(o.area() < o.width * o.height - 0.01);
+        // picked up again, the tool keeps the head
+        let mut state = PlanState::default();
+        crate::pickup::pick_up(&mut state, doc.model(), id).unwrap();
+        assert_eq!(state.members.head, Some(HeadKind::Round));
+    }
+
     #[test]
     fn a_penetration_shows_in_its_trades_drawings_and_the_architects() {
         use creabim_core::viewmodes::{DisplayMode, Trade};

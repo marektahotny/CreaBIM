@@ -438,6 +438,13 @@ impl CreaBimApp {
             "footing.material" => {
                 self.plan.members.footing_material = (!arg.is_empty()).then(|| arg.to_string());
             }
+            "opening.head" => {
+                self.plan.members.head = arg
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|i| creabim_core::headshape::HeadKind::ALL.get(i))
+                    .copied();
+            }
             "stair.shape" => {
                 if let Some(c) = arg
                     .parse::<usize>()

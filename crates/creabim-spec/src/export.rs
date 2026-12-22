@@ -841,7 +841,27 @@ fn opening(e: &Element, id: &str, o: &core::Opening, ids: &Ids) -> f::Opening {
             self_closing: d.fire.as_ref().is_none_or(|x| x.self_closing),
             smoke_tight: d.fire.as_ref().is_some_and(|x| x.smoke_tight),
         }),
+        head: o.head.map(|h| f::Head {
+            shape: head_shape(h.kind),
+            rise: h.rise,
+            flip: h.flip,
+        }),
         depth: o.niche_depth,
+    }
+}
+
+fn head_shape(k: core::headshape::HeadKind) -> f::HeadShape {
+    use core::headshape::HeadKind as K;
+    match k {
+        K::Segmental => f::HeadShape::Segmental,
+        K::Round => f::HeadShape::Round,
+        K::Elliptical => f::HeadShape::Elliptical,
+        K::Pointed => f::HeadShape::Pointed,
+        K::Triangle => f::HeadShape::Triangle,
+        K::Trapezoid => f::HeadShape::Trapezoid,
+        K::Slanted => f::HeadShape::Slanted,
+        K::Radiused => f::HeadShape::Radiused,
+        K::Circle => f::HeadShape::Circle,
     }
 }
 

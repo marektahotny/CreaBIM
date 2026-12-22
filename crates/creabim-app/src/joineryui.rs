@@ -6,6 +6,7 @@
 //! hinges.
 
 use super::CreaBimApp;
+use creabim_core::headshape;
 use creabim_core::joinery::{
     division_of, sash_symbol, DoorLayout, DoorSpec, Field, FrameNode, Glass, GlassBuild, GlassKind,
     GlassSafety, GlazingLayout, Sash, SideLights,
@@ -30,6 +31,8 @@ pub(super) struct JoineryEdit {
     /// The whole opening's width and height, as typed here, m.
     w: f64,
     h: f64,
+    /// How it ends at the top.
+    head: Option<headshape::Head>,
     /// A size being typed on its dimension in the drawing, and the text
     /// typed so far; applied on Enter or the tick, not before.
     typing: Option<(Target, String)>,
@@ -248,6 +251,8 @@ struct Subject {
     fire: bool,
     /// The frame a door's layout is built in, at each jamb.
     build_fw: f64,
+    /// Its outline, when its head is not level.
+    shape: Option<Vec<glam::DVec2>>,
 }
 
 /// The frame a door's leaf is reckoned with: its own, or a lining.
@@ -302,6 +307,7 @@ impl CreaBimApp {
             inside: false,
             w: o.width,
             h: o.height,
+            head: o.head,
             typing: None,
             outside,
             layout,
@@ -361,6 +367,14 @@ impl CreaBimApp {
                         allow: door.then(|| door_frame_of(spec, o).1),
                         fire: spec.is_some_and(|d| d.fire.is_some()),
                         build_fw: door_frame_of(spec, o).0,
+                        shape: creabim_core::Opening {
+                            width: ed.w,
+                            height: ed.h,
+                            head: ed.head,
+                            ..o.clone()
+                        }
+                        .profile()
+                        .map(|p| p.outline()),
                     }
                 }
                 _ => return,
@@ -496,6 +510,7 @@ impl CreaBimApp {
                 }
                 o.door = Some(d);
             }
+            o.head = ed.head;
             // the whole size typed here; a door's leaf keeps its frame's
             // allowance
             let (dw, dh) = (ed.w - o.width, ed.h - o.height);
@@ -588,21 +603,30 @@ fn draw(ui: &mut egui::Ui, ed: &mut JoineryEdit, s: &Subject) {
     let panel = Color32::from_gray(150);
     let leaf = Color32::from_rgb(170, 128, 88);
     let accent = vis.selection.stroke.color;
-    painter.rect_filled(rect(0.0, 0.0, s.w, s.h), 0.0, frame_fill);
-    painter.rect_stroke(
-        rect(0.0, 0.0, s.w, s.h),
-        0.0,
-        line,
-        egui::StrokeKind::Inside,
-    );
+    // a rectangle of the drawing, cut to the outline it lies in: the
+    // opening's with a shaped head, or the inside of its frame
+    let part = |within: &Option<Vec<glam::DVec2>>, r: [f64; 4], fill: Color32, line: Stroke| {
+        match within {
+            None => {
+                let r = rect(r[0], r[2], r[1], r[3]);
+                painter.rect_filled(r, 0.0, fill);
+                painter.rect_stroke(r, 0.0, line, egui::StrokeKind::Inside);
+            }
+            Some(c) => {
+                let c = headshape::clipped(c, r[0], r[1], r[2], r[3]);
+                if c.len() > 2 {
+                    let c = c.iter().map(|q| Pos2::new(px(q.x), py(q.y))).collect();
+                    painter.add(egui::Shape::convex_polygon(c, fill, line));
+                }
+            }
+        }
+    };
+    let clear = Color32::TRANSPARENT;
+    let inner = (s.shape.as_ref()).map(|c| headshape::inset(c, s.fw, s.door));
+    part(&s.shape, [0.0, s.w, 0.0, s.h], frame_fill, line);
     let (fields, bars) = ed.node.layout_of(s.door, s.w, s.h, s.fw);
     for b in &bars {
-        painter.rect_stroke(
-            rect(b.x0, b.y0, b.x1, b.y1),
-            0.0,
-            line,
-            egui::StrokeKind::Inside,
-        );
+        part(&inner, [b.x0, b.x1, b.y0, b.y1], clear, line);
     }
     let sash = |f: &Field| {
         if f.sash.op == LeafOp::Fixed {
@@ -627,12 +651,7 @@ fn draw(ui: &mut egui::Ui, ed: &mut JoineryEdit, s: &Subject) {
             glass
         };
         if sw > 0.0 && !f.sash.op.is_door() {
-            painter.rect_stroke(
-                rect(f.x0, f.y0, f.x1, f.y1),
-                0.0,
-                line,
-                egui::StrokeKind::Inside,
-            );
+            part(&inner, [f.x0, f.x1, f.y0, f.y1], clear, line);
         }
         // matt glass drawn milky, clear glass blue
         let glass_of = |g: Option<creabim_core::joinery::Glass>| {
@@ -647,9 +666,16 @@ fn draw(ui: &mut egui::Ui, ed: &mut JoineryEdit, s: &Subject) {
         } else {
             fill
         };
-        let inner = rect(f.x0 + sw, f.y0 + sw, f.x1 - sw, f.y1 - sw);
-        painter.rect_filled(inner, 0.0, fill);
-        painter.rect_stroke(inner, 0.0, line, egui::StrokeKind::Inside);
+        // the inside of its sash
+        let within = inner
+            .as_ref()
+            .map(|c| headshape::inset(&headshape::clipped(c, f.x0, f.x1, f.y0, f.y1), sw, false));
+        part(
+            &within,
+            [f.x0 + sw, f.x1 - sw, f.y0 + sw, f.y1 - sw],
+            fill,
+            line,
+        );
         // the panes set into a leaf or a panel
         for p in f
             .sash
@@ -658,26 +684,30 @@ fn draw(ui: &mut egui::Ui, ed: &mut JoineryEdit, s: &Subject) {
             .map(|g| g.panes(f.x0 + sw, f.x1 - sw, f.y0 + sw, f.y1 - sw))
             .unwrap_or_default()
         {
-            let r = rect(p[0], p[2], p[1], p[3]);
-            painter.rect_filled(r, 0.0, glass_of(f.sash.glass));
-            painter.rect_stroke(r, 0.0, line, egui::StrokeKind::Inside);
+            part(&within, p, glass_of(f.sash.glass), line);
         }
         // how it opens, dashed (George: as on paper)
         let sym = Stroke::new(1.2, Color32::from_gray(30));
         for l in sash_symbol(f, sw) {
+            let (a, b) = (glam::DVec2::new(l[0], l[1]), glam::DVec2::new(l[2], l[3]));
+            let cut = match &within {
+                None => Some((a, b)),
+                Some(c) => headshape::cut_line(c, a, b),
+            };
+            let Some((a, b)) = cut else { continue };
             painter.extend(egui::Shape::dashed_line(
-                &[Pos2::new(px(l[0]), py(l[1])), Pos2::new(px(l[2]), py(l[3]))],
+                &[Pos2::new(px(a.x), py(a.y)), Pos2::new(px(b.x), py(b.y))],
                 sym,
                 7.0,
                 4.0,
             ));
         }
         if ed.sel.as_deref() == Some(f.path.as_slice()) {
-            painter.rect_stroke(
-                rect(f.x0, f.y0, f.x1, f.y1),
-                0.0,
+            part(
+                &inner,
+                [f.x0, f.x1, f.y0, f.y1],
+                clear,
                 Stroke::new(2.5, accent),
-                egui::StrokeKind::Inside,
             );
         }
     }
@@ -945,6 +975,7 @@ fn side(ui: &mut egui::Ui, ed: &mut JoineryEdit, s: &Subject, others: &[(String,
         // the fields typed by hand keep their sizes
         ed.keep_typed((s.door, ed.w, ed.h, s.fw));
     }
+    super::wallsui::head_fields(ui, &mut ed.head, s.door, s.w, s.h);
     if s.door && !divided {
         ui.label(
             egui::RichText::new(format!(
@@ -1624,6 +1655,7 @@ mod typing_tests {
             inside: false,
             w: 3.2,
             h: 2.4,
+            head: None,
             typing: None,
             outside: false,
             layout: DoorLayout::default(),

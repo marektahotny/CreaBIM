@@ -8,6 +8,7 @@
 use crate::annotation::TextLook;
 use crate::paper::Anchor;
 use crate::plan::{Pen, PlanItem, PlanView};
+use creabim_core::headshape;
 use creabim_core::joinery::{division_of, sash_symbol};
 use creabim_core::words::tr;
 use creabim_core::{ElementId, ElementKind, LeafOp, Model, Opening, OpeningKind};
@@ -328,6 +329,11 @@ fn told(model: &Model, id: ElementId, o: &Opening) -> (String, String, String) {
     let own = o.texts.clone().unwrap_or_default();
     let node = division_of(o);
     let leaves = node.leaves();
+    // how it ends at the top, where that is not level
+    let shaped = o
+        .head_words(&|w| tr(w))
+        .map(|w| format!(", {}: {w}", tr("Head shape").to_lowercase()))
+        .unwrap_or_default();
     let execution = if !own.execution.is_empty() {
         own.execution
     } else if o.kind == OpeningKind::Door {
@@ -363,6 +369,7 @@ fn told(model: &Model, id: ElementId, o: &Opening) -> (String, String, String) {
         if let Some(f) = o.door.as_ref().and_then(|d| d.fire.as_ref()) {
             s.push_str(&format!(", {} {}", tr("fire door"), f.label()));
         }
+        s.push_str(&shaped);
         s
     } else {
         let fields = leaves.len();
@@ -375,7 +382,7 @@ fn told(model: &Model, id: ElementId, o: &Opening) -> (String, String, String) {
             format!("{}, {}", fields_word(fields), leaves_word(moving))
         };
         format!(
-            "{}, {}: {}",
+            "{}, {}: {}{shaped}",
             tr(profiles(model, id)),
             head,
             division_words(&node)
@@ -439,6 +446,7 @@ fn told(model: &Model, id: ElementId, o: &Opening) -> (String, String, String) {
 fn roof_opening(w: &creabim_core::roofwindow::RoofWindow) -> Opening {
     Opening {
         niche_depth: None,
+        head: None,
         host: ElementId::NIL,
         kind: OpeningKind::Window,
         offset: 0.0,
@@ -966,6 +974,12 @@ impl Pencil<'_> {
         }
     }
 
+    fn outline(&mut self, c: &[DVec2], pen: Pen) {
+        for (i, &a) in c.iter().enumerate() {
+            self.line(a, c[(i + 1) % c.len()], pen);
+        }
+    }
+
     fn text(&mut self, at: DVec2, text: &str, size: f64, align: Anchor, bold: bool) {
         self.items.push(PlanItem::Text {
             id: self.id,
@@ -1038,6 +1052,9 @@ fn scheme(p: &mut Pencil, model: &Model, o: &Opening, at: DVec2, k: f64) {
     let (w, h) = (o.width, o.height);
     let pt = |x: f64, y: f64| at + DVec2::new(x, y) * k;
     let door = o.kind == OpeningKind::Door;
+    // with a shaped head all of it is cut to the opening's outline, and
+    // what is in the frame to the frame's inside
+    let shape = o.profile().map(|q| q.outline());
     // a door as joinery: its leaf in its frame
     let spec = o.door.as_ref().filter(|_| door && o.division.is_none());
     let (jamb, head) = spec.map_or((0.0, 0.0), |d| d.members(w, h));
@@ -1045,23 +1062,35 @@ fn scheme(p: &mut Pencil, model: &Model, o: &Opening, at: DVec2, k: f64) {
         (Some(d), true) => d.members(w, h).0,
         _ => o.frame.fitted(w, h, 1.0).width,
     };
+    let inside = shape.as_ref().map(|s| headshape::inset(s, fw, door));
+    // a rectangle of the drawing within a shape
+    let part = |p: &mut Pencil, within: &Option<Vec<DVec2>>, r: [f64; 4], pen: Pen| match within {
+        None => p.rect(pt(r[0], r[2]), pt(r[1], r[3]), pen),
+        Some(s) => {
+            let c: Vec<DVec2> = headshape::clipped(s, r[0], r[1], r[2], r[3])
+                .iter()
+                .map(|q| pt(q.x, q.y))
+                .collect();
+            p.outline(&c, pen);
+        }
+    };
     let mut xs = vec![0.0, w];
     let mut ys: Vec<f64> = vec![];
     if let Some(d) = spec {
         // the opening lightly, the leaf in it with its handle
-        p.rect(pt(0.0, 0.0), pt(w, h), Pen::Fine);
-        p.rect(pt(jamb, 0.0), pt(w - jamb, h - head), Pen::Cut);
+        part(p, &shape, [0.0, w, 0.0, h], Pen::Fine);
+        part(p, &inside, [jamb, w - jamb, 0.0, h - head], Pen::Cut);
         let hx = w - jamb - 0.07;
         p.line(pt(hx, 1.0), pt(hx - 0.12, 1.0), Pen::Cut);
         p.line(pt(hx, 0.95), pt(hx, 1.05), Pen::Cut);
         xs = vec![0.0, jamb, w - jamb, w];
         let _ = d;
     } else {
-        p.rect(pt(0.0, 0.0), pt(w, h), Pen::Cut);
+        part(p, &shape, [0.0, w, 0.0, h], Pen::Cut);
         let node = division_of(o);
         let (fields, bars) = node.layout_of(door, w, h, fw);
         for b in &bars {
-            p.rect(pt(b.x0, b.y0), pt(b.x1, b.y1), Pen::Symbol);
+            part(p, &inside, [b.x0, b.x1, b.y0, b.y1], Pen::Symbol);
         }
         let bottom = fields.iter().map(|f| f.y0).fold(f64::MAX, f64::min);
         for f in &fields {
@@ -1073,14 +1102,26 @@ fn scheme(p: &mut Pencil, model: &Model, o: &Opening, at: DVec2, k: f64) {
                     .min((f.x1 - f.x0) / 4.0)
                     .min((f.y1 - f.y0) / 4.0)
             };
-            p.rect(pt(f.x0, f.y0), pt(f.x1, f.y1), Pen::Symbol);
+            part(p, &inside, [f.x0, f.x1, f.y0, f.y1], Pen::Symbol);
+            // the inside of its sash
+            let glass = inside.as_ref().map(|s| {
+                headshape::inset(&headshape::clipped(s, f.x0, f.x1, f.y0, f.y1), sw, false)
+            });
             if sw > 0.0 {
-                p.rect(
-                    pt(f.x0 + sw, f.y0 + sw),
-                    pt(f.x1 - sw, f.y1 - sw),
+                part(
+                    p,
+                    &glass,
+                    [f.x0 + sw, f.x1 - sw, f.y0 + sw, f.y1 - sw],
                     Pen::Symbol,
                 );
             }
+            let within = |a: [f64; 4]| {
+                let (a, b) = (DVec2::new(a[0], a[1]), DVec2::new(a[2], a[3]));
+                match &glass {
+                    None => Some((a, b)),
+                    Some(s) => headshape::cut_line(s, a, b),
+                }
+            };
             // the pane set into a leaf or a panel
             let panes = f
                 .sash
@@ -1089,18 +1130,16 @@ fn scheme(p: &mut Pencil, model: &Model, o: &Opening, at: DVec2, k: f64) {
                 .map(|g| g.panes(f.x0 + sw, f.x1 - sw, f.y0 + sw, f.y1 - sw))
                 .unwrap_or_default();
             for q in &panes {
-                p.rect(pt(q[0], q[2]), pt(q[1], q[3]), Pen::Symbol);
+                part(p, &glass, *q, Pen::Symbol);
             }
             if panes.is_empty() && f.sash.panel {
-                p.line(
-                    pt(f.x0 + sw, f.y0 + sw),
-                    pt(f.x1 - sw, f.y1 - sw),
-                    Pen::Fine,
-                );
+                if let Some((a, b)) = within([f.x0 + sw, f.y0 + sw, f.x1 - sw, f.y1 - sw]) {
+                    p.line(pt(a.x, a.y), pt(b.x, b.y), Pen::Fine);
+                }
             }
             // how it opens, dashed
-            for l in sash_symbol(f, sw) {
-                p.line(pt(l[0], l[1]), pt(l[2], l[3]), Pen::Hidden);
+            for (a, b) in sash_symbol(f, sw).into_iter().filter_map(within) {
+                p.line(pt(a.x, a.y), pt(b.x, b.y), Pen::Hidden);
             }
             // the handle, on the stile away from the hinges
             if let Some(left) = op.hinged_left().or(op.slides_left()) {
@@ -1165,7 +1204,23 @@ fn scheme(p: &mut Pencil, model: &Model, o: &Opening, at: DVec2, k: f64) {
         }
         p.dim(pt(w, 0.0), pt(w, h), -9.0, n(h));
     } else {
-        p.dim(pt(w, 0.0), pt(w, h), -4.5, n(h));
+        // to where its head begins, and the head's rise
+        let rise = (o.head.filter(|_| shape.is_some()))
+            .map(|x| x.rise_in(w, h))
+            .filter(|r| *r > 1e-6 && *r < h - 1e-6);
+        if let Some(r) = rise {
+            // a stretch too short for its number is left to the other one:
+            // beside it the number would run out of the row
+            let fits = |v: f64| v * k >= 7.0 || v >= h / 2.0;
+            if fits(h - r) {
+                p.dim(pt(w, 0.0), pt(w, h - r), -4.0, n(h - r));
+            }
+            if fits(r) {
+                p.dim(pt(w, h - r), pt(w, h), -4.0, n(r));
+            }
+        }
+        let off = if rise.is_some() { -9.0 } else { -4.5 };
+        p.dim(pt(w, 0.0), pt(w, h), off, n(h));
     }
 }
 
@@ -1855,6 +1910,38 @@ mod tests {
         assert_eq!(l + r, doors);
         // a lining says so in the note
         assert_eq!(ds[0].note, "Timber lining with architraves");
+    }
+
+    #[test]
+    fn a_shaped_head_is_drawn_and_told() {
+        use creabim_core::headshape::{Head, HeadKind};
+        let mut doc = Document::from_model(house());
+        let id = entries(doc.model(), OpeningKind::Window)[0].ids[0];
+        doc.edit(id, "Head shape", |e| {
+            if let ElementKind::Opening(o) = &mut e.kind {
+                o.head = Some(Head::new(HeadKind::Triangle));
+            }
+        })
+        .unwrap();
+        let es = entries(doc.model(), OpeningKind::Window);
+        assert_eq!(es.len(), 2, "the shaped one is a kind of its own");
+        let en = es.iter().find(|e| e.ids == [id]).unwrap();
+        assert!(en.execution.ends_with("(rise of the head 600 mm)"));
+        let mut items = vec![];
+        let mut p = Pencil {
+            items: &mut items,
+            id,
+        };
+        scheme(&mut p, doc.model(), &en.opening, DVec2::ZERO, 10.0);
+        // nothing of it lies outside its triangle: 1200 x 1500, 600 of head
+        for i in &items {
+            if let PlanItem::Line { a, b, .. } = i {
+                for q in [a, b] {
+                    let top = 15.0 - (q.x - 6.0).abs();
+                    assert!(q.y < top + 1e-6, "{q}");
+                }
+            }
+        }
     }
 
     #[test]

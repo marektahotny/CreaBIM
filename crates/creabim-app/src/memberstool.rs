@@ -213,6 +213,9 @@ pub struct MemberSettings {
     pub niche: [f64; 3],
     pub niche_depth: f64,
     pub niche_outside: bool,
+    /// How new doors, windows and holes end at the top; none leaves them
+    /// level, or as their type has it.
+    pub head: Option<creabim_core::headshape::HeadKind>,
     /// New penetrations are round (their width the diameter).
     pub hole_round: bool,
     /// Where a click puts a new penetration: 0 the wall or else the slab
@@ -293,6 +296,7 @@ impl Default for MemberSettings {
             niche: [1.0, 2.0, 0.0],
             niche_depth: creabim_core::element::NICHE_DEPTH,
             niche_outside: false,
+            head: None,
             hole_round: false,
             hole_host: 0,
             column_section: None,
@@ -3368,6 +3372,15 @@ fn stair_build_options(m: &MemberSettings) -> Vec<serde_json::Value> {
     v
 }
 
+/// The menu of how new doors, windows and holes end at the top.
+fn head_menu(m: &MemberSettings) -> serde_json::Value {
+    serde_json::json!({
+        "kind": "menu", "key": "opening.head", "label": "Head shape",
+        "value": m.head.map_or("Straight head", |k| k.label()),
+        "hint": "How new openings end at the top: level (or as their type has it), an arch, a triangle, a slope or all round. Its rise is set in Properties.",
+    })
+}
+
 /// The tool bar's settings for the active tool: sizes as numbers, shapes
 /// as toggles (`member:<what>` actions).
 pub fn tool_options(state: &PlanState) -> Vec<serde_json::Value> {
@@ -3441,6 +3454,7 @@ pub fn tool_options(state: &PlanState) -> Vec<serde_json::Value> {
             } else {
                 opening("window", m.window, "window")
             };
+            v.push(head_menu(m));
             v.push(toggle(
                 "tagnew",
                 "Tag",
@@ -3460,6 +3474,9 @@ pub fn tool_options(state: &PlanState) -> Vec<serde_json::Value> {
                 toggle("hole.round", "Circle", m.hole_round, "circle-dot", "Round penetrations: the width is the diameter"),
             ];
             v.extend(opening("hole", m.hole, "penetration"));
+            if !m.hole_round {
+                v.push(head_menu(m));
+            }
             v
         }
         Tool::Niche => {

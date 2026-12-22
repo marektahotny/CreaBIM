@@ -1410,6 +1410,7 @@ mod widen_tests {
             .unwrap();
         let o = Opening {
             niche_depth: None,
+            head: None,
             host,
             kind: OpeningKind::Door,
             offset,

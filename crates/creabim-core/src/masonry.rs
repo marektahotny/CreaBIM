@@ -3195,6 +3195,7 @@ mod tests {
     fn opening(doc: &mut Document, wall: ElementId, offset: f64, width: f64) -> ElementId {
         let o = Opening {
             niche_depth: None,
+            head: None,
             host: wall,
             kind: OpeningKind::Window,
             offset,

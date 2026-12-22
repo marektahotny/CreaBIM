@@ -338,6 +338,7 @@ mod tests {
         let host = ElementId::new();
         let opening = |host, kind, offset, width, height, sill| crate::Opening {
             niche_depth: None,
+            head: None,
             host,
             kind,
             offset,

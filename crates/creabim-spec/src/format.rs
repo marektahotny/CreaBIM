@@ -474,8 +474,49 @@ spec_struct! {
         /// A door as joinery: the opening's `width` and `height` left
         /// out are what its leaf and frame need.
         door: Option<Door>,
+        /// How it ends at the top. Left out: level.
+        head: Option<Head>,
         /// A niche's depth into the wall. Left out: 0.15 m.
         depth: Option<f64>,
+    }
+}
+
+spec_struct! {
+    /// How a door, a window or a bare hole ends at the top: an arch, a
+    /// triangle, a slope. The opening's height is measured to its top.
+    pub struct Head {
+        shape: HeadShape,
+        /// How far it rises above where its sides end, or its corners'
+        /// radius or cut. Left out: the shape's usual one, from the
+        /// opening's width. The semicircular arch and the round opening
+        /// have none of their own.
+        rise: Option<f64>,
+        /// A sloping head higher on its left seen from outside, not its
+        /// right.
+        flip: bool = false,
+    }
+}
+
+spec_enum! {
+    /// The shape of an opening's head.
+    pub enum HeadShape {
+        /// A flat arch, a piece of a circle.
+        Segmental = "segmental",
+        /// Half a circle.
+        Round = "round",
+        /// Half an ellipse.
+        Elliptical = "elliptical",
+        /// A pointed (gothic) arch.
+        Pointed = "pointed",
+        Triangle = "triangle",
+        /// Its two corners cut off.
+        Trapezoid = "trapezoid",
+        /// Sloping one way.
+        Slanted = "slanted",
+        /// Its two corners rounded.
+        Radiused = "radiused",
+        /// The whole opening round (a door: a semicircular arch).
+        Circle = "circle",
     }
 }
 

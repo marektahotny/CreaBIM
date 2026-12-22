@@ -554,6 +554,10 @@ fn reveal_linings(
             };
             let (color, surface) = from.map_or((plain, PLAIN_SURFACE), look);
             let mut mesh = TriMesh::default();
+            if let Some(m) = ring_round(o, w, level_z, c.v0 <= 1e-6, (0.0, LINING), (b.s0, b.s1)) {
+                add_lining(&mut out, id, m, color, surface);
+                continue;
+            }
             let mut slab = |u0: f64, u1: f64, v0: f64, v1: f64| {
                 let p = |i: usize| {
                     at(
@@ -570,22 +574,63 @@ fn reveal_linings(
             if c.v0 > 1e-6 {
                 slab(c.u0, c.u1, c.v0, c.v0 + LINING);
             }
-            // one item per finish, for all the wall's openings
-            match out.iter_mut().find(|i: &&mut SceneItem| i.color == color) {
-                Some(i) => i.mesh.append(&mesh),
-                None => out.push(SceneItem {
-                    id,
-                    mesh,
-                    color,
-                    surface,
-                    ghost: false,
-                    layer: None,
-                    finish: Some(REVEAL),
-                }),
-            }
+            add_lining(&mut out, id, mesh, color, surface);
         }
     }
     out
+}
+
+/// Add a reveal's lining, one item per finish for all the wall's openings.
+fn add_lining(
+    out: &mut Vec<SceneItem>,
+    id: ElementId,
+    mesh: TriMesh,
+    color: [f32; 3],
+    surface: [f32; 3],
+) {
+    match out.iter_mut().find(|i: &&mut SceneItem| i.color == color) {
+        Some(i) => i.mesh.append(&mesh),
+        None => out.push(SceneItem {
+            id,
+            mesh,
+            color,
+            surface,
+            ghost: false,
+            layer: None,
+            finish: Some(REVEAL),
+        }),
+    }
+}
+
+/// A ring round an opening with a shaped head, following it: from `x.0` to
+/// `x.1` into the opening and from `s.0` to `s.1` across the wall; open at
+/// the bottom when it `stand`s on the floor. None for a level head.
+fn ring_round(
+    o: &Opening,
+    w: &creabim_core::Wall,
+    level_z: f64,
+    stand: bool,
+    x: (f64, f64),
+    s: (f64, f64),
+) -> Option<TriMesh> {
+    use creabim_core::headshape::inset;
+    let whole = crate::opening::outline_on(o, w)?;
+    let at = crate::opening::to_model(o, w, level_z)?;
+    let (outline, holes) = crate::opening::band(
+        &inset(&whole, x.0, stand),
+        &inset(&whole, x.1, stand),
+        stand,
+    );
+    let mut m = TriMesh::default();
+    let p = crate::opening::Prism {
+        part: crate::opening::Part::Frame,
+        outline,
+        holes,
+        y0: s.0,
+        y1: s.1,
+    };
+    p.add_to(&mut m, &at);
+    Some(m)
 }
 
 /// The layers of a wall turned into its windows' reveals
@@ -646,9 +691,14 @@ fn reveal_wrap_parts(
                 };
                 cuboid(&mut mesh, [p(0), p(1), p(2), p(3), p(4), p(5), p(6), p(7)]);
             };
+            let mut shaped = TriMesh::default();
             for &(x0, x1, s0, s1) in &boxes {
                 let across = (s0.min(s1), s0.max(s1));
                 if across.1 - across.0 < 1e-6 || x1 - x0 < 1e-6 {
+                    continue;
+                }
+                if let Some(m) = ring_round(o, w, level_z, c.v0 <= 1e-6, (x0, x1), across) {
+                    shaped.append(&m);
                     continue;
                 }
                 // a ring round the opening: its jambs as tall as the ring,
@@ -665,6 +715,7 @@ fn reveal_wrap_parts(
                     slab(between, (c.v0 + x0, c.v0 + x1), across);
                 }
             }
+            mesh.append(&shaped);
             match out.iter_mut().find(|(b, _)| b.index == band.index) {
                 Some((_, m)) => m.append(&mesh),
                 None => out.push((*band, mesh)),

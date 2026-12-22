@@ -517,6 +517,30 @@ A door as joinery: its leaf's nominal size, its frame, its fire rating.
 | `self_closing` | boolean | default `true` | A fire door with a closer. |
 | `smoke_tight` | boolean | default `false` | A smoke tight fire door. |
 
+### HeadShape
+
+The shape of an opening's head.
+
+- `"segmental"`: A flat arch, a piece of a circle.
+- `"round"`: Half a circle.
+- `"elliptical"`: Half an ellipse.
+- `"pointed"`: A pointed (gothic) arch.
+- `"triangle"`
+- `"trapezoid"`: Its two corners cut off.
+- `"slanted"`: Sloping one way.
+- `"radiused"`: Its two corners rounded.
+- `"circle"`: The whole opening round (a door: a semicircular arch).
+
+### Head
+
+How a door, a window or a bare hole ends at the top: an arch, a triangle, a slope. The opening's height is measured to its top.
+
+| Field | Type | | Description |
+|---|---|---|---|
+| `shape` | [HeadShape](#headshape) | required |  |
+| `rise` | number |  | How far it rises above where its sides end, or its corners' radius or cut. Left out: the shape's usual one, from the opening's width. The semicircular arch and the round opening have none of their own. |
+| `flip` | boolean | default `false` | A sloping head higher on its left seen from outside, not its right. |
+
 ### Opening
 
 A door, window or bare hole in a wall, placed by its distance along the wall from the wall's start.
@@ -545,6 +569,7 @@ A door, window or bare hole in a wall, placed by its distance along the wall fro
 | `reveal` | number |  | How far the reveal's insulation laps over the frame. |
 | `division` | string |  | How it is divided into fields, seen from outside, and how each opens. A field is "FIX", "O-L", "O-P" (turning, hinges left or right), "S" (tilting), "OS-L", "OS-P" (tilt and turn), "V" (top hung), "P-L", "P-P" (sliding), "ZP-L", "ZP-P" (lift and slide), "D-L", "D-P" (a door's leaf), with `*` after it for a solid panel; a split is "v(1:OS-L,1:FIX)" side by side or "h(0.3:S,0.7:OS-L)" top to bottom, each part after its share. |
 | `door` | [Door](#door) |  | A door as joinery: the opening's `width` and `height` left out are what its leaf and frame need. |
+| `head` | [Head](#head) |  | How it ends at the top. Left out: level. |
 | `depth` | number |  | A niche's depth into the wall. Left out: 0.15 m. |
 
 ### Slab

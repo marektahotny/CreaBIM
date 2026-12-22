@@ -628,6 +628,10 @@
           "$ref": "#/$defs/Door",
           "description": "A door as joinery: the opening's `width` and `height` left out are what its leaf and frame need."
         },
+        "head": {
+          "$ref": "#/$defs/Head",
+          "description": "How it ends at the top. Left out: level."
+        },
         "depth": {
           "type": "number",
           "description": "A niche's depth into the wall. Left out: 0.15 m."
@@ -680,6 +684,39 @@
       },
       "required": ["frame"],
       "additionalProperties": false
+    },
+    "Head": {
+      "type": "object",
+      "description": "How a door, a window or a bare hole ends at the top: an arch, a triangle, a slope. The opening's height is measured to its top.",
+      "properties": {
+        "shape": { "$ref": "#/$defs/HeadShape" },
+        "rise": {
+          "type": "number",
+          "description": "How far it rises above where its sides end, or its corners' radius or cut. Left out: the shape's usual one, from the opening's width. The semicircular arch and the round opening have none of their own."
+        },
+        "flip": {
+          "type": "boolean",
+          "description": "A sloping head higher on its left seen from outside, not its right.",
+          "default": false
+        }
+      },
+      "required": ["shape"],
+      "additionalProperties": false
+    },
+    "HeadShape": {
+      "type": "string",
+      "description": "The shape of an opening's head.",
+      "enum": [
+        "segmental",
+        "round",
+        "elliptical",
+        "pointed",
+        "triangle",
+        "trapezoid",
+        "slanted",
+        "radiused",
+        "circle"
+      ]
     },
     "Slab": {
       "type": "object",

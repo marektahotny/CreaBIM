@@ -1137,7 +1137,7 @@ fn apertures(model: &Model, wall: ElementId, a: DVec2, b: DVec2) -> Vec<Aperture
             kind,
             name: o.name.clone(),
             width: op.width,
-            height: op.height,
+            height: op.even_height(),
             x: along(p0).min(along(p1)).clamp(0.0, length),
             y: op.sill.max(0.0),
             uw: perf.and_then(|p| p.uw),
@@ -1153,20 +1153,11 @@ fn glass_share(
     w: &creabim_core::Wall,
     asm: Option<&creabim_core::assembly::Assembly>,
 ) -> f64 {
-    let a = o.width * o.height;
+    let a = o.area();
     if a <= 0.0 {
         return 0.0;
     }
-    let glass: f64 = crate::opening::opening_boxes(o, w, asm)
-        .iter()
-        .filter(|b| {
-            matches!(
-                b.part,
-                crate::opening::Part::Glass | crate::opening::Part::LeafGlass
-            )
-        })
-        .map(|b| (b.hi.x - b.lo.x) * (b.hi.z - b.lo.z))
-        .sum();
+    let glass = crate::opening::glass_area(o, w, asm);
     (100.0 * glass / a).clamp(0.0, 100.0).round()
 }
 

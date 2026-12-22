@@ -2024,13 +2024,13 @@ pub fn reveal_strips(model: &crate::Model, doors: bool) -> Vec<RevealStrip> {
         let span = o.frame_span(w, Some(asm), frame.depth);
         let lap = o.reveal.unwrap_or(crate::assembly::REVEAL_INSULATION);
         let bands = crate::assembly::wall_bands(asm, w);
-        let round = 2.0 * o.height
-            + o.width
-            + if o.kind == OpeningKind::Window && o.sill > 1e-6 {
-                o.width
-            } else {
-                0.0
-            };
+        // all round it, a door's and a sunk window's bottom left out
+        let bottom = if o.kind == OpeningKind::Window && o.sill > 1e-6 {
+            0.0
+        } else {
+            o.width
+        };
+        let round = o.perimeter() - bottom;
         for l in crate::assembly::reveal_wraps(asm, w, span, lap) {
             let Some(band) = bands.get(l.index) else {
                 continue;

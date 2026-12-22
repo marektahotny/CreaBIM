@@ -333,6 +333,7 @@ pub(crate) fn type_from(category: TypeCategory, curtain: bool, p: &Props) -> Typ
                 door: None,
                 division: None,
                 threshold: false,
+                head: None,
                 performance: {
                     let num = |k: &str| p.get(k).and_then(|v| v.0).filter(|v| v.is_finite());
                     let perf = creabim_core::joinery::Performance {

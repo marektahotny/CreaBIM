@@ -819,7 +819,7 @@ pub fn facades(model: &Model) -> Vec<Facade> {
             .filter_map(|x| match &x.kind {
                 ElementKind::Opening(x) if x.host == o.id && !x.is_niche() => {
                     let fire = x.door.as_ref().is_some_and(|d| d.fire.is_some());
-                    (!fire).then_some(x.width * x.height)
+                    (!fire).then_some(x.area())
                 }
                 _ => None,
             })
