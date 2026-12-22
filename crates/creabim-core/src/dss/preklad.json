@@ -454,6 +454,11 @@
    "nazov": "nosná doska"
   },
   {
+   "kod": "ULL001",
+   "skupina": "K",
+   "nazov": "oporná stena"
+  },
+  {
    "kod": "ULM001",
    "skupina": "K",
    "nazov": "stena nosná"
@@ -1062,6 +1067,7 @@
   "typ média": "typ média",
   "typ měření průtoku": "typ merania prietoku",
   "typ ochrany": "typ ochrany",
+  "typ opěrné stěny": "typ opornej steny",
   "typ opláštění 1": "typ opláštenia 1",
   "typ opláštění 2": "typ opláštenia 2",
   "typ otevírání": "typ otvárania",

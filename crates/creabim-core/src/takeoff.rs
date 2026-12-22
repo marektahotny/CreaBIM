@@ -140,11 +140,12 @@ impl Layout {
 }
 
 /// The order element categories are listed in: as a house is built.
-pub const CATEGORY_ORDER: [&str; 31] = [
+pub const CATEGORY_ORDER: [&str; 32] = [
     "Openings cut",
     "Walled-up openings",
     "Backfill",
     "Footings",
+    "Retaining walls",
     "Foundation slabs",
     "Reinforcement",
     "Walls",
@@ -572,6 +573,22 @@ fn measured(
             },
             0.0,
         ),
+        // a retaining wall with its footing: the stem's front face and all
+        // its concrete
+        ElementKind::RetainingWall(w) => {
+            let q = w.quantities(model);
+            (
+                "Retaining walls",
+                w.level,
+                Quantity {
+                    area: q.face,
+                    volume: q.volume,
+                    length: q.length,
+                    count: 1,
+                },
+                w.thickness,
+            )
+        }
         // an escalator: a piece, as long as it is
         ElementKind::Escalator(x) => (
             "Escalators",

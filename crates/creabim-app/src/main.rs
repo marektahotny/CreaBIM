@@ -56,6 +56,7 @@ mod pumpui;
 mod rampui;
 mod refscale;
 mod render3d;
+mod retainingui;
 mod roofwindowui;
 mod roomtool;
 mod schedulepane;

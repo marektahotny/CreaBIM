@@ -238,12 +238,12 @@ pub struct Ways {
     /// The lines picked so far (two tangents, between two lines).
     lines: Vec<(DVec2, DVec2)>,
     /// Which way the last piece left its end.
-    dir: Option<DVec2>,
+    pub(crate) dir: Option<DVec2>,
     /// Where the chain of walls began.
-    first: Option<DVec2>,
+    pub(crate) first: Option<DVec2>,
     laid: Vec<Laid>,
     /// How far an arc about a centre has been turned, radians.
-    turn: f64,
+    pub(crate) turn: f64,
     pub hold: Option<Hold>,
     /// A drafted line picked goes once its walls stand.
     pub drop_line: bool,
@@ -296,7 +296,11 @@ impl Ways {
 
     /// Follow the pointer round a centre.
     pub fn track(&mut self, start: Option<DVec2>, p: DVec2) {
-        if let (Way::ArcCentre, Some(c), Some(s)) = (self.wall, self.held, start) {
+        if let (true, Some(c), Some(s)) = (
+            self.wall == Way::ArcCentre || self.side == Way::ArcCentre,
+            self.held,
+            start,
+        ) {
             self.turn = turned(self.turn, c, s, p);
         }
     }
@@ -506,6 +510,8 @@ pub fn way_of(mode: SlabMode) -> Option<Way> {
 fn shape_way(state: &PlanState) -> Option<Way> {
     if state.tool == Tool::Wall {
         Some(state.ways.wall)
+    } else if state.tool == Tool::RetainingWall {
+        Some(state.ways.side)
     } else if state.tool.draws_outline() {
         way_of(state.slab_mode)
     } else {
@@ -1068,6 +1074,9 @@ pub fn wall_keys(
     state: &mut PlanState,
     selection: &mut Selection,
 ) -> Option<ModelError> {
+    if state.tool == Tool::RetainingWall {
+        return crate::retainingui::keys(ctx, doc, level, state, selection);
+    }
     if state.tool != Tool::Wall
         || (state.pending.is_none() && !state.ways.has_input())
         || ctx.egui_wants_keyboard_input()
@@ -1619,6 +1628,7 @@ pub fn draw_marks(
     }
     let w = &state.ways;
     let first = match state.tool {
+        Tool::RetainingWall if state.members.retaining.path.points.len() >= 3 => w.first,
         Tool::Wall if w.laid.len() >= 2 && w.held.is_none() => w.first,
         _ if shape_way(state) == Some(Way::Curve) && w.clicks.len() >= 3 => {
             w.clicks.first().copied()
@@ -1672,6 +1682,9 @@ pub fn choices(state: &PlanState) -> Vec<Choice> {
             })
             .collect();
     }
+    if state.tool == Tool::RetainingWall {
+        return crate::retainingui::choices(state);
+    }
     let redrawing = state.outline.as_ref().is_some_and(|o| !o.is_wall());
     if !state.tool.draws_outline() && !redrawing {
         return vec![];
@@ -1724,6 +1737,7 @@ pub fn choices(state: &PlanState) -> Vec<Choice> {
 fn straight_now(state: &PlanState) -> bool {
     match state.tool {
         Tool::Wall => state.ways.wall == Way::Line,
+        Tool::RetainingWall => state.ways.side == Way::Line,
         _ => state.ways.side == Way::Line && state.slab_mode == SlabMode::Polygon,
     }
 }

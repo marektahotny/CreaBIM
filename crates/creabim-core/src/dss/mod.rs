@@ -1083,6 +1083,7 @@ pub fn auto_class(model: &Model, e: &crate::Element) -> Option<&'static Class> {
         ElementKind::Lift(_) => Some("GMB001"),
         // a walkway without steps has no class of its own
         ElementKind::Escalator(x) => (!x.walkway).then_some("GLE000"),
+        ElementKind::RetainingWall(_) => Some("ULL001"),
         ElementKind::Railing(_) => Some("FQD002"),
         // the data standard's table has no class for a pile
         ElementKind::Footing(f) => match f.kind {
@@ -1729,6 +1730,20 @@ fn known(model: &Model, cx: &Ctx, e: &crate::Element) -> Vec<(&'static str, Know
                 );
             }
         },
+        ElementKind::RetainingWall(w) => {
+            let q = w.quantities(model);
+            let (lo, hi) = w.span(model);
+            put(
+                &mut out,
+                "typ opornej steny",
+                Known::Text("uholníková".into()),
+            );
+            put(&mut out, "dĺžka", Known::Len(q.length));
+            put(&mut out, "výška", Known::Len(hi - lo));
+            put(&mut out, "hrúbka", Known::Len(w.thickness));
+            put(&mut out, "plocha", Known::Area(q.face));
+            put(&mut out, "objem", Known::Vol(q.volume));
+        }
         ElementKind::Column(c) => {
             put(&mut out, "výška", Known::Len(c.height_in(model)));
             match &c.section {
@@ -2260,6 +2275,7 @@ pub fn is_classifiable(e: &crate::Element) -> bool {
             | ElementKind::Stair(_)
             | ElementKind::Lift(_)
             | ElementKind::Escalator(_)
+            | ElementKind::RetainingWall(_)
             | ElementKind::Railing(_)
             | ElementKind::Footing(_)
             | ElementKind::Ceiling(_)

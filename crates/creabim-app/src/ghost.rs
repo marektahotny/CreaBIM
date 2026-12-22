@@ -46,6 +46,7 @@ pub fn shows(tool: Tool) -> bool {
             | Tool::Lift
             | Tool::Escalator
             | Tool::Ramp
+            | Tool::RetainingWall
             | Tool::Mass
             | Tool::Object
             | Tool::Planting

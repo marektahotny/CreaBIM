@@ -83,6 +83,7 @@ fn of_house(model: &Model, id: ElementId) -> bool {
                 | ElementKind::Stair(_)
                 | ElementKind::Lift(_)
                 | ElementKind::Escalator(_)
+                | ElementKind::RetainingWall(_)
         )
     )
 }

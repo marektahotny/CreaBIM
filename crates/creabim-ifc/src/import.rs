@@ -385,7 +385,12 @@ impl<'a> Importer<'a> {
         }
         for class in ["IFCWALL", "IFCWALLSTANDARDCASE", "IFCWALLELEMENTEDCASE"] {
             for &id in self.ids(class) {
-                self.import_wall(id);
+                if self.is_retaining(id) {
+                    self.import_member(id, class);
+                }
+                if !self.done.contains(&id) {
+                    self.import_wall(id);
+                }
             }
         }
         for class in ["IFCSLAB", "IFCSLABSTANDARDCASE", "IFCSLABELEMENTEDCASE"] {

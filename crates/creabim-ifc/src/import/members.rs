@@ -38,7 +38,16 @@ impl Importer<'_> {
         }
     }
 
-    fn import_member(&mut self, id: u64, class: &str) {
+    /// Is wall `id` a retaining wall CreaBIM wrote? It comes back by its
+    /// own definition, as a member does.
+    pub(super) fn is_retaining(&self, id: u64) -> bool {
+        self.props(id, MEMBER_PSET)
+            .get("Definition")
+            .and_then(|p| p.1.as_deref())
+            .is_some_and(|d| d.starts_with("{\"RetainingWall\""))
+    }
+
+    pub(super) fn import_member(&mut self, id: u64, class: &str) {
         let Some(e) = self.f.get(id) else { return };
         if self.written_as_mesh(id) {
             return;
@@ -78,6 +87,7 @@ impl Importer<'_> {
             ElementKind::Stair(_) => "Stair",
             ElementKind::Lift(_) => "Elevator",
             ElementKind::Escalator(_) => "Escalator",
+            ElementKind::RetainingWall(_) => "Retaining wall",
             _ => "Railing",
         };
         let free = self.free_form(id, &kind);
@@ -203,6 +213,7 @@ impl Importer<'_> {
             // GlobalIds
             ElementKind::Lift(l) => (l.level, l.material) = (level, material),
             ElementKind::Escalator(x) => x.level = level,
+            ElementKind::RetainingWall(w) => (w.level, w.material) = (level, material),
             ElementKind::Railing(r) => {
                 (r.level, r.material) = (level, material);
                 // the stair it follows keeps its id from its GlobalId

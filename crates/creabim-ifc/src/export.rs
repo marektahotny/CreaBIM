@@ -2303,6 +2303,7 @@ fn member_entity(model: &Model, k: &ElementKind) -> (&'static str, &'static str)
         ElementKind::Lift(_) => ("IFCTRANSPORTELEMENT", ",$,.ELEVATOR."),
         ElementKind::Escalator(x) if x.walkway => ("IFCTRANSPORTELEMENT", ",$,.MOVINGWALKWAY."),
         ElementKind::Escalator(_) => ("IFCTRANSPORTELEMENT", ",$,.ESCALATOR."),
+        ElementKind::RetainingWall(_) => ("IFCWALL", ",$,.RETAININGWALL."),
         ElementKind::Stair(_) => ("IFCSTAIR", ",$,.STRAIGHT_RUN_STAIR."),
         ElementKind::Footing(f) => match f.kind {
             creabim_core::FootingKind::Strip => ("IFCFOOTING", ",$,.STRIP_FOOTING."),

@@ -62,6 +62,8 @@ pub enum Tool {
     Railing,
     /// A lift with its shaft (výťah).
     Lift,
+    /// A retaining wall on its footing (oporná stena).
+    RetainingWall,
     /// An escalator or a moving walkway (eskalátor).
     Escalator,
     /// A ramp: a sloping flight or several with landings (rampa).
@@ -160,7 +162,7 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 72] = [
+    pub const ALL: [Tool; 73] = [
         Tool::Select,
         Tool::Wall,
         Tool::Door,
@@ -234,6 +236,7 @@ impl Tool {
         Tool::Lift,
         Tool::Escalator,
         Tool::Ramp,
+        Tool::RetainingWall,
     ];
 
     /// Dimensions, tags and notes: tools that annotate a view.
@@ -269,6 +272,7 @@ impl Tool {
             Tool::Lift => "Elevator",
             Tool::Escalator => "Escalator",
             Tool::Ramp => "Ramp",
+            Tool::RetainingWall => "Retaining wall",
             Tool::Radius => "Radius",
             Tool::Diameter => "Diameter",
             Tool::ArcLength => "Arc length",
@@ -361,6 +365,7 @@ impl Tool {
             Tool::Railing => "Click inside a stair to rail both its sides (near one side: only that side), or click the points of a path; click the last point again to finish.",
             Tool::Gutter => "Click along a roof's eave, corner by corner: the gutter hangs at the offsets set in the top bar. Click the last point again or press Enter to finish.",
             Tool::Escalator => "Click where the middle of its lower end goes, then the way it climbs. It goes up to the next level, as long as its inclination asks; a horizontal walkway ends where you click. The floors open for it. Pick its kind in the bar.",
+            Tool::RetainingWall => "Click the wall's corners along the middle of its crown, straight or in arcs (the palette of ways); Enter or the last point again finishes it, C closes it up. Its footing, an L, runs back under the high ground: pick the side and the sizes in the bar.",
             Tool::Ramp => "Click the middle of the ramp's lower end, then the way it climbs. It goes up to the next level (or the top in the bar) by its slope, split into flights with landings. Down from a porch: click its upper end first.",
             Tool::Lift => "Click where the middle of the elevator's shaft goes; Space turns it a quarter. It stops on every storey up to the highest one with walls, the floors open for it. Pick its kind, its doors and its shaft in the bar; the Properties set the doors of each stop, half-landings, the car, the pit and the machine room.",
             Tool::RoofWindow => "Click on a sloped roof face where the window's middle goes: it is set into the roof there, the build-up cut round it and lined. Pick its series, size and glazing in the bar; drag its edges to the next size.",
@@ -1040,6 +1045,7 @@ impl PlanState {
         self.guide_edge = None;
         self.outline = None;
         self.members.path.clear();
+        self.members.retaining.path = Default::default();
         self.members.flashing.trace.clear();
         self.members.flashing.roof = None;
         self.parts.path.clear();
@@ -2424,6 +2430,7 @@ fn show_pane(
             | Tool::Beam
             | Tool::Pipe
             | Tool::Railing
+            | Tool::RetainingWall
             | Tool::Footing
             | Tool::Gutter
             | Tool::Soffit
@@ -3806,7 +3813,10 @@ fn show_pane(
         state.measured = None;
     }
     // the walls or the whole shape the pointer would make now
-    if let (PaneKind::Plan { level }, true) = (kind, tool == Tool::Wall || tool.draws_outline()) {
+    if let (PaneKind::Plan { level }, true) = (
+        kind,
+        matches!(tool, Tool::Wall | Tool::RetainingWall) || tool.draws_outline(),
+    ) {
         let at = |p: DVec2| Some(xf.to_screen(p));
         crate::drawways::draw_marks(&painter, &at, state, hover_world);
         if let Some(p) = hover_world {
@@ -3853,6 +3863,7 @@ fn show_pane(
             | Tool::Stair
             | Tool::Escalator
             | Tool::Ramp
+            | Tool::RetainingWall
             | Tool::Railing
             | Tool::Footing
             | Tool::Gutter
@@ -3876,8 +3887,8 @@ fn show_pane(
                 // an arc or a whole shape of walls draws its own ghost
                 // below: no straight line to the pointer, which read as a
                 // straight wall (MU40)
-                let shape =
-                    tool == Tool::Wall && crate::drawways::ghost(state, Some(a), b).is_some();
+                let shape = matches!(tool, Tool::Wall | Tool::RetainingWall)
+                    && crate::drawways::ghost(state, Some(a), b).is_some();
                 if shape {
                     // drawn below, with the whole shapes of outlines
                 } else {
@@ -4986,6 +4997,7 @@ fn plan_click(
         | Tool::Lift
         | Tool::Escalator
         | Tool::Ramp
+        | Tool::RetainingWall
         | Tool::Railing
         | Tool::Footing
         | Tool::Gutter

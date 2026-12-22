@@ -238,6 +238,7 @@ impl Category {
                 FlashingItem::Outlet(_) => Category::RoofOutlets,
             },
             ElementKind::Soffit(_) => Category::Soffits,
+            ElementKind::RetainingWall(_) => Category::Walls,
             ElementKind::Stair(_) | ElementKind::Lift(_) | ElementKind::Escalator(_) => {
                 Category::Stairs
             }
