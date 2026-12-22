@@ -1508,6 +1508,38 @@ pub fn check_ring(
     }
 }
 
+/// The least indicative concrete class by exposure (annex E, tab. E.1SK).
+const T_EXPOSURE: &str = "stat_concrete_exposure";
+
+/// A warning where `concrete` is under the class the SK NA indicates for
+/// `exposure` (tab. E.1SK, informative); none without the table.
+pub(crate) fn exposure_note(
+    tables: &[ParamTable],
+    concrete: &str,
+    exposure: &str,
+) -> Option<String> {
+    let t = tables.iter().find(|t| t.id == T_EXPOSURE)?;
+    let col = t.columns.iter().position(|c| c == "class")?;
+    let row = t
+        .rows
+        .iter()
+        .find(|r| r.first().is_some_and(|k| k == exposure))?;
+    let class = row.get(col)?.trim();
+    let fck = |c: &str| -> Option<f64> {
+        c.trim()
+            .trim_start_matches('C')
+            .split('/')
+            .next()?
+            .parse()
+            .ok()
+    };
+    (fck(concrete)? < fck(class)? - 1e-9).then(|| {
+        format!(
+            "pozor: betón {concrete} je pod indikatívnou triedou {class} pre prostredie {exposure} (príloha E, tab. E.1SK)"
+        )
+    })
+}
+
 /// The bars, 4 in the corners, no thinner than `phi_min` that give a ring
 /// beam `as_req` mm².
 fn ring_phi(as_req: f64, phi_min: f64) -> f64 {
@@ -1599,6 +1631,8 @@ pub fn check_all(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settin
         // a section that fails: the depth that holds (George 2026-12-09:
         // "treba posúdiť aj rozmery prekladov")
         if let Ok(c) = &mut c {
+            c.notes
+                .extend(exposure_note(tables, &s.concrete, &s.concrete_exposure));
             if !c.ok() {
                 c.suggest_h = Some(deeper(&norm, tables, s, l, b.width, b.depth, cast.bearing));
             }
@@ -2090,6 +2124,22 @@ pub(crate) mod tests {
             8.0,
         );
         assert!((c.f_tie - 70.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_concrete_under_its_exposures_class_is_told() {
+        let t = [ParamTable {
+            id: T_EXPOSURE.into(),
+            norm: String::new(),
+            edition: String::new(),
+            columns: vec!["key".into(), "class".into()],
+            rows: vec![vec!["XC3".into(), "C25/30".into()]],
+            changed: vec![],
+        }];
+        let note = exposure_note(&t, "C20/25", "XC3").unwrap();
+        assert!(note.contains("C25/30"));
+        assert!(exposure_note(&t, "C25/30", "XC3").is_none());
+        assert!(exposure_note(&t, "C12/15", "XC1").is_none());
     }
 
     /// Two ring beams meeting in a corner are one tie: the larger force

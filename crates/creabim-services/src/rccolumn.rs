@@ -1651,7 +1651,15 @@ pub fn check_columns(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Se
             let v = cases_out.iter().map(|c| c.3).fold(0.0, f64::max);
             let check = Some(
                 Norm::of(tables, &s.concrete, &s.col_exposure_out)
-                    .map(|n| check_beam(&n, s, bm.width, bm.depth, mp, mn, v, &serv))
+                    .map(|n| {
+                        let mut c = check_beam(&n, s, bm.width, bm.depth, mp, mn, v, &serv);
+                        c.notes.extend(crate::rclintel::exposure_note(
+                            tables,
+                            &s.concrete,
+                            &s.col_exposure_out,
+                        ));
+                        c
+                    })
                     .map_err(|m| m.join(", ")),
             );
             out.beams.push(FrameBeam {
@@ -1913,6 +1921,11 @@ fn check_column(
     let shape = col.shape;
     let ac = shape.area();
     let mut notes = vec![];
+    notes.extend(crate::rclintel::exposure_note(
+        tables,
+        &s.concrete,
+        &exposure,
+    ));
     // effective length: braced l0 ≤ l (5.15 with any restraint), taken l;
     // a free cantilever by (5.16) with k2 = ∞ at its top and the least
     // k1 = 0,1 at its foot, full fixity being rare (5.8.3.2(3), the note)
