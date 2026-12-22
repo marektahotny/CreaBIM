@@ -1942,6 +1942,7 @@ mod tests {
                 points: pts.iter().map(|p| v(p.0, p.1)).collect(),
                 width: 0.0,
                 flip: false,
+                of: None,
             };
             let e = Element::new("Line", ElementKind::Detail(d));
             let id = e.id;
