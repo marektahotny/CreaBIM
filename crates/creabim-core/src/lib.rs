@@ -141,7 +141,7 @@ pub use csg::BoolOp;
 pub use curtain::{CurtainGrid, GridRule, PanelKind};
 pub use detail::{
     DetailItem, DetailKind, DrawingFrame, FillBack, FillLook, FillText, LineLook, LinePen,
-    LineType, MembraneLook,
+    LineType, LinesGist, MembraneLook, Redrawn,
 };
 pub use document::{Document, Step, StepId};
 pub use editmesh::EditMesh;

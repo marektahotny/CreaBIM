@@ -89,6 +89,7 @@ pub mod rainplan;
 pub mod ranges;
 pub mod raster;
 pub mod rebardetail;
+pub mod redraw;
 pub mod refs;
 pub mod reports;
 pub mod roofplan;

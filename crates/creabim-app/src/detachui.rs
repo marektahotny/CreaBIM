@@ -144,10 +144,15 @@ impl CreaBimApp {
         let mut show: Option<ElementId> = None;
         let mut again: Option<ElementId> = None;
         let mut back: Option<ElementId> = None;
+        let mut lines: Option<ElementId> = None;
         let area = self.mat.area.unwrap_or_else(|| ctx.content_rect());
         let model = self.doc.model();
         let found = self.memo.get("detached", model, (), || {
             creabim_core::checks::hand_edited(model)
+        });
+        // redrawn in a view and changed since
+        let outdated = self.memo.get("detached.redrawn", model, (), || {
+            creabim_geom::redraw::outdated(model)
         });
         super::shell::window(t("Elements edited by hand"))
             .id(egui::Id::new("check.detached"))
@@ -193,6 +198,23 @@ impl CreaBimApp {
                                 .filter(|_| h.from == Some(h.id))
                                 .and_then(creabim_core::checks::own_shape);
                             row.text(match h.from {
+                                _ if !h.views.is_empty() => {
+                                    let views: Vec<String> = h
+                                        .views
+                                        .iter()
+                                        .map(|v| {
+                                            let name = followed(model, *v);
+                                            match outdated.contains(&(h.id, *v)) {
+                                                true => format!(
+                                                    "{name} ({})",
+                                                    t("the element has changed since")
+                                                ),
+                                                false => name,
+                                            }
+                                        })
+                                        .collect();
+                                    format!("{} {}", t("Redrawn by hand in:"), views.join(", "))
+                                }
                                 _ if shaped.is_some() => t(shaped.unwrap_or_default()),
                                 _ if e.is_some_and(|e| {
                                     creabim_core::downroute::downpipe(e).is_some()
@@ -211,6 +233,11 @@ impl CreaBimApp {
                             });
                             row.text(super::freeui::lacks(&h.missing));
                             row.cell(|ui| match h.from {
+                                _ if !h.views.is_empty() => {
+                                    if ui.small_button(t("Original lines")).clicked() {
+                                        lines = Some(h.id);
+                                    }
+                                }
                                 Some(_) => {
                                     if ui.small_button(t("Follow again")).clicked() {
                                         again = Some(h.id);
@@ -241,8 +268,12 @@ impl CreaBimApp {
         if let Some(id) = back {
             self.free_back(&[id]);
         }
+        if let Some(id) = lines {
+            self.redraw_back_everywhere(id);
+        }
         if !open {
             self.memo.forget("detached");
+            self.memo.forget("detached.redrawn");
         }
         self.detached_list = open;
     }

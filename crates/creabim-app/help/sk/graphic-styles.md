@@ -91,6 +91,15 @@ Keď prvku nevyhovujú pravidlá výkresu, vyberte ho a vo *Vlastnostiach* na ka
 
 Rozhoduje prvé, čo je nastavené: prvok, jeho typ, pohľad, šablóna pohľadu, tabuľka druhov výkresov, všeobecné pravidlo kreslenia. *Späť na automatické* nastavenie zruší; každá zmena sa dá vrátiť späť.
 
+## Vlastná kresba prvku v jednom pohľade {#redraw}
+
+Keď má prvok v jednom výkrese vyzerať inak, ako ho kreslí model, vyberte ho a vo *Vlastnostiach* na karte *Grafika* stlačte *Prekresliť ručne* (aj v ponuke pravého tlačidla). Jeho čiary a výplne sa v tomto pohľade zmenia na bežné kreslené čiary a výplne: dajú sa ťahať za body, meniť im pero a druh čiary, mazať a pridávať. Model, výkazy, výpočty, IFC a ostatné pohľady zostávajú bez zmeny.
+
+- *Použiť vybrané čiary*: najprv nakreslite vlastné čiary, vyberte ich spolu s prvkom a budú sa kresliť namiesto neho. Tak sa ku kresbe pridávajú aj ďalšie čiary.
+- *Pôvodné čiary*: vymaže ručnú kresbu a prvok sa znova kreslí podľa modelu. To isté sa stane, keď vymažete jej poslednú čiaru.
+- Ručná kresba sa podľa modelu nemení. Keď sa prvok neskôr zmení, *Vlastnosti* a okno *Ručne upravené prvky* v *Kontrolách modelu* na to upozornia; *Prekresliť odznova* ju nahradí súčasnými čiarami.
+- Kresba sa skryje a vymaže spolu s prvkom.
+
 ## Hĺbkové efekty {#depth-cues}
 
 V časti *Šablóna a prepísania*:

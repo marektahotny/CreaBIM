@@ -1069,6 +1069,17 @@ pub fn fresh_copies(model: &Model, elements: &[Element]) -> (Vec<Element>, usize
             }
         }
     }
+    // what redrew an element left behind is ordinary drafting
+    for i in 0..copies.len() {
+        let ElementKind::Detail(d) = &copies[i].kind else {
+            continue;
+        };
+        if d.of.is_some_and(|r| !known(r.element, &copies)) {
+            if let ElementKind::Detail(d) = &mut copies[i].kind {
+                d.of = None;
+            }
+        }
+    }
     // drop what still points nowhere, repeatedly (a door whose wall went)
     let before = copies.len();
     loop {

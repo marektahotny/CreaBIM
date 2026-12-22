@@ -281,7 +281,9 @@ impl CreaBimApp {
                         it.id() == id && !matches!(it, creabim_geom::plan::PlanItem::Tint { .. })
                     })
                 });
-                if !drawn && creabim_core::transform::pivot(model, id).is_some() {
+                // (redrawn by hand, its lines are the drawing's)
+                let redrawn = !creabim_geom::redraw::pieces_of(model, vid, id).is_empty();
+                if !drawn && !redrawn && creabim_core::transform::pivot(model, id).is_some() {
                     lines.push(tr(
                         "Not in this drawing all the same: out of its range, or behind something else.",
                     ));

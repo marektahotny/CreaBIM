@@ -874,14 +874,22 @@ pub fn fill_look_ui(ui: &mut egui::Ui, f: &mut creabim_core::FillLook) -> Option
             .selected_text(crate::i18n::tw(f.back.label()))
             .show_ui(ui, |ui| {
                 for b in FillBack::ALL {
+                    let on = f.back.same(b);
                     if ui
-                        .selectable_value(&mut f.back, b, crate::i18n::tw(b.label()))
-                        .changed()
+                        .selectable_label(on, crate::i18n::tw(b.label()))
+                        .clicked()
+                        && !on
                     {
+                        f.back = b;
                         label = Some("Fill background");
                     }
                 }
             });
+        if let FillBack::Own(c) = &mut f.back {
+            if ui.color_edit_button_srgb(c).changed() {
+                label = Some("Fill background");
+            }
+        }
     });
     if crate::props::switch(ui, &mut f.outline, crate::i18n::t("Outline"))
         .on_hover_text(crate::i18n::t(

@@ -446,6 +446,9 @@ pub struct HandEdited {
     pub from: Option<crate::ElementId>,
     /// The calculation data a free form lacks.
     pub missing: Vec<crate::freeform::Datum>,
+    /// The views its lines are redrawn in by hand; none when it is the
+    /// element itself that was edited.
+    pub views: Vec<crate::ElementId>,
 }
 
 /// What of `e`'s shape was drawn by hand instead of following from its
@@ -472,9 +475,23 @@ pub fn without_own_shape(e: &Element) -> Element {
 }
 
 /// The elements detached from what they were made from
-/// ([`crate::detach`]), so nothing keeps them in step with it, and the
-/// free forms ([`crate::freeform`]).
+/// ([`crate::detach`]), so nothing keeps them in step with it, the free
+/// forms ([`crate::freeform`]) and those redrawn in a view
+/// ([`crate::Redrawn`]).
 pub fn hand_edited(model: &Model) -> Vec<HandEdited> {
+    // the elements redrawn in some view, by element
+    let mut redrawn: std::collections::HashMap<crate::ElementId, Vec<crate::ElementId>> =
+        Default::default();
+    for e in model.iter() {
+        if let ElementKind::Detail(d) = &e.kind {
+            if let Some(r) = d.of {
+                let views = redrawn.entry(r.element).or_default();
+                if !views.contains(&d.view) {
+                    views.push(d.view);
+                }
+            }
+        }
+    }
     model
         .iter()
         .flat_map(|e| {
@@ -482,18 +499,31 @@ pub fn hand_edited(model: &Model) -> Vec<HandEdited> {
                 id: e.id,
                 from: Some(from),
                 missing: vec![],
+                views: vec![],
             });
             let free = e.free.is_some().then(|| HandEdited {
                 id: e.id,
                 from: None,
                 missing: crate::freeform::missing(e),
+                views: vec![],
             });
             let shaped = own_shape(e).map(|_| HandEdited {
                 id: e.id,
                 from: Some(e.id),
                 missing: vec![],
+                views: vec![],
             });
-            detached.into_iter().chain(shaped).chain(free)
+            let redrawn = redrawn.get(&e.id).map(|views| HandEdited {
+                id: e.id,
+                from: None,
+                missing: vec![],
+                views: views.clone(),
+            });
+            detached
+                .into_iter()
+                .chain(shaped)
+                .chain(free)
+                .chain(redrawn)
         })
         .collect()
 }
@@ -504,6 +534,10 @@ pub fn hand_report(model: &Model, found: &[HandEdited]) -> Vec<String> {
     found
         .iter()
         .map(|h| match h.from {
+            _ if !h.views.is_empty() => {
+                let views: Vec<&str> = h.views.iter().map(|v| name(*v)).collect();
+                format!("{} is redrawn by hand in {}", name(h.id), views.join(", "))
+            }
             Some(from)
                 if from == h.id && model.get(from).is_some_and(|e| own_shape(e).is_some()) =>
             {
