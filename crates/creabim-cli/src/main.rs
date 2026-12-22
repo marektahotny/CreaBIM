@@ -959,6 +959,16 @@ fn main() -> ExitCode {
             for line in creabim_core::checks::hand_report(&m, &hand) {
                 println!("{line}");
             }
+            // a drawing by hand does not follow the model: said where the
+            // element has changed since
+            for (id, view) in creabim_geom::redraw::outdated(&m) {
+                let name = |id| m.get(id).map_or("?", |e| e.name.as_str());
+                println!(
+                    "{} has changed since it was redrawn in {}",
+                    name(id),
+                    name(view)
+                );
+            }
             match (clashes.len(), layers.len()) {
                 (0, 0) => {
                     println!("no objects in doorways or door swings, no layer gaps or overlaps at joins");

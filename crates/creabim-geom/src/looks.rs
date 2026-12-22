@@ -43,6 +43,9 @@ struct Look {
     order: i32,
     /// A see-through fill (Výplň): its hatch alone, nothing under it.
     clear: bool,
+    /// It redraws an element by hand: its lines over the cut are broken as
+    /// the element's own, for a door's width too.
+    redraws: bool,
     /// What is set for it by state, over all the above.
     states: Option<Box<creabim_core::display::Display>>,
 }
@@ -545,6 +548,29 @@ impl Looks {
                 by_id.insert(e.id, l);
             }
         }
+        // what redraws an element here is in its colour and halftone, a
+        // fill of it hatched as its own
+        for e in model.iter() {
+            let ElementKind::Detail(d) = &e.kind else {
+                continue;
+            };
+            let host = d.of.filter(|_| d.view == view).map(|r| r.element);
+            let Some(host) = host else { continue };
+            let h = by_id.get(&host).cloned();
+            let l: &mut Look = by_id.entry(e.id).or_default();
+            l.redraws = true;
+            if let Some(h) = h {
+                let states = h.states.as_deref();
+                let own = states.and_then(|s| s.visible.colour.or(s.cut.colour));
+                l.colour = l.colour.or(own.map(|c| c.0)).or(h.colour);
+                mix(&mut l.fade, h.fade);
+                l.order = h.order;
+                l.hatch_off |= h.hatch_off;
+                if l.material_pattern.is_none() {
+                    l.material_pattern = h.material_pattern;
+                }
+            }
+        }
         let patterns = pack
             .patterns
             .iter()
@@ -640,6 +666,12 @@ impl Looks {
             Pen::Overhead => Some(crate::paper::OVERHEAD_DASHES.to_vec()),
             Pen::StairAbove { hidden } => Some(crate::paper::stair_above_dashes(hidden).to_vec()),
             // a dash-dot drafted line: longer than a dash and a gap
+            Pen::Drafted(l)
+                if l.kind == creabim_core::LineType::DashDotDot
+                    && self.look(id).is_some_and(|l| l.redraws) =>
+            {
+                Some(crate::paper::OVERHEAD_DASHES.to_vec())
+            }
             Pen::Drafted(l) => l.kind.dashes().filter(|d| d.len() > 2).map(<[f64]>::to_vec),
             _ => None,
         };

@@ -1337,8 +1337,10 @@ fn note_cut_fills(model: &Model, view: ElementId, d: &Drawing) -> CutFills {
     let mut out: Vec<(ElementId, Hatch)> = vec![];
     for it in &d.items {
         if let PlanItem::Fill { id, hatch, .. } = it {
-            if *hatch != Hatch::Empty && !out.contains(&(*id, *hatch)) {
-                out.push((*id, *hatch));
+            // a cut redrawn by hand is still its element's
+            let id = crate::redraw::redraws(model, *id).unwrap_or(*id);
+            if *hatch != Hatch::Empty && !out.contains(&(id, *hatch)) {
+                out.push((id, *hatch));
             }
         }
         // a system lintel cut is crossed, not filled: noted without a
@@ -2933,6 +2935,9 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
         crate::statedraw::lay_under(&mut d.items, fills.items);
         crate::statedraw::leave_out(&mut d.items, &looks);
     }
+    // elements redrawn by hand in this view: their own lines out, the
+    // drawing in their place (George 2026-12-21)
+    crate::redraw::stand_in(full, model, view, &mut d.items);
     if let Some(items) = view_underlay {
         splice_underlay(&mut d.items, items);
     }
@@ -3054,9 +3059,12 @@ pub fn apply_hatch_ground(
 
 /// Is `id` a drafted fill (Výplň, George 2026-12-18)? Its hatch and
 /// background are what was chosen for it, whatever the view's style.
+/// One redrawing an element's cut on paper white follows the style, as
+/// the cut it stands for would.
 fn drafted_fill(model: &Model, id: ElementId) -> bool {
     matches!(model.get(id).map(|e| &e.kind),
-        Some(ElementKind::Detail(d)) if matches!(d.kind, creabim_core::DetailKind::Fill(_)))
+        Some(ElementKind::Detail(d)) if matches!(d.kind, creabim_core::DetailKind::Fill(_))
+            && !crate::redraw::follows_style(d))
 }
 
 /// A view's drawing style over its cut fills (A4-11); drafted fills keep

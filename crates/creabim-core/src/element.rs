@@ -199,7 +199,10 @@ impl Element {
             ElementKind::Ceiling(c) => vec![c.level],
             ElementKind::Cut(c) => vec![c.target, c.cutter],
             ElementKind::Join(j) => vec![j.a, j.b],
-            ElementKind::Detail(d) => vec![d.view],
+            // what redraws an element in a view goes with the element
+            ElementKind::Detail(d) => std::iter::once(d.view)
+                .chain(d.of.map(|r| r.element))
+                .collect(),
             ElementKind::Pipe(p) => vec![p.level],
             ElementKind::Soffit(s) if s.own.is_some() => vec![s.level],
             // a soffit goes with its roof
