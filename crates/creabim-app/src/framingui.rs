@@ -1049,17 +1049,11 @@ fn base_plate_rows(
                 "{} „{}“: {} × {} × {} mm",
                 tr("Drawn plate"),
                 d.name,
-                n(d.full.0),
-                n(d.full.1),
+                n(d.l),
+                n(d.b),
                 n(d.t)
             ),
         );
-        if p.drawn && d.off_centre() {
-            crate::props::note(
-                ui,
-                tr("The column is not in the middle of the drawn plate: only the part even round it is counted (on the safe side)."),
-            );
-        }
         if p.drawn && f.base.is_none() {
             crate::props::note(
                 ui,
@@ -1192,6 +1186,11 @@ fn refusal(name: &str, why: &creabim_core::baseplate::Refusal) -> String {
         Refusal::Turned => tr("it is turned against the column's section"),
         Refusal::TooThick => format!("{} {}", tr("it is thicker than"), mm(MAX_T)),
         Refusal::TooSmall => tr("it does not cover the column's whole section"),
+        Refusal::OffCentre(d) => format!(
+            "{} {}",
+            tr("move it under the column's middle, it is off by"),
+            mm(*d)
+        ),
         Refusal::Shared(n) => format!("{} {n}", tr("the columns standing on it:")),
         Refusal::Apart(d) if *d > 0.0 => format!("{} {}", tr("it lies under the foot by"), mm(*d)),
         Refusal::Apart(d) => format!("{} {}", tr("it lies over the foot by"), mm(-d)),

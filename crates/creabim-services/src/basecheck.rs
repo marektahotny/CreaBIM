@@ -688,14 +688,8 @@ pub fn foot_notes(f: &creabim_core::baseplate::Foot) -> Vec<String> {
             out.push(format!(
                 "Rozmery pätnej dosky sú z nakresleného plechu „{}“: {}.",
                 d.name,
-                size(d.full.0, d.full.1, d.t)
+                size(d.l, d.b, d.t)
             ));
-            if d.off_centre() {
-                out.push(format!(
-                    "Stĺp nestojí v strede plechu: počíta sa len jeho súmerná časť okolo stĺpa {} (na strane bezpečnosti), kotvy sa merajú od jej okrajov.",
-                    size(d.l, d.b, d.t)
-                ));
-            }
             if d.grade.is_none() {
                 out.push(format!(
                     "Materiál plechu neuvádza triedu ocele, počíta sa {} z vlastností stĺpa.",
@@ -716,7 +710,7 @@ pub fn foot_notes(f: &creabim_core::baseplate::Foot) -> Vec<String> {
                     out.push(format!(
                         "Pod stĺpom je nakreslený iný plech „{}“ {}{}, počíta sa doska zadaná vo vlastnostiach stĺpa.",
                         d.name,
-                        size(d.full.0, d.full.1, d.t),
+                        size(d.l, d.b, d.t),
                         d.grade.as_ref().map_or(String::new(), |g| format!(" {g}"))
                     ));
                 }
@@ -732,6 +726,10 @@ pub fn foot_notes(f: &creabim_core::baseplate::Foot) -> Vec<String> {
                     num(creabim_core::baseplate::MAX_T * 1000.0, 0)
                 ),
                 Refusal::TooSmall => "neprekrýva celý prierez stĺpa".into(),
+                Refusal::OffCentre(d) => format!(
+                    "stĺp stojí {} mm mimo jeho stredu a výpočet pozná len dosku súmernú okolo stĺpa – posuň plech na stred stĺpa",
+                    num(d * 1000.0, 0)
+                ),
                 Refusal::Shared(n) => format!(
                     "nesie {n} stĺpy, STN EN 1993-1-8 (6.2.8) rieši dosku pod jedným stĺpom"
                 ),

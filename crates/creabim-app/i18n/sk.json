@@ -13304,7 +13304,7 @@
   "from the drawn plate": "z nakresleného plechu",
   "Length, width, thickness and steel follow the steel slab drawn under the foot; off: typed here": "Dĺžka, šírka, hrúbka a oceľ sa berú z oceľovej dosky nakreslenej pod pätou; vypnuté: zadajú sa tu",
   "Drawn plate": "Nakreslený plech",
-  "The column is not in the middle of the drawn plate: only the part even round it is counted (on the safe side).": "Stĺp nestojí v strede nakresleného plechu: počíta sa len jeho súmerná časť okolo stĺpa (na strane bezpečnosti).",
+  "move it under the column's middle, it is off by": "posuň ho na stred stĺpa, je mimo o",
   "Check the anchors, the weld, the grout and the concrete: they are the program's usual values until you change them.": "Skontroluj kotvy, zvar, podliatie a betón: kým ich nezmeníš, sú to predvolené hodnoty programu.",
   "it is not a rectangle": "nie je obdĺžnik",
   "it slopes": "je v sklone",

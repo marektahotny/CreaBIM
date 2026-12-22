@@ -178,6 +178,9 @@ pub const MAX_T: f64 = 0.080;
 const MAX_SIDE: f64 = 2.0;
 /// How exactly the foot has to stand on the plate, m.
 const PLAY: f64 = 0.005;
+/// How far off the plate's middle a column still counts as in it, m: a
+/// drawing's inaccuracy.
+const CENTRE: f64 = 0.002;
 /// How far off a plate is still told to miss the foot, m.
 const NEAR: f64 = 0.3;
 
@@ -186,25 +189,14 @@ const NEAR: f64 = 0.3;
 pub struct DrawnPlate {
     pub slab: ElementId,
     pub name: String,
-    /// Along the section's height h, across it, and the thickness, mm: the
-    /// largest plate with the column in its middle that fits the drawn
-    /// one (the check knows no eccentric plate; the smaller is safe).
+    /// Along the section's height h, across it, and the thickness, mm.
     pub l: f64,
     pub b: f64,
     pub t: f64,
-    /// The drawn plate's own sizes the same two ways, mm.
-    pub full: (f64, f64),
     /// The grade its material names ("S235"); none if it names none.
     pub grade: Option<String>,
     /// Holes are drawn in it: the check does not take them off.
     pub holes: bool,
-}
-
-impl DrawnPlate {
-    /// The column does not stand in the drawn plate's middle.
-    pub fn off_centre(&self) -> bool {
-        self.full.0 - self.l > 1.0 || self.full.1 - self.b > 1.0
-    }
 }
 
 /// Why a steel plate drawn under a foot is not taken as its base plate.
@@ -219,6 +211,11 @@ pub enum Refusal {
     TooThick,
     /// It does not reach past the column's section all round.
     TooSmall,
+    /// The column stands this far off its middle, m: the check knows only
+    /// a plate even round the column, and neither the part even round it
+    /// nor the whole is always on the safe side (nearer anchors make the
+    /// pulled part stronger and stiffer).
+    OffCentre(f64),
     /// This many columns stand on it.
     Shared(usize),
     /// Its top lies this far under the foot (negative: its underside over
@@ -379,16 +376,22 @@ pub fn drawn_under(model: &Model, c: &Column) -> Option<Result<DrawnPlate, (Stri
         let v = corners.map(|p| (p - c.position).dot(d));
         let hi = v.iter().copied().fold(f64::NEG_INFINITY, f64::max);
         let lo = v.iter().copied().fold(f64::INFINITY, f64::min);
-        // to a tenth of a millimetre
-        let mm = |m: f64| (m * 1e4).round() / 10.0;
-        (mm(2.0 * hi.min(-lo)), mm(hi - lo))
+        // the side's length and how far its middle is from the column
+        (hi - lo, (hi + lo) / 2.0)
     };
-    let ((l, full_l), (b, full_b)) = (reach(along), reach(across));
-    if crate::framing::section(&f.section)
-        .is_some_and(|x| l < x.h * 1000.0 - 0.1 || b < x.b * 1000.0 - 0.1)
-    {
+    let ((l, off_l), (b, off_b)) = (reach(along), reach(across));
+    if crate::framing::section(&f.section).is_some_and(|x| {
+        let short = |side: f64, off: f64, sec: f64| side / 2.0 - off.abs() < sec / 2.0 - 1e-4;
+        short(l, off_l, x.h) || short(b, off_b, x.b)
+    }) {
         return no(Refusal::TooSmall);
     }
+    let off = off_l.hypot(off_b);
+    if off > CENTRE + 1e-6 {
+        return no(Refusal::OffCentre(off));
+    }
+    // to a tenth of a millimetre
+    let mm = |m: f64| (m * 1e4).round() / 10.0;
     let grade = steel_of(model, s).and_then(|m| {
         grade_in(&m.name).or_else(|| match &m.kind {
             ElementKind::Material(m) => grade_in(&m.description),
@@ -398,10 +401,9 @@ pub fn drawn_under(model: &Model, c: &Column) -> Option<Result<DrawnPlate, (Stri
     Some(Ok(DrawnPlate {
         slab: e.id,
         name: e.name.clone(),
-        l,
-        b,
-        t: (s.thickness * 1e4).round() / 10.0,
-        full: (full_l, full_b),
+        l: mm(l),
+        b: mm(b),
+        t: mm(s.thickness),
         grade,
         holes: !s.holes.is_empty(),
     }))
@@ -583,7 +585,7 @@ mod tests {
         assert_eq!((p.l, p.b, p.t), (300.0, 220.0, 15.0));
         assert_eq!(p.grade, "S355");
         assert!(p.drawn && f.assumed);
-        assert!(!f.drawn.unwrap().unwrap().off_centre());
+        assert!(f.drawn.unwrap().is_ok());
         // turned by 90° the height h runs along x
         let mut c = column(&m, s.column);
         c.rotation = 90.0;
@@ -623,13 +625,14 @@ mod tests {
     }
 
     #[test]
-    fn off_centre_counts_what_is_even_round_the_column() {
+    fn a_column_off_the_plates_middle_is_not_checked_on_it() {
         let s = site("Oceľ S235", "", "steel");
         let m = with(&s, slab(&s, [0.89, 1.11], [1.90, 2.30], 0.02));
+        assert!(matches!(refusal(&m, s.column), Refusal::OffCentre(d) if (d - 0.1).abs() < 1e-9));
+        // a millimetre is the drawing's inaccuracy: the plate as drawn
+        let m = with(&s, slab(&s, [0.89, 1.11], [1.851, 2.151], 0.02));
         let d = drawn_under(&m, &column(&m, s.column)).unwrap().unwrap();
-        assert_eq!((d.l, d.b), (200.0, 220.0));
-        assert_eq!(d.full, (400.0, 220.0));
-        assert!(d.off_centre());
+        assert_eq!((d.l, d.b), (300.0, 220.0));
     }
 
     #[test]
