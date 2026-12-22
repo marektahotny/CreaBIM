@@ -1133,6 +1133,7 @@ fn build_scene_unjoined(
             | ElementKind::Beam(_)
             | ElementKind::Roof(_)
             | ElementKind::Footing(_)
+            | ElementKind::RetainingWall(_)
             | ElementKind::Flashing(_)
             | ElementKind::Soffit(_)
             | ElementKind::Pipe(_) => {

@@ -93,6 +93,7 @@ pub mod refpath;
 pub mod regions;
 pub mod reno;
 pub mod results;
+pub mod retaining;
 pub mod road;
 pub mod roofmetal;
 pub mod roofplanes;

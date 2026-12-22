@@ -178,6 +178,7 @@ fn level_of(model: &Model, id: ElementId) -> Option<ElementId> {
         ElementKind::Beam(b) => Some(b.level),
         ElementKind::Footing(f) => Some(f.level),
         ElementKind::Railing(r) => Some(r.level),
+        ElementKind::RetainingWall(w) => Some(w.level),
         ElementKind::Pipe(p) => Some(p.level),
         // hard landscape and earthworks, measured from the house (George
         // 2026-12-03)

@@ -305,3 +305,42 @@ fn ramps_go_out_by_their_shape_and_come_back() {
     let back = creabim_ifc::import_ifc(&text).unwrap().model;
     assert_eq!(all(&back), all(&m));
 }
+
+/// Retaining walls go out as walls of their own kind and come back.
+#[test]
+fn a_retaining_wall_goes_out_and_comes_back() {
+    use creabim_core::{drawpath::DrawnPath, retaining::RetainingWall};
+    let mut m = sample_house();
+    let level = m
+        .levels()
+        .min_by(|a, b| a.1.elevation.total_cmp(&b.1.elevation))
+        .unwrap()
+        .0
+        .id;
+    let p = |x: f64, y: f64| glam::DVec2::new(x, y);
+    let path = DrawnPath::open(
+        vec![p(30.0, 0.0), p(35.0, 0.0), p(38.0, 4.0)],
+        vec![0.0, 0.3],
+    );
+    let mut w = RetainingWall::new(level, path);
+    w.height_end = Some(1.6);
+    w.front_batter = 10.0;
+    let e = Element::new("Retaining wall", ElementKind::RetainingWall(w));
+    Transaction::new("w")
+        .insert(e.clone())
+        .apply(&mut m)
+        .unwrap();
+    let text = export_ifc4(&m, &ExportOptions::default());
+    assert!(text
+        .lines()
+        .any(|l| l.contains("IFCWALL(") && l.contains(".RETAININGWALL.")));
+    let back = creabim_ifc::import_ifc(&text).unwrap().model;
+    let kinds: Vec<_> = back
+        .iter()
+        .filter(|e| matches!(e.kind, ElementKind::RetainingWall(_)))
+        .map(|e| e.kind.clone())
+        .collect();
+    assert_eq!(kinds, vec![e.kind.clone()]);
+    let r = import_ifcx(&export_ifcx(&m)).unwrap();
+    assert_eq!(r.model.get(e.id), Some(&e));
+}

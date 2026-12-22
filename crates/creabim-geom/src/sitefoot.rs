@@ -161,6 +161,7 @@ pub fn footprint(model: &Model, own: ElementId, cut_height: f64) -> Vec<PlanItem
         | ElementKind::Stair(_)
         | ElementKind::Lift(_)
         | ElementKind::Escalator(_)
+        | ElementKind::RetainingWall(_)
         | ElementKind::Railing(_)
         | ElementKind::Object(_)
         | ElementKind::Footing(_)

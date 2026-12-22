@@ -13,6 +13,7 @@ pub mod backfill;
 pub mod coverpage;
 pub mod crop;
 pub mod netlines;
+pub mod retaining;
 pub mod roadplan;
 pub mod turn;
 pub mod turningplan;

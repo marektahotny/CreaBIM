@@ -104,6 +104,7 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
             ),
             Sep,
             T(Tool::Slab),
+            T(Tool::RetainingWall),
             T(Tool::Shaft),
             Entry::Menu {
                 key: "tab:roof",

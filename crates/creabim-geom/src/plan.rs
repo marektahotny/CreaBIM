@@ -79,7 +79,7 @@ pub fn hatch_of(model: &Model, id: ElementId) -> Hatch {
         ElementKind::Wall(_) => Hatch::Diagonal,
         ElementKind::Slab(_) => Hatch::Cross,
         // its shaft is of reinforced concrete unless set
-        ElementKind::Lift(_) => Hatch::Reinforced,
+        ElementKind::Lift(_) | ElementKind::RetainingWall(_) => Hatch::Reinforced,
         _ => Hatch::Solid,
     }
 }
@@ -666,10 +666,16 @@ pub fn resolve_cuts(model: &Model, cuts: Vec<CutPiece>, section: bool) -> Vec<Cu
             } else if matches!(
                 model.get(other.id).map(|e| &e.kind),
                 Some(creabim_core::ElementKind::Soffit(_))
-            ) {
+            ) || ground
+                && matches!(
+                    model.get(other.id).map(|e| &e.kind),
+                    Some(creabim_core::ElementKind::RetainingWall(_))
+                )
+            {
                 // a soffit's layer turns up at the eave: its load-bearing
                 // board cuts the wall's insulation it runs through by each
-                // convex part (George 2026-12-10)
+                // convex part (George 2026-12-10). And a retaining wall,
+                // an L, stands in the ground
                 ear_clipped(&tidy)
             } else {
                 continue;
@@ -2667,6 +2673,18 @@ pub fn plan_view_with(
             ElementKind::RoofWindow(w) if on_level => {
                 let z = model.level(level).map_or(0.0, |l| l.elevation) + cut_height;
                 items.extend(crate::roofwindow::plan_items(model, e, w, z));
+            }
+            // a retaining wall, on its own storey and where another's cut
+            // passes through it
+            ElementKind::RetainingWall(w)
+                if e.free.is_none()
+                    && (on_level || {
+                        let z = model.level(level).map_or(0.0, |l| l.elevation);
+                        crate::retaining::cut_at(model, w, z + cut_height)
+                    }) =>
+            {
+                let z = model.level(level).map_or(0.0, |l| l.elevation);
+                items.extend(crate::retaining::plan_items(model, e, w, z + cut_height));
             }
             // an escalator, on every storey it is seen from
             ElementKind::Escalator(x) => {

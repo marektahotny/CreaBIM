@@ -567,6 +567,9 @@ pub fn member_mesh(model: &Model, e: &Element) -> Option<(TriMesh, [f32; 3])> {
         }
         ElementKind::Part(_) | ElementKind::Site(_) => crate::parts::mesh_of(model, e)?,
         ElementKind::Pipe(p) => (crate::mep::pipe_mesh(model, p), crate::mep::color(p)),
+        ElementKind::RetainingWall(w) => {
+            (crate::retaining::mesh(model, w), crate::retaining::COLOR)
+        }
         ElementKind::Escalator(x) => (crate::escalator::mesh(model, x), [0.67, 0.69, 0.71]),
         ElementKind::Lift(l) => (crate::lift::mesh(model, l), [0.78, 0.78, 0.76]),
         ElementKind::Flashing(f) => (
