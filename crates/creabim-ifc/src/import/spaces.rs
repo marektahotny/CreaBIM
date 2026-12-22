@@ -75,6 +75,7 @@ impl Importer<'_> {
             self.other_elems.push(Element {
                 locked: false,
                 display: vec![],
+                free: None,
                 mark: None,
                 reno: None,
                 source: None,
@@ -103,6 +104,7 @@ impl Importer<'_> {
             self.other_elems.push(Element {
                 locked: false,
                 display: vec![],
+                free: None,
                 mark: None,
                 reno: None,
                 source: None,
@@ -151,6 +153,7 @@ impl Importer<'_> {
             self.other_elems.push(Element {
                 locked: false,
                 display: vec![],
+                free: None,
                 mark: None,
                 reno: None,
                 source: None,

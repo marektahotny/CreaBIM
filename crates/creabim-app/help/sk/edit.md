@@ -24,6 +24,19 @@ Zábradlie na schodisku, profil ťahaný po stene, zateplenie a omietku okolo st
 
 *Správa › Kontroly modelu › Ručne upravené prvky* vypíše všetky odpútané prvky. Kliknutím na názov sa prvok ukáže a dá sa odtiaľ znova naviazať.
 
+## Premeniť prvok na voľný tvar {#freeform}
+
+Čo sa nedá opísať rozmermi, napríklad štítová stena s lomeným vrchom, rovina strechy v inej výške alebo schodisko s nepravidelnou podestou, vytvarujete ručne. Vyberte stenu, dosku, strechu, schodisko, stĺp alebo nosník a vo *Vlastnostiach* stlačte *Premeniť na voľný tvar*. Dá sa to aj pre viac vybraných prvkov naraz.
+
+- Prvok vyzerá ako predtým. Ponechá si názov, typ, skladbu, materiál, podlažie a triedu IFC, dvere, okná a otvory aj miesto vo výkazoch a výpočtoch.
+- `Tab` otvorí režim úprav. Ťahajte body, hrany a plochy telesa. V reze a pohľade idú aj hore a dole a bod sa posúva spolu s tým, ktorý je skrytý za ním.
+- Pravým klikom na hranu zvolíte *Pridať bod sem*, pravým klikom na bod *Odstrániť bod*.
+- Posúva sa so svojím podlažím. *Vrch sleduje* naviaže jeho vrch na vyššie podlažie: keď sa posunie, posunie sa aj vrch. Inak si teleso drží vlastnú výšku.
+- **Výpočtové údaje** hovoria, čo z prvku berú výpočty. Plocha a objem sa merajú na telese. Keď hrúbka už nesedí so skladbou, zadajte hrúbku, U a vlastnú tiaž (pri stĺpe a nosníku prierez). Dovtedy výpočty berú hodnoty pôvodného prvku a upozornia na to.
+- *Vrátiť pôvodný tvar* vráti tvar podľa rozmerov prvku; ručné úpravy sa tým stratia.
+
+*Správa › Kontroly modelu › Ručne upravené prvky* vypíše aj voľné tvary a údaje, ktoré im chýbajú.
+
 ## Rozdeliť {#split}
 
 **Rozdeliť** rozreže prvok na dva pozdĺž čiary, ktorú zvolíte, kým [Rozčleniť](divide) ho reže na rovnaké časti.

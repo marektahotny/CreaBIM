@@ -740,8 +740,7 @@ impl Modal {
             _ => true,
         });
         let first = *elements.last().ok_or("Select something first.")?;
-        let face =
-            face.filter(|_| elements.len() == 1 && matches!(first.kind, ElementKind::FreeMesh(_)));
+        let face = face.filter(|_| elements.len() == 1 && first.mesh().is_some());
         let blank = |pivot: DVec3, own: Vec<DVec3>, edit: LiveEdit| Modal {
             mode,
             face: None,
@@ -783,7 +782,7 @@ impl Modal {
             plane,
             grip: None,
         };
-        if let (Some(f), ElementKind::FreeMesh(m)) = (face, &first.kind) {
+        if let (Some(f), Some(m)) = (face, first.mesh()) {
             if f < m.mesh.faces.len() {
                 let z = m
                     .level
@@ -1965,7 +1964,7 @@ impl Modal {
     /// their middle (MU39).
     pub fn set_verts(&mut self, doc: &Document, id: ElementId, vs: Vec<u32>) {
         let model = doc.model();
-        if let Some(ElementKind::FreeMesh(m)) = model.get(id).map(|e| &e.kind) {
+        if let Some(m) = model.get(id).and_then(Element::mesh) {
             let z = m
                 .level
                 .and_then(|l| model.level(l))
@@ -2181,7 +2180,7 @@ impl Modal {
             return c.update(doc, &|m, e| transform::transformed(m, e, &Xform::Move(d)));
         }
         let originals = self.edit.originals().to_vec();
-        if let (Some(vs), ElementKind::FreeMesh(m)) = (&self.verts, &originals[0].kind) {
+        if let (Some(vs), Some(m)) = (&self.verts, originals[0].mesh()) {
             let mut m = m.clone();
             let n = vs.len().max(1) as f64;
             let c = vs
@@ -2207,11 +2206,11 @@ impl Modal {
                 Xform::Tilt { .. } | Xform::Stretch { .. } => {}
             }
             let mut e = originals[0].clone();
-            e.kind = ElementKind::FreeMesh(m);
+            e.set_mesh(m);
             return self.edit.update(doc, vec![e]).map_err(|e| e.to_string());
         }
-        let changed = match (self.face, &originals[0].kind) {
-            (Some(f), ElementKind::FreeMesh(m)) => {
+        let changed = match (self.face, originals[0].mesh()) {
+            (Some(f), Some(m)) => {
                 let mut m = m.clone();
                 let verts = m.mesh.faces[f].clone();
                 match *t {
@@ -2231,7 +2230,7 @@ impl Modal {
                     Xform::Tilt { .. } | Xform::Stretch { .. } => {}
                 }
                 let mut e = originals[0].clone();
-                e.kind = ElementKind::FreeMesh(m);
+                e.set_mesh(m);
                 vec![e]
             }
             _ => {

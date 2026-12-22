@@ -310,6 +310,19 @@ pub fn footprint(model: &Model, own: ElementId, cut_height: f64) -> Vec<PlanItem
     };
     for e in model.iter() {
         if let ElementKind::Roof(r) = &e.kind {
+            if e.free.is_some() {
+                for x in crate::freeform::seen_edges(model, e) {
+                    if x.outline {
+                        fills.push(PlanItem::Line {
+                            id: e.id,
+                            pen: Pen::Drafted(look),
+                            a: x.a.truncate(),
+                            b: x.b.truncate(),
+                        });
+                    }
+                }
+                continue;
+            }
             let pts = r.eave_outline();
             for i in 0..pts.len() {
                 fills.push(PlanItem::Line {

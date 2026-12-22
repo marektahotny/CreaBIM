@@ -353,7 +353,19 @@ fn row_with<R>(ui: &mut Ui, label: &str, wrap: bool, add: impl FnOnce(&mut Ui) -
 /// line up in one column.
 pub fn fill(ui: &mut Ui, w: impl egui::Widget) -> Response {
     let h = ui.spacing().interact_size.y;
-    ui.add_sized([ui.available_width().max(40.0), h], w)
+    let size = [ui.available_width().max(40.0), h];
+    ui.add_enabled_ui(!SIZES_LOCKED.get(), |ui| ui.add_sized(size, w))
+        .inner
+}
+
+thread_local! {
+    static SIZES_LOCKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Number fields from here on are shown but not changed: a free form's
+/// sizes are its body's.
+pub fn lock_sizes(on: bool) {
+    SIZES_LOCKED.set(on);
 }
 
 /// A row of controls that moves whole controls to the next line when the

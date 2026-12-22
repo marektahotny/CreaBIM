@@ -119,6 +119,9 @@ impl Xform {
 /// or down). Walls and slabs scale in plan; their heights stay.
 pub fn transformed(model: &Model, e: &Element, t: &Xform) -> Option<Element> {
     let mut out = e.clone();
+    if let Some(f) = out.free.as_deref_mut() {
+        f.body = crate::freeform::moved(model, &f.body, t)?;
+    }
     let elevation = |level: Option<ElementId>| {
         level
             .and_then(|l| model.level(l))
@@ -902,6 +905,7 @@ pub fn duplicate(model: &Model, id: ElementId) -> Vec<Element> {
     // a copy is of the same type
     copy.of_type = e.of_type.clone();
     copy.display = e.display.clone();
+    copy.free = e.free.clone();
     if let ElementKind::Grid(g) = &mut copy.kind {
         // a copied grid line follows on in its group
         g.label = crate::grids::next_label(model, g.group, g.start, g.end);

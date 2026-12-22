@@ -45,7 +45,8 @@ pub struct Span {
 
 /// The span of `id`, if it has one.
 pub fn span(model: &Model, id: ElementId) -> Option<Span> {
-    let e = model.get(id)?;
+    // a free form is no straight length
+    let e = model.get(id).filter(|e| e.free.is_none())?;
     let line = |level: Option<ElementId>, a: DVec2, b: DVec2, width: f64, z0: f64, z1: f64| {
         let len = a.distance(b);
         (len > 1e-6).then(|| {

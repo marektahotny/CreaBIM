@@ -98,6 +98,9 @@ fn split_one(
     // signed distance to the cut, and where along it, in plan
     let dist = |p: DVec2| d.perp_dot(p - line.a);
     let along = |p: DVec2| d.dot(p);
+    if e.free.is_some() {
+        return Err("a free form can't be split: edit its points".into());
+    }
     match &e.kind {
         ElementKind::Wall(_) => {
             let s = crate::divide::span(model, e.id).ok_or("only a straight wall can be split")?;

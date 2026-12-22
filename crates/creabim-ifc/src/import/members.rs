@@ -6,7 +6,9 @@
 //! meshes that keep their IFC class.
 
 use super::brep;
-use super::{remove_collinear, Importer};
+use super::{remove_collinear, HostWall, Importer};
+use crate::step_read::Entity;
+use creabim_core::freeform::FreeBody;
 use creabim_core::{Beam, Column, Element, ElementKind};
 use glam::DMat4;
 
@@ -67,8 +69,10 @@ impl Importer<'_> {
             ElementKind::Stair(_) => "Stair",
             _ => "Railing",
         };
+        let free = self.free_form(id, &kind);
         let element = Element {
             locked: false,
+            free,
             display: vec![],
             mark: None,
             reno: None,
@@ -84,6 +88,79 @@ impl Importer<'_> {
         } else {
             self.other_elems.push(element);
         }
+    }
+
+    /// The own body CreaBIM wrote with a member turned into a free form.
+    fn free_form(&mut self, id: u64, kind: &ElementKind) -> Option<Box<FreeBody>> {
+        let props = self.props(id, MEMBER_PSET);
+        let mut f: Box<FreeBody> =
+            serde_json::from_str(props.get("FreeForm")?.1.as_deref()?).ok()?;
+        f.body.level = creabim_core::levels::level_of(kind);
+        // the levels it followed may have other ids here
+        f.top = None;
+        Some(f)
+    }
+
+    /// A wall or slab CreaBIM wrote as a free form, read back as it was;
+    /// false when `id` is none.
+    pub(super) fn own_form(&mut self, id: u64, e: &Entity) -> bool {
+        let props = self.props(id, MEMBER_PSET);
+        if !props.contains_key("FreeForm") {
+            return false;
+        }
+        let kind = props
+            .get("Definition")
+            .and_then(|p| serde_json::from_str::<ElementKind>(p.1.as_deref()?).ok());
+        let Some(mut kind) = kind else { return false };
+        let (level, up) = self.level_for(id, 0.0);
+        let plain = self.material_for(id);
+        let of = match &kind {
+            ElementKind::Wall(_) => creabim_core::AssemblyUse::Wall,
+            _ => creabim_core::AssemblyUse::Floor,
+        };
+        let layered = self.assembly_for(id, of).map(|a| a.0);
+        let material = layered.map_or(plain, |a| self.core_material(a));
+        match &mut kind {
+            ElementKind::Wall(w) => {
+                (w.level, w.material, w.assembly) = (level, material, layered);
+                // what it stood against or up to is in its body
+                w.top = creabim_core::WallTop::Unconnected;
+                w.attach_top.clear();
+                w.attach_base.clear();
+            }
+            ElementKind::Slab(s) => {
+                (s.level, s.material, s.assembly) = (level, material, layered);
+            }
+            _ => return false,
+        }
+        let Some(free) = self.free_form(id, &kind) else {
+            return false;
+        };
+        self.done.insert(id);
+        let eid = self.new_id(e);
+        let fallback = match &kind {
+            ElementKind::Wall(w) => {
+                self.walls.entry(id).or_default().push(HostWall {
+                    id: eid,
+                    start: w.start,
+                    end: w.end,
+                    thickness: w.thickness,
+                    base_z: up + w.base_offset,
+                    top_z: up + w.base_offset + w.height,
+                });
+                "Wall"
+            }
+            _ => {
+                self.slabs.insert(id, self.wall_elems.len());
+                "Slab"
+            }
+        };
+        let mut element = Element::new(Self::name(e, fallback), kind);
+        element.id = eid;
+        element.of_type = self.type_ref(id);
+        element.free = Some(free);
+        self.wall_elems.push(element);
+        true
     }
 
     /// The member CreaBIM wrote in the element's property set, on the

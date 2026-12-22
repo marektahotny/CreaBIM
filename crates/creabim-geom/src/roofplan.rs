@@ -13,7 +13,8 @@ fn roof_faces(model: &Model) -> Vec<Vec<DVec2>> {
     model
         .iter()
         .filter_map(|e| match &e.kind {
-            ElementKind::Roof(r) => Some(r.faces().into_iter().map(|f| f.outline)),
+            ElementKind::Roof(_) if e.free.is_some() => Some(crate::freeform::seen_faces(model, e)),
+            ElementKind::Roof(r) => Some(r.faces().into_iter().map(|f| f.outline).collect()),
             _ => None,
         })
         .flatten()

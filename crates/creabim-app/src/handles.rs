@@ -525,6 +525,9 @@ pub fn layers() -> bool {
 
 /// Does `id` have layers to edit one by one?
 pub fn has_layers(model: &Model, id: ElementId) -> bool {
+    if model.get(id).is_some_and(|e| e.free.is_some()) {
+        return false;
+    }
     !layer_handles(model, id).is_empty()
 }
 
@@ -875,12 +878,18 @@ fn ref_local(model: &Model, r: &creabim_core::Reference, w: DVec3) -> DVec2 {
 }
 
 pub fn handles(model: &Model, id: ElementId, face: Option<usize>) -> Vec<Handle> {
-    let Some(e) = model.get(id) else {
-        return vec![];
-    };
+    model.get(id).map_or(vec![], |e| handles_of(model, e, face))
+}
+
+fn handles_of(model: &Model, e: &Element, face: Option<usize>) -> Vec<Handle> {
     // a locked element has nothing to drag (see creabim_core::lock)
     if e.locked {
         return vec![];
+    }
+    // a free form is grabbed by its body, as a mass; its sizes no longer
+    // shape it
+    if e.free.is_some() {
+        return e.as_mass().map_or(vec![], |m| handles_of(model, &m, face));
     }
     let line = |kind, at: DVec3, dir: DVec3| Handle {
         kind,
@@ -1395,6 +1404,9 @@ fn member_extras(model: &Model, e: &Element) -> Vec<Handle> {
 
 /// The point a rotate grip turns its element about, in plan.
 fn pivot_of(model: &Model, e: &Element) -> Option<DVec2> {
+    if let Some(f) = &e.free {
+        return Some(f.body.origin.truncate());
+    }
     match &e.kind {
         ElementKind::Object(o) => {
             let (lo, hi) = creabim_core::objects::type_of(model, e)?.bounds();
@@ -1418,7 +1430,7 @@ fn pivot_of(model: &Model, e: &Element) -> Option<DVec2> {
 /// every other face, a grip on every corner and edge middle, and the
 /// up/down arrow.
 fn mass_edit_handles(model: &Model, id: ElementId, face: Option<usize>) -> Vec<Handle> {
-    let Some(ElementKind::FreeMesh(m)) = model.get(id).map(|e| &e.kind) else {
+    let Some(m) = model.get(id).and_then(Element::mesh) else {
         return vec![];
     };
     if m.mesh.faces.len() > MASS_GRIP_FACES || m.mesh.vertices.len() > MASS_GRIP_CORNERS {
@@ -1523,6 +1535,19 @@ pub fn in_section(h: Handle, look: DVec3) -> Handle {
         return Handle { nudge: 0.0, ..h };
     }
     match h.constraint {
+        // a body's corners and edges go up and down there too
+        Constraint::Plane { point, .. }
+            if look.z.abs() < 0.1
+                && matches!(h.kind, HandleKind::MeshVertex(_) | HandleKind::MeshEdge(..)) =>
+        {
+            Handle {
+                constraint: Constraint::Plane {
+                    point,
+                    normal: look.with_z(0.0).normalize_or(DVec3::Y),
+                },
+                ..h
+            }
+        }
         Constraint::Plane { point, normal } if normal.z.abs() > 0.99 && look.z.abs() < 0.1 => {
             Handle {
                 constraint: Constraint::Line {
@@ -1716,6 +1741,63 @@ fn round(v: f64, step: f64) -> f64 {
     }
 }
 
+/// Free form `e` with grip `kind` of its body dragged: a face, an edge or
+/// a corner changes the body, its base point and turning grip move the
+/// whole element.
+fn drag_free(
+    model: &Model,
+    e: &Element,
+    kind: HandleKind,
+    grab: DVec3,
+    now: DVec3,
+    step: f64,
+) -> Result<Element, String> {
+    const NO: &str = "this can't move that way";
+    let mass = e.as_mass().ok_or(NO)?;
+    let done = apply(
+        model,
+        std::slice::from_ref(&mass),
+        &[],
+        kind,
+        grab,
+        now,
+        step,
+    )?;
+    let (Some(was), Some(m)) = (mass.mesh(), done.first().and_then(Element::mesh)) else {
+        return Err(NO.into());
+    };
+    let whole = match kind {
+        HandleKind::MeshMove | HandleKind::MeshLift => Xform::Move(m.origin - was.origin),
+        HandleKind::Rotate => Xform::Rotate {
+            center: was.origin.truncate(),
+            degrees: m.rotation - was.rotation,
+        },
+        _ => {
+            let mut out = e.clone();
+            out.set_mesh(m.clone());
+            return Ok(out);
+        }
+    };
+    transform::transformed(model, e, &whole).ok_or_else(|| NO.into())
+}
+
+/// The corners a grip of a body moves in a drawing seen along `look`: with
+/// each the ones behind it, so a wall's top edge stays level through its
+/// thickness. In 3D (no look) each corner is its own.
+fn with_behind(e: &Element, kind: HandleKind, look: Option<DVec3>) -> Option<Vec<u32>> {
+    let vs = match kind {
+        HandleKind::MeshVertex(i) => vec![i as u32],
+        HandleKind::MeshEdge(a, b) => vec![a, b],
+        _ => return None,
+    };
+    let m = &e.free.as_deref()?.body;
+    Some(creabim_core::meshedit::behind(
+        &m.mesh,
+        &vs,
+        m.to_local(look?),
+    ))
+}
+
 /// The dragged elements with handle `kind` moved from `grab` to `now`
 /// (model points on the handle's constraint). `snapped` is `now` already
 /// snapped to something, for handles that move freely. Lengths round to
@@ -1729,6 +1811,9 @@ pub fn apply(
     now: DVec3,
     step: f64,
 ) -> Result<Vec<Element>, String> {
+    if let Some(e) = originals.first().filter(|e| e.free.is_some()) {
+        return drag_free(model, e, kind, grab, now, step).map(|e| vec![e]);
+    }
     let mut out = originals.to_vec();
     let d = now - grab;
     let mut moved_end = None;
@@ -1908,12 +1993,12 @@ pub fn apply(
             m.mesh.translate_vertices(&verts, local);
         }
         (ElementKind::FreeMesh(m), HandleKind::MeshVertex(i)) => {
-            let by = DVec3::new(round(d.x, step), round(d.y, step), 0.0);
+            let by = DVec3::new(round(d.x, step), round(d.y, step), round(d.z, step));
             let local = m.to_local(by);
             m.mesh.translate_vertices(&[i as u32], local);
         }
         (ElementKind::FreeMesh(m), HandleKind::MeshEdge(a, b)) => {
-            let by = DVec3::new(round(d.x, step), round(d.y, step), 0.0);
+            let by = DVec3::new(round(d.x, step), round(d.y, step), round(d.z, step));
             let local = m.to_local(by);
             m.mesh.translate_vertices(&[a, b], local);
         }
@@ -2461,6 +2546,8 @@ struct GripMenu {
     pane: egui::Id,
     at: Pos2,
     on: MenuOn,
+    /// Which way the drawing looks; none in 3D.
+    look: Option<DVec3>,
 }
 
 /// What a right-click in Edit mode was on.
@@ -2469,6 +2556,10 @@ enum MenuOn {
     Corner(Ring, usize),
     /// An edge, and the model point clicked on it.
     Edge(Ring, usize, DVec3),
+    /// A body's corner.
+    MeshPoint(u32),
+    /// A body's edge, and how far along it, 0 to 1.
+    MeshEdge(u32, u32, f64),
     Hole(usize),
     /// A layer's start, end or edge, in Layers.
     Layer(HandleKind),
@@ -3464,6 +3555,21 @@ fn live_lengths(model: &Model, e: &Element, kind: HandleKind, grab: DVec3, now: 
     }
 }
 
+/// Change the points of `id`'s mesh, as one undo step.
+fn edit_points<T>(
+    doc: &mut Document,
+    id: ElementId,
+    label: &str,
+    change: impl FnOnce(&mut creabim_core::FreeMesh) -> Result<T, String>,
+) -> Result<T, String> {
+    let e = doc.model().get(id).ok_or("It is gone.")?;
+    let mut m = e.mesh().ok_or("It has no points of its own.")?.clone();
+    let out = change(&mut m)?;
+    doc.edit(id, label, |e| e.set_mesh(m))
+        .map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
 /// The right-click menu of Edit mode, for one frame. Runs what is picked
 /// and returns the status line; `None` while nothing was picked.
 fn grip_menu(
@@ -3484,6 +3590,8 @@ fn grip_menu(
     enum Act {
         RemoveCorners,
         AddCorner(Ring, usize, DVec3),
+        AddPoint(u32, u32, f64),
+        RemovePoint(u32),
         Arc(usize, bool),
         RemoveHole(usize),
         MoveHole(usize),
@@ -3549,6 +3657,18 @@ fn grip_menu(
                             ui.separator();
                             item(ui, true, "Remove hole", Act::RemoveHole(k));
                         }
+                    }
+                    MenuOn::MeshPoint(i) => {
+                        item(ui, true, "Remove point", Act::RemovePoint(i));
+                    }
+                    MenuOn::MeshEdge(a, b, t) => {
+                        item(ui, true, "Add point here", Act::AddPoint(a, b, t));
+                        item(
+                            ui,
+                            true,
+                            "Add point in the middle",
+                            Act::AddPoint(a, b, 0.5),
+                        );
                     }
                     MenuOn::Hole(k) => {
                         item(ui, true, "Remove hole", Act::RemoveHole(k));
@@ -3617,6 +3737,34 @@ fn grip_menu(
             r
         }
         Act::AddCorner(ring, i, at) => crate::editmode::add_corner(doc, id, ring, i, Some(at)),
+        Act::AddPoint(a, b, t) => {
+            let r = edit_points(doc, id, "Add point", |f| {
+                let along = m.look.map(|d| f.to_local(d));
+                Ok(creabim_core::meshedit::add_point(
+                    &mut f.mesh,
+                    a,
+                    b,
+                    t,
+                    along,
+                ))
+            });
+            r.map(|new| {
+                sel.clear();
+                sel.mesh = new;
+                "Point added: drag it where it belongs.".into()
+            })
+        }
+        Act::RemovePoint(i) => {
+            let r = edit_points(doc, id, "Remove point", |f| {
+                let vs = match m.look {
+                    Some(d) => creabim_core::meshedit::behind(&f.mesh, &[i], f.to_local(d)),
+                    None => vec![i],
+                };
+                creabim_core::meshedit::remove_points(&mut f.mesh, &vs)
+            });
+            sel.clear();
+            r.map(|()| "Point removed.".into())
+        }
         Act::Arc(i, on) => crate::editmode::set_arc(doc, id, i, on),
         Act::MoveHole(k) => {
             sel.pick_hole(k, false);
@@ -3867,8 +4015,8 @@ pub fn interact(
     // a mass's edge is taken anywhere along it, not only at its middle,
     // as Blender's (MU39: edges were hard to pick)
     let mesh_ends: Option<(DVec3, creabim_core::FreeMesh)> =
-        match doc.model().get(id).map(|e| &e.kind) {
-            Some(ElementKind::FreeMesh(m)) if edit => Some((
+        match doc.model().get(id).and_then(Element::mesh) {
+            Some(m) if edit => Some((
                 m.origin + DVec3::Z * elevation(doc.model(), m.level),
                 m.clone(),
             )),
@@ -3936,14 +4084,10 @@ pub fn interact(
     // a mass in Edit mode, as Blender's: its wires thin and dark, its
     // corners small dots; edges and faces light up only under the pointer
     // (MU39)
-    let mesh_edit = edit
-        && matches!(
-            element.as_ref().map(|e| &e.kind),
-            Some(ElementKind::FreeMesh(_))
-        );
+    let mesh_edit = edit && element.as_ref().is_some_and(|e| e.mesh().is_some());
     let (wire_w, dot) = edit_display();
     if mesh_edit {
-        if let Some(ElementKind::FreeMesh(m)) = element.as_ref().map(|e| &e.kind) {
+        if let Some(m) = element.as_ref().and_then(Element::mesh) {
             let base = m.origin + DVec3::Z * elevation(doc.model(), m.level);
             let ink = Color32::from_gray(20);
             for (a, b) in mesh_edges(&m.mesh) {
@@ -3957,7 +4101,7 @@ pub fn interact(
     // what is picked on the mass: its faces tinted, its edges and points
     // in the accent, lit until another pick (MU39)
     if mesh_edit && !grips.mesh.is_empty() {
-        if let Some(ElementKind::FreeMesh(m)) = element.as_ref().map(|e| &e.kind) {
+        if let Some(m) = element.as_ref().and_then(Element::mesh) {
             let base = m.origin + DVec3::Z * elevation(doc.model(), m.level);
             let accent = crate::theme::interaction();
             let p = |i: u32| (input.project)(base + m.to_model(m.mesh.vertices[i as usize]));
@@ -4011,7 +4155,7 @@ pub fn interact(
                     continue;
                 }
                 HandleKind::MeshEdge(a, b) if state == GripState::Hover => {
-                    if let Some(ElementKind::FreeMesh(m)) = element.as_ref().map(|e| &e.kind) {
+                    if let Some(m) = element.as_ref().and_then(Element::mesh) {
                         let base = m.origin + DVec3::Z * elevation(doc.model(), m.level);
                         let p = |i: u32| {
                             (input.project)(base + m.to_model(m.mesh.vertices[i as usize]))
@@ -4025,7 +4169,7 @@ pub fn interact(
                 }
                 // Edges picked (2): every edge shows, to grab (MU39)
                 HandleKind::MeshEdge(a, b) if pick() == 2 => {
-                    if let Some(ElementKind::FreeMesh(m)) = element.as_ref().map(|e| &e.kind) {
+                    if let Some(m) = element.as_ref().and_then(Element::mesh) {
                         let base = m.origin + DVec3::Z * elevation(doc.model(), m.level);
                         let p = |i: u32| {
                             (input.project)(base + m.to_model(m.mesh.vertices[i as usize]))
@@ -4238,6 +4382,20 @@ pub fn interact(
                     | HandleKind::LayerEdge { .. }
                     | HandleKind::LayerHeight { .. }),
                 ) => MenuOn::Layer(k),
+                Some(HandleKind::MeshVertex(i)) => MenuOn::MeshPoint(i as u32),
+                Some(HandleKind::MeshEdge(a, b)) => {
+                    let ends = mesh_ends.as_ref().and_then(|(base, m)| {
+                        let s = |i: u32| {
+                            (input.project)(*base + m.to_model(m.mesh.vertices[i as usize]))
+                        };
+                        s(a).zip(s(b))
+                    });
+                    let t = ends.map_or(0.5, |(pa, pb)| {
+                        let ab = pb - pa;
+                        ((p - pa).dot(ab) / ab.length_sq().max(1e-6)).clamp(0.05, 0.95)
+                    });
+                    MenuOn::MeshEdge(a, b, f64::from(t))
+                }
                 Some(HandleKind::Vertex { ring, i }) => {
                     if !grips.picked(ring, i) {
                         grips.pick(ring, i, false);
@@ -4271,6 +4429,7 @@ pub fn interact(
                 pane: response.id,
                 at: p,
                 on,
+                look: input.view.map(|_| input.look),
             });
             return true;
         }
@@ -4302,7 +4461,7 @@ pub fn interact(
                     }
                 }
                 // a mass's vertices in the box, whichever grips show
-                if let Some(ElementKind::FreeMesh(m)) = element.as_ref().map(|e| &e.kind) {
+                if let Some(m) = element.as_ref().and_then(Element::mesh) {
                     let base = m.origin + DVec3::Z * elevation(doc.model(), m.level);
                     for (i, v) in m.mesh.vertices.iter().enumerate() {
                         if (input.project)(base + m.to_model(*v)).is_some_and(|c| rect.contains(c))
@@ -5638,7 +5797,7 @@ fn tap_grip(
     // a mass in Edit mode: a click picks the vertex, the edge or the face,
     // and it stays picked to act on, as in Blender (MU39)
     if edit {
-        if let Some(ElementKind::FreeMesh(m)) = doc.model().get(id).map(|e| &e.kind) {
+        if let Some(m) = doc.model().get(id).and_then(Element::mesh) {
             let vs: Option<Vec<u32>> = match kind {
                 HandleKind::MeshVertex(i) => Some(vec![i as u32]),
                 HandleKind::MeshEdge(a, b) => Some(vec![a, b]),
@@ -5714,7 +5873,27 @@ fn follow(
     // borrowed, not cloned: a full project's copy every frame cost more
     // than the drag itself
     let model = doc.model();
+    let flat = input.view.map(|_| input.look);
+    let together = d
+        .kind
+        .zip(d.edit.originals().first())
+        .and_then(|(k, e)| Some((e, with_behind(e, k, flat)?)));
     let result = match d.kind {
+        Some(_) if together.is_some() => {
+            let step = crate::snaps::current_step();
+            let by = (now - d.grab).to_array().map(|v| round(v, step));
+            Ok(together
+                .iter()
+                .map(|(e, vs)| {
+                    let mut e = (*e).clone();
+                    if let Some(m) = e.mesh_mut() {
+                        let by = m.to_local(DVec3::from_array(by));
+                        m.mesh.translate_vertices(vs, by);
+                    }
+                    e
+                })
+                .collect())
+        }
         Some(k) => apply(
             model,
             d.edit.originals(),

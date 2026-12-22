@@ -48,6 +48,11 @@ pub struct Element {
     /// (see [`crate::display`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub display: Vec<crate::display::DisplayRule>,
+    /// Its own shape, once turned into a free form: the wall, slab, roof,
+    /// stair, column or beam stays what it is, and only its body is edited
+    /// by points, edges and faces (see [`crate::freeform`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub free: Option<Box<crate::freeform::FreeBody>>,
 }
 
 /// An object in another file that an element mirrors.
@@ -75,7 +80,44 @@ impl Element {
             reno: None,
             locked: false,
             display: vec![],
+            free: None,
         }
+    }
+
+    /// The mesh it is edited by: a mass's own, or a free form's body.
+    pub fn mesh(&self) -> Option<&FreeMesh> {
+        match (&self.free, &self.kind) {
+            (Some(f), _) => Some(&f.body),
+            (None, ElementKind::FreeMesh(m)) => Some(m),
+            _ => None,
+        }
+    }
+
+    /// [`Element::mesh`], to change.
+    pub fn mesh_mut(&mut self) -> Option<&mut FreeMesh> {
+        match (&mut self.free, &mut self.kind) {
+            (Some(f), _) => Some(&mut f.body),
+            (None, ElementKind::FreeMesh(m)) => Some(m),
+            _ => None,
+        }
+    }
+
+    /// Give it another mesh to be edited by ([`Element::mesh`]).
+    pub fn set_mesh(&mut self, m: FreeMesh) {
+        if let Some(own) = self.mesh_mut() {
+            *own = m;
+        }
+    }
+
+    /// A free form's body as a mass, to edit it as one; a mass itself is
+    /// as it is.
+    pub fn as_mass(&self) -> Option<Element> {
+        let m = self.mesh()?.clone();
+        Some(Element {
+            kind: ElementKind::FreeMesh(m),
+            free: None,
+            ..self.clone()
+        })
     }
 
     /// The same element, marked as mirroring `object` in `file`.

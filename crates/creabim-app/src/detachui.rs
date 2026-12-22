@@ -119,6 +119,7 @@ impl CreaBimApp {
         let mut open = true;
         let mut show: Option<ElementId> = None;
         let mut again: Option<ElementId> = None;
+        let mut back: Option<ElementId> = None;
         let area = self.mat.area.unwrap_or_else(|| ctx.content_rect());
         let model = self.doc.model();
         let found = self.memo.get("detached", model, (), || {
@@ -127,20 +128,21 @@ impl CreaBimApp {
         super::shell::window(t("Elements edited by hand"))
             .id(egui::Id::new("check.detached"))
             .open(&mut open)
-            .default_pos(area.center() - Vec2::new(360.0, 200.0))
-            .default_size(crate::app::shell::at_least(Vec2::new(720.0, 360.0)))
+            .default_pos(area.center() - Vec2::new(430.0, 200.0))
+            .default_size(crate::app::shell::at_least(Vec2::new(860.0, 360.0)))
             .constrain_to(area)
             .show(ctx, |ui| {
                 if found.is_empty() {
                     ui.weak(t(
-                        "Every element follows what it was made from: none is detached.",
+                        "Every element follows what it was made from: none is detached or a free form.",
                     ));
                     return;
                 }
                 let cols = [
                     Col::text("Element"),
                     Col::text("Level"),
-                    Col::text("Detached from"),
+                    Col::text("Edited how"),
+                    Col::text("Missing for calculations"),
                     Col::text("Link"),
                 ];
                 egui::ScrollArea::vertical().show(ui, |ui| {
@@ -159,14 +161,27 @@ impl CreaBimApp {
                                 }
                             });
                             let level = e
-                                .and_then(|e| creabim_core::members::level_of(&e.kind))
+                                .and_then(|e| creabim_core::levels::level_of(&e.kind))
                                 .and_then(|l| model.get(l))
                                 .map_or(String::new(), |l| crate::i18n::tr(&l.name));
                             row.text(level);
-                            row.text(followed(model, h.from));
-                            row.cell(|ui| {
-                                if ui.small_button(t("Follow again")).clicked() {
-                                    again = Some(h.id);
+                            row.text(match h.from {
+                                Some(from) => {
+                                    crate::i18n::t("Detached from {}").replace("{}", &followed(model, from))
+                                }
+                                None => t("Free form"),
+                            });
+                            row.text(super::freeui::lacks(&h.missing));
+                            row.cell(|ui| match h.from {
+                                Some(_) => {
+                                    if ui.small_button(t("Follow again")).clicked() {
+                                        again = Some(h.id);
+                                    }
+                                }
+                                None => {
+                                    if ui.small_button(t("Original shape")).clicked() {
+                                        back = Some(h.id);
+                                    }
                                 }
                             });
                         },
@@ -184,6 +199,9 @@ impl CreaBimApp {
         }
         if let Some(id) = again {
             self.bond_change(true, &[id]);
+        }
+        if let Some(id) = back {
+            self.free_back(&[id]);
         }
         if !open {
             self.memo.forget("detached");

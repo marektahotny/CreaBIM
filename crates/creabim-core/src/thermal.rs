@@ -262,6 +262,17 @@ pub fn of_assembly(model: &Model, a: &Assembly, boundary: Option<Boundary>) -> T
 /// insulation, across it (see [`crate::wrap::layers_across`]). None for
 /// other elements and for those of no material.
 pub fn of_element(model: &Model, e: &Element) -> Option<Thermal> {
+    let mut t = of_sizes(model, e)?;
+    // a free form's U typed by hand
+    if let Some(u) = crate::freeform::typed_u(e) {
+        t.u = Some(u);
+        t.r_total = 1.0 / u;
+        t.r = (t.r_total - t.rsi - t.rse).max(0.0);
+    }
+    Some(t)
+}
+
+fn of_sizes(model: &Model, e: &Element) -> Option<Thermal> {
     if let Some((_, a)) = crate::assembly::assembly_of(model, e) {
         return Some(of_assembly(model, a, None));
     }

@@ -302,6 +302,11 @@ impl Document {
                 tx.ops.extend(round.ops);
             }
         }
+        // the bodies of free forms stay with their elements
+        let extra = crate::freeform::settle(&self.model, tx);
+        if !extra.ops.is_empty() && extra.apply(&mut self.model).is_ok() {
+            tx.ops.extend(extra.ops);
+        }
         // the reinforcement details keep their positions' marks, a deleted
         // reinforcement drawing leaves no list of reinforcement behind
         if let Some(extra) = crate::structural::settle_views(&self.model, tx) {

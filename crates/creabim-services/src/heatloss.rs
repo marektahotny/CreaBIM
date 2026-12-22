@@ -202,6 +202,9 @@ pub enum Missing {
     /// temperature set: table B.2 has no row for it (annex D needs its
     /// temperature), its wall is left out.
     UnheatedTemperature,
+    /// A free form whose body no longer has its build-up's thickness and
+    /// no U typed: the build-up's U is used.
+    FreeForm,
 }
 
 impl Missing {
@@ -228,6 +231,9 @@ impl Missing {
             }
             Missing::InnerSlabBuildUp => {
                 "a floor or ceiling to a colder room with no build-up: its loss is left out"
+            }
+            Missing::FreeForm => {
+                "a free form of uneven thickness with no U typed: the U of its build-up is used"
             }
             Missing::UnheatedTemperature => {
                 "an unheated room next to it with no outside wall: set its temperature (STN EN 12831-1, annex D); the wall to it is left out"
@@ -310,6 +316,11 @@ pub(crate) fn ceiling_u(
 /// U of the build-up (or the one material) element `e` is made of,
 /// W/(m²K), and its name: none where it has neither or a layer has no λ.
 pub(crate) fn u_of(model: &Model, e: &Element, r_surfaces: f64) -> Option<(f64, String)> {
+    // a free form's U typed by hand, its surfaces included
+    if let Some(u) = creabim_core::freeform::typed_u(e) {
+        let name = assembly_of(model, e).map_or(&e.name, |(a, _)| &a.name);
+        return Some((u, name.clone()));
+    }
     let Some((ae, asm)) = assembly_of(model, e) else {
         // of one material through and through
         let (material, d) = match &e.kind {

@@ -465,6 +465,7 @@ pub fn envelope(model: &Model) -> Envelope {
             } else {
                 s.width = round3(storey_h);
             }
+            s.width = round3(s.width * creabim_core::freeform::factors(model, e).0);
             s.gross = s.length * s.width;
             if s.width > 0.05 {
                 out.surfaces.push(s);
@@ -490,6 +491,7 @@ pub fn envelope(model: &Model) -> Envelope {
             let mut s = surface(model, e, SurfaceKind::InnerWall, lname);
             s.length = round3(w.start.distance(w.end));
             s.width = round3(storey_h);
+            s.width = round3(s.width * creabim_core::freeform::factors(model, e).0);
             s.gross = s.length * s.width;
             s.azimuth = Some(heatloss::azimuth(toward, north));
             s.openings = apertures(model, e.id, w.start, w.end);
@@ -682,8 +684,11 @@ pub fn envelope(model: &Model) -> Envelope {
                 }
             })
             .flatten();
+        // a free form's own area, given as a rectangle
+        let share = creabim_core::freeform::factors(model, e).0;
         for (kind, area) in parts {
-            if area < 0.01 || outline.len() < 3 && drawn.is_none() {
+            let area = area * share;
+            if area < 0.01 || outline.len() < 3 && drawn.is_none() || e.free.is_some() {
                 if area >= 0.01 {
                     let mut s = surface(model, e, kind, &storey);
                     (s.length, s.width) = rectangle(&outline, area);

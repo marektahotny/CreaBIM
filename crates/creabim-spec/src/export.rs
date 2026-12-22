@@ -76,6 +76,10 @@ fn some_if(v: f64, keep: bool) -> Option<f64> {
 
 /// Can the format describe this element as it is?
 fn covered(model: &Model, e: &Element) -> bool {
+    // its own body has no words in the format
+    if e.free.is_some() {
+        return false;
+    }
     match &e.kind {
         ElementKind::Wall(w) => w.curtain.is_none(),
         ElementKind::ElementType(t) if matches!(t.params, core::TypeParams::Object(_)) => {
@@ -182,6 +186,7 @@ pub fn export(model: &Model) -> Exported {
     for e in model.iter() {
         if !keep.contains(&e.id) {
             let kind = match &e.kind {
+                _ if e.free.is_some() => "free form",
                 ElementKind::Wall(w) if w.curtain.is_some() => "curtain wall",
                 ElementKind::ElementType(_) if covered(model, e) => "type",
                 ElementKind::ElementType(t) => match t.params {

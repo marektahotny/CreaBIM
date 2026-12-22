@@ -650,7 +650,15 @@ pub fn schedule_by(model: &Model, category: ScheduleCategory, by_type: bool) -> 
                         _ => None,
                     })
                     .sum();
-                let a = (w.length() * w.height - openings).max(0.0);
+                let mut a = (w.length() * w.height - openings).max(0.0);
+                let (mut thick, mut high) = (w.thickness, w.height);
+                // a free form as its body is
+                if let Some(f) = &e.free {
+                    a *= creabim_core::freeform::factors(model, e).0;
+                    thick = creabim_core::freeform::thickness(e).unwrap_or(thick);
+                    high +=
+                        creabim_core::freeform::measure(&e.kind, &f.body).height - f.start.height;
+                }
                 total_area += a;
                 total_length += w.length();
                 let mut cells = vec![
@@ -658,8 +666,8 @@ pub fn schedule_by(model: &Model, category: ScheduleCategory, by_type: bool) -> 
                     name(w.level),
                     material(e),
                     mm(w.length()),
-                    mm(w.thickness),
-                    mm(w.height),
+                    mm(thick),
+                    mm(high),
                     area(a),
                 ];
                 if layered {
@@ -706,7 +714,7 @@ pub fn schedule_by(model: &Model, category: ScheduleCategory, by_type: bool) -> 
                 let ElementKind::Slab(s) = &e.kind else {
                     continue;
                 };
-                let a = s.area();
+                let a = s.area() * creabim_core::freeform::factors(model, e).0;
                 total += a;
                 rows.push((
                     elevation(e),
@@ -718,7 +726,7 @@ pub fn schedule_by(model: &Model, category: ScheduleCategory, by_type: bool) -> 
                             e.name.clone(),
                             name(s.level),
                             material(e),
-                            mm(s.thickness),
+                            mm(creabim_core::freeform::thickness(e).unwrap_or(s.thickness)),
                             area(a),
                         ],
                     },

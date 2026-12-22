@@ -156,7 +156,10 @@ pub fn face_pick(
             pick::face_of_triangle(&ev.mesh, f.hit.triangle)
                 .and_then(|i| ev.source.get(i).copied().flatten())
         }
-        _ => None,
+        Some(_) => model
+            .get(f.hit.id)
+            .and_then(|e| creabim_geom::freeform::face_at(model, e, f.point, f.normal)),
+        None => None,
     };
     Some(FacePick {
         id: f.hit.id,

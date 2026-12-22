@@ -33,7 +33,7 @@ pub fn lockable(kind: &ElementKind) -> bool {
 /// kinds that can't be locked.
 pub fn placement(model: &Model, e: &Element) -> Option<Vec<f64>> {
     let xy = |v: &[glam::DVec2]| v.iter().flat_map(|p| [p.x, p.y]).collect::<Vec<f64>>();
-    Some(match &e.kind {
+    let mut out = match &e.kind {
         ElementKind::Wall(w) => {
             // its location line: a thicker wall or another type keeps it
             let (a, b) = crate::walls::location_line(model, w);
@@ -53,7 +53,12 @@ pub fn placement(model: &Model, e: &Element) -> Option<Vec<f64>> {
         ElementKind::Level(l) => vec![l.elevation],
         ElementKind::Ceiling(c) => xy(&c.boundary),
         _ => return None,
-    })
+    };
+    // a free form's body too
+    if let Some(f) = &e.free {
+        out.extend([f.body.origin.x, f.body.origin.y, f.body.rotation]);
+    }
+    Some(out)
 }
 
 /// The places of the locked elements in `model`, read before an edit.
