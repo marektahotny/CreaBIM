@@ -121,7 +121,8 @@ pub fn side_profile_mesh(p: &creabim_core::framing::SideProfile) -> TriMesh {
 pub fn truss_mesh(model: &Model, e: &Element) -> Option<TriMesh> {
     let g = creabim_core::truss::geometry(model, e)?;
     let mut m = TriMesh::default();
-    for (poly, width) in truss_pieces(&g.members) {
+    let own = creabim_core::truss::of(e).is_some_and(|t| t.own.is_some());
+    for (poly, width) in truss_pieces(&g.members, own) {
         m.append(&slab_mesh(&poly, width / 2.0, width));
     }
     // x along the truss, y up, z across
@@ -204,8 +205,10 @@ fn mitred_band(pts: &[DVec2], h: f64) -> Vec<DVec2> {
 }
 
 /// A truss's members as outlines in its plane (x along it, y up), with
-/// each one's width across: cut to fit, none overlapping another.
-fn truss_pieces(members: &[creabim_core::truss::Member]) -> Vec<(Vec<DVec2>, f64)> {
+/// each one's width across: cut to fit, none overlapping another. Of
+/// members set by hand (`own`), a web runs on only to the chord its end
+/// is at.
+fn truss_pieces(members: &[creabim_core::truss::Member], own: bool) -> Vec<(Vec<DVec2>, f64)> {
     const ON: f64 = 1e-6;
     let ccw = |mut p: Vec<DVec2>| {
         if creabim_core::polygon::signed_area2(&p) < 0.0 {
@@ -218,7 +221,13 @@ fn truss_pieces(members: &[creabim_core::truss::Member]) -> Vec<(Vec<DVec2>, f64
     let real: Vec<&creabim_core::truss::Member> =
         members.iter().filter(|mb| mb.length() > 1e-6).collect();
     // the bottom chord: the first chord, straight from end to end
-    let Some(bottom) = real.iter().find(|mb| mb.chord).copied() else {
+    let level = |mb: &creabim_core::truss::Member| (mb.a.y - mb.b.y).abs() < 1e-3;
+    let Some(bottom) = real
+        .iter()
+        .find(|mb| mb.chord)
+        .copied()
+        .filter(|mb| !own || level(mb))
+    else {
         return real
             .iter()
             .map(|mb| (ccw(board(mb.a, mb.b, mb.height, 0.0, 0.0)), mb.width))
@@ -252,7 +261,9 @@ fn truss_pieces(members: &[creabim_core::truss::Member]) -> Vec<(Vec<DVec2>, f64
     }
     // the lines of the top chord's underside, each over its stretch
     let mut undersides: Vec<(DVec2, DVec2, f64, f64)> = vec![];
+    let mut deep: f64 = 0.0;
     for (pts, h, w) in &runs {
+        deep = deep.max(*h);
         for s in pts.windows(2) {
             let d = (s[1] - s[0]).normalize_or_zero();
             let mut down = d.perp() * (h / 2.0);
@@ -307,6 +318,7 @@ fn truss_pieces(members: &[creabim_core::truss::Member]) -> Vec<(Vec<DVec2>, f64
             undersides
                 .iter()
                 .filter(|u| p.x >= u.2 - w.height && p.x <= u.3 + w.height)
+                .filter(|u| !own || (p - u.0).perp_dot(u.1).abs() <= deep / 2.0 + 0.005)
                 .copied()
                 .collect::<Vec<_>>()
         };
@@ -2027,7 +2039,7 @@ mod tests {
             m((3.0, top), (4.0, under(4.0)), 0.075, false),
             m((4.0, under(4.0)), (5.0, top), 0.075, false),
         ];
-        let pieces = truss_pieces(&members);
+        let pieces = truss_pieces(&members, false);
         assert_eq!(pieces.len(), 1 + 1 + 4, "{pieces:?}");
         // each web stands on the bottom chord's top face and no part of
         // it reaches into a chord
@@ -2046,6 +2058,20 @@ mod tests {
             .filter(|p| b.iter().any(|q| q.distance(**p) < 1e-9))
             .count();
         assert!(shared >= 2, "{a:?} {b:?}");
+        // set by hand, the same members are cut the same; a web with a
+        // free end stops where it is drawn, not at the chord over it
+        assert_eq!(pieces, truss_pieces(&members, true));
+        let mut own = members.clone();
+        own.push(m((6.0, top), (6.0, top + 0.4), 0.075, false));
+        let cut = truss_pieces(&own, true);
+        let (poly, _) = cut.last().unwrap();
+        let high = poly.iter().map(|p| p.y).fold(f64::MIN, f64::max);
+        assert!((high - top - 0.4).abs() < 1e-9, "{high} {poly:?}");
+        // and a collar halfway up is not where the webs past it end
+        own.push(m((2.5, 3.8), (5.5, 3.8), 0.12, true));
+        let cut = truss_pieces(&own, true);
+        let reach = |k: usize| cut[k].0.iter().map(|p| p.y).fold(f64::MIN, f64::max);
+        assert!(reach(cut.len() - 3) > 4.5, "{cut:?}");
     }
 
     #[test]

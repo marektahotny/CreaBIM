@@ -3179,6 +3179,7 @@ mod tests {
                 mark: None,
                 marks: vec![],
                 turn45: None,
+                fits: vec![],
             }),
         );
         let pid = pipe.id;

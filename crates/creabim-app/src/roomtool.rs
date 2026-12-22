@@ -579,6 +579,40 @@ pub fn check_layers(model: &Model) -> (Vec<ElementId>, String) {
     )
 }
 
+/// The downpipes that run through the building, and a message listing
+/// them.
+pub fn check_downpipes(model: &Model) -> (Vec<ElementId>, String) {
+    let found = creabim_core::downroute::astray(model);
+    if found.is_empty() {
+        return (
+            vec![],
+            crate::i18n::tr("No downpipe runs through the building."),
+        );
+    }
+    let ids = found.iter().map(|f| f.0).collect();
+    let name = |id| model.get(id).map_or("?", |e| e.name.as_str());
+    let lines: Vec<String> = found
+        .iter()
+        .filter_map(|(id, hits)| {
+            let h = hits.first()?;
+            Some(
+                crate::i18n::tr("{} through {} at {} m")
+                    .replacen("{}", name(*id), 1)
+                    .replacen("{}", name(h.id), 1)
+                    .replacen("{}", &crate::i18n::num(h.at.z, 2), 1),
+            )
+        })
+        .collect();
+    (
+        ids,
+        format!(
+            "{} {}.",
+            crate::i18n::tr("Downpipes running through the building (selected):"),
+            lines.join("; ")
+        ),
+    )
+}
+
 /// A text field with its label; true when it changed.
 fn text(ui: &mut egui::Ui, label: &str, v: &mut String) -> bool {
     crate::props::flow(ui, |ui| {

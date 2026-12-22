@@ -4,7 +4,7 @@
 //! the layers inside it.
 
 use crate::mesh::TriMesh;
-use creabim_core::soffit::{inset_line, Place, Soffit};
+use creabim_core::soffit::{Place, Soffit};
 use creabim_core::Model;
 use glam::{DVec2, DVec3};
 
@@ -75,25 +75,17 @@ pub fn layer_mesh(
     structure: bool,
 ) -> TriMesh {
     let mut m = TriMesh::default();
-    let Some(r) = s.roof_of(model) else {
-        return m;
-    };
-    let base = r.base(model);
     let t = p.total;
-    let line = |by: &dyn Fn(usize) -> f64| inset_line(&p.trace, &p.outward, p.closed, by);
-    let fascia_out = line(&|_| t - to);
-    let fascia_in = line(&|_| t - from);
-    let flat_in = if structure {
-        line(&|k| p.core_depth[k])
-    } else {
-        line(&|k| p.depth[k])
-    };
+    let fascia_out = p.inset(|_| t - to);
+    let fascia_in = p.inset(|_| t - from);
+    let flat_in = p.inner(structure);
     let low = p.bottom - to;
-    let roof = |q: DVec2| (base + r.underside_at(q)).max(low + 1e-3);
-    let fascia_top: Vec<(f64, f64)> = fascia_out
-        .iter()
-        .zip(&fascia_in)
-        .map(|(a, b)| (roof(*a), roof(*b)))
+    let roof = |z: f64| z.max(low + 1e-3);
+    let fascia_top: Vec<(f64, f64)> = p
+        .fascia_top(model, s, t - to)
+        .into_iter()
+        .zip(p.fascia_top(model, s, t - from))
+        .map(|(a, b)| (roof(a), roof(b)))
         .collect();
     let fascia_low = vec![(low, low); fascia_out.len()];
     m.append(&band_solid(

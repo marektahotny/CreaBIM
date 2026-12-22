@@ -502,7 +502,12 @@ pub fn fields(ui: &mut egui::Ui, model: &Model, id: ElementId, f: &mut Flashing)
                 label = "Downpipe foot";
             }
             let mut n = d.elbows as f64;
-            if crate::props::row(ui, "Elbows", |ui| {
+            let elbows = if d.route.is_some() {
+                "Other elbows"
+            } else {
+                "Elbows"
+            };
+            if crate::props::row(ui, elbows, |ui| {
                 crate::props::fill(
                     ui,
                     egui::DragValue::new(&mut n)
@@ -530,31 +535,49 @@ pub fn fields(ui: &mut egui::Ui, model: &Model, id: ElementId, f: &mut Flashing)
             if metres(ui, "Clamp spacing", &mut d.clamp_spacing, 0.3, 5.0) {
                 label = "Clamp spacing";
             }
-            if crate::props::row(ui, "To the facade", |ui| {
-                ui.checkbox(&mut d.to_wall, "").changed()
+            if crate::props::row(ui, "Onto a roof below", |ui| {
+                ui.checkbox(&mut d.onto_roof, "")
+                    .on_hover_text(crate::i18n::tr(
+                        "Its water runs out on a terrace or a lower roof: that roof's gutter counts it too",
+                    ))
+                    .changed()
             }) {
-                label = "Downpipe to the facade";
+                label = "Downpipe's outflow";
             }
-            if d.to_wall {
-                if metres(ui, "Gap to the facade", &mut d.facade_gap, 0.0, 0.5) {
-                    label = "Gap to the facade";
+            if d.route.is_some() {
+                if let Some(l) = route_rows(ui, model, d) {
+                    label = l;
                 }
-                let path = flashing::downpipe_path(model, d);
-                let at = path.first().map(|p| p.truncate());
-                let wall = path.get(2).map(|p| p.truncate());
-                crate::props::note(
-                    ui,
-                    match (at, wall) {
-                        (Some(a), Some(w)) => format!(
-                            "{} {} mm",
-                            crate::i18n::tr("Offset by its elbows to the facade:"),
-                            flashing::num(a.distance(w) * 1000.0)
-                        ),
-                        _ => crate::i18n::tr(
-                            "No wall found under the gutter: the downpipe runs straight down.",
-                        ),
-                    },
-                );
+            } else {
+                if crate::props::row(ui, "To the facade", |ui| {
+                    ui.checkbox(&mut d.to_wall, "").changed()
+                }) {
+                    label = "Downpipe to the facade";
+                }
+                if d.to_wall {
+                    if metres(ui, "Gap to the facade", &mut d.facade_gap, 0.0, 0.5) {
+                        label = "Gap to the facade";
+                    }
+                    let path = flashing::downpipe_path(model, d);
+                    let at = path.first().map(|p| p.truncate());
+                    let wall = path.get(2).map(|p| p.truncate());
+                    crate::props::note(
+                        ui,
+                        match (at, wall) {
+                            (Some(a), Some(w)) => format!(
+                                "{} {} mm",
+                                crate::i18n::tr("Offset by its elbows to the facade:"),
+                                flashing::num(a.distance(w) * 1000.0)
+                            ),
+                            _ => crate::i18n::tr(
+                                "No wall found under the gutter: the downpipe runs straight down.",
+                            ),
+                        },
+                    );
+                }
+            }
+            if let Some(l) = astray_rows(ui, model, d) {
+                label = l;
             }
             crate::props::note(
                 ui,
@@ -870,6 +893,145 @@ pub fn toggle_option(d: &mut FlashingDraft, what: &str) {
         "flashing.squarepipe" => d.pipe_profile = DownpipeProfile::Square,
         _ => {}
     }
+}
+
+/// The offsets of a downpipe going its own way, each with its height, its
+/// way aside and its elbows' angle; the edit's label.
+fn route_rows(
+    ui: &mut egui::Ui,
+    model: &Model,
+    d: &mut flashing::Downpipe,
+) -> Option<&'static str> {
+    let away = flashing::downpipe_outward(model, d).unwrap_or(DVec2::Y);
+    let along = away.perp();
+    let base = creabim_core::downroute::datum(model, d);
+    let foot = flashing::downpipe_path(model, d).last().map(|p| p.z);
+    let angle = d.elbow_angle.clamp(5.0, 85.0);
+    let route = d.route.as_mut()?;
+    let mut changed = None;
+    let mut gone = None;
+    for (k, o) in route.iter_mut().enumerate() {
+        crate::props::note(
+            ui,
+            crate::i18n::tr("Offset {}").replace("{}", &(k + 1).to_string()),
+        );
+        ui.push_id(("offset", k), |ui| {
+            let mut z = base + o.z;
+            if metres(ui, "Upper elbow's height", &mut z, -20.0, 200.0) {
+                o.z = z - base;
+                changed = Some("Downpipe's offset");
+            }
+            let (mut a, mut b) = (o.by.dot(away), o.by.dot(along));
+            let out = metres(ui, "Away from the facade", &mut a, -20.0, 20.0);
+            if metres(ui, "Along the facade", &mut b, -50.0, 50.0) || out {
+                o.by = away * a + along * b;
+                changed = Some("Downpipe's offset");
+            }
+            if crate::props::row(ui, "Elbow angle", |ui| {
+                crate::props::fill(
+                    ui,
+                    egui::DragValue::new(&mut o.angle)
+                        .range(5.0..=90.0)
+                        .speed(1.0)
+                        .suffix("°"),
+                )
+                .changed()
+            }) {
+                changed = Some("Elbow angle");
+            }
+            if crate::props::action(ui, "", "Remove the offset", "", true).clicked() {
+                gone = Some(k);
+            }
+        });
+    }
+    if let Some(k) = gone {
+        route.remove(k);
+        return Some("Remove the offset");
+    }
+    if crate::props::action(
+        ui,
+        "",
+        "Add an offset",
+        "Two elbows half-way down the last upright piece; drag its points or set it here",
+        true,
+    )
+    .clicked()
+    {
+        // under the last one, half-way to the foot
+        let from = route.last().map_or(0.0, |o| o.z - o.drop());
+        let to = foot.map_or(from - 1.0, |z| z - base);
+        route.push(creabim_core::downroute::Offset {
+            z: (from + to) / 2.0,
+            by: away * 0.3,
+            angle,
+        });
+        return Some("Add an offset");
+    }
+    changed
+}
+
+/// A downpipe that runs through the building: what it meets, and the ways
+/// out.
+fn astray_rows(
+    ui: &mut egui::Ui,
+    model: &Model,
+    d: &mut flashing::Downpipe,
+) -> Option<&'static str> {
+    use creabim_core::downroute;
+    // why the last button could not help, for this very pipe
+    let told = egui::Id::new(("astray", d.gutter, d.at.to_bits(), d.bottom.to_bits()));
+    let hits = downroute::through(model, d);
+    let hit = hits.first()?;
+    let name = model.get(hit.id).map_or("?", |e| e.name.as_str());
+    ui.colored_label(
+        ui.visuals().warn_fg_color,
+        crate::i18n::tr("It runs through the building: {} at {} m.")
+            .replacen("{}", name, 1)
+            .replacen("{}", &crate::i18n::num(hit.at.z, 2), 1),
+    );
+    if crate::props::action(
+        ui,
+        "",
+        "Lead round the building",
+        "Adds an offset over each storey that juts out",
+        true,
+    )
+    .clicked()
+    {
+        match downroute::round_building(model, d) {
+            Ok(new) => {
+                *d = new;
+                return Some("Lead round the building");
+            }
+            Err(why) => ui.data_mut(|m| {
+                m.insert_temp(told, why);
+            }),
+        }
+    }
+    if hits.iter().any(|h| h.flat)
+        && crate::props::action(
+            ui,
+            "",
+            "End on the roof below",
+            "Its foot ends over the terrace or roof it would run through",
+            true,
+        )
+        .clicked()
+    {
+        match downroute::landing(model, d) {
+            Ok(new) => {
+                *d = new;
+                return Some("End on the roof below");
+            }
+            Err(why) => ui.data_mut(|m| {
+                m.insert_temp(told, why);
+            }),
+        }
+    }
+    if let Some(why) = ui.data(|m| m.get_temp::<String>(told)) {
+        crate::props::note(ui, crate::i18n::tr(&why));
+    }
+    None
 }
 
 /// One run of gutter checked, in green when it carries what comes down

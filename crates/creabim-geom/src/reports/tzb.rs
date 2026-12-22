@@ -500,7 +500,9 @@ pub fn roof_runoff(model: &Model) -> Option<RoofRunoff> {
 /// where all are led on; none where no downpipe is drawn, or where the
 /// pipes led on reach nothing the model names.
 pub fn rain_destination(model: &Model) -> Option<String> {
-    let feet = crate::rainplan::feet(model);
+    // one ending on a lower roof goes on by that roof's own downpipes
+    let mut feet = crate::rainplan::feet(model);
+    feet.retain(|f| !f.onto_roof);
     if feet.is_empty() {
         return None;
     }

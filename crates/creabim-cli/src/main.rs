@@ -949,6 +949,11 @@ fn main() -> ExitCode {
             for line in creabim_core::checks::layer_report(&m, &layers) {
                 println!("{line}");
             }
+            // a warning: which way it goes is the designer's to say
+            let pipes = creabim_core::downroute::astray(&m);
+            for line in creabim_core::checks::downpipe_report(&m, &pipes) {
+                println!("{line}");
+            }
             // detached by the designer: listed, not a fault
             let hand = creabim_core::checks::hand_edited(&m);
             for line in creabim_core::checks::hand_report(&m, &hand) {

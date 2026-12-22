@@ -147,6 +147,13 @@ pub struct Downpipe {
     /// size is typed by hand.
     #[serde(default = "yes")]
     pub size_auto: bool,
+    /// Its own way down, once detached from the facade: where it steps
+    /// aside, top down (none: straight down from the outlet).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<Vec<crate::downroute::Offset>>,
+    /// Its water runs out on a terrace or a lower roof, not into a drain.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub onto_roof: bool,
 }
 
 /// The downpipe that goes with a gutter `gutter_mm` wide, mm (George
@@ -263,6 +270,8 @@ impl Flashing {
                 to_wall: true,
                 facade_gap: default_facade_gap(),
                 size_auto: true,
+                route: None,
+                onto_roof: false,
             }),
             material: GALVANISED.into(),
             thickness_mm: 0.6,
@@ -344,7 +353,7 @@ impl Flashing {
                 if !d.at.is_finite() || !d.bottom.is_finite() {
                     return Err("downpipe place must be finite".into());
                 }
-                Ok(())
+                crate::downroute::validate(d.route.as_deref().unwrap_or_default())
             }
             FlashingItem::Capping(c) => {
                 pos(c.osb, "OSB thickness")?;
@@ -837,6 +846,9 @@ pub fn downpipe_outward(model: &Model, d: &Downpipe) -> Option<DVec2> {
 /// down, then (turned to the wall) the offset by its elbows to the
 /// facade, and down the facade to its foot.
 pub fn downpipe_path(model: &Model, d: &Downpipe) -> Vec<DVec3> {
+    if let Some(route) = &d.route {
+        return crate::downroute::path(model, d, route);
+    }
     let Some((at, top, foot)) = downpipe_place(model, d) else {
         return vec![];
     };
@@ -865,7 +877,18 @@ pub fn downpipe_path(model: &Model, d: &Downpipe) -> Vec<DVec3> {
 /// each roof face sloping down to a stretch of the gutter's trace sends
 /// its water straight down its slope, so a face's part over the stretch
 /// nearest a downpipe goes to it.
+/// What a downpipe of an upper roof lets out on the face goes there too.
 pub fn catchment(model: &Model, id: ElementId) -> Vec<(ElementId, f64)> {
+    catchment_under(model, id, &mut vec![])
+}
+
+/// [`catchment`]; `over`: the gutters being counted, so two roofs emptying
+/// on each other end.
+fn catchment_under(
+    model: &Model,
+    id: ElementId,
+    over: &mut Vec<ElementId>,
+) -> Vec<(ElementId, f64)> {
     let Some(g) = gutter_of(model, id) else {
         return vec![];
     };
@@ -877,6 +900,21 @@ pub fn catchment(model: &Model, id: ElementId) -> Vec<(ElementId, f64)> {
         return pipes.into_iter().map(|(p, _)| (p, 0.0)).collect();
     };
     let faces = roof.faces();
+    over.push(id);
+    let mut poured: Vec<(DVec2, f64)> = vec![];
+    for (pipe, gutter, foot) in crate::downroute::emptied(model, id) {
+        let p = foot.truncate();
+        if over.contains(&gutter)
+            || !faces
+                .iter()
+                .any(|f| crate::polygon::contains(&f.outline, p))
+        {
+            continue;
+        }
+        let drained = catchment_under(model, gutter, over);
+        poured.extend(drained.iter().find(|c| c.0 == pipe).map(|c| (p, c.1)));
+    }
+    over.pop();
     let outward = g.outward(model);
     let st = g.stations();
     let len = g.length();
@@ -962,6 +1000,13 @@ pub fn catchment(model: &Model, id: ElementId) -> Vec<(ElementId, f64)> {
                 let mut part = crate::members::clip_half_plane(&f.outline, -d, -(a + o));
                 part = crate::members::clip_half_plane(&part, d, b + o);
                 area[i] += crate::polygon::signed_area2(&part).abs() / 2.0;
+                poured.retain(|(p, a)| {
+                    let here = crate::polygon::contains(&part, *p);
+                    if here {
+                        area[i] += a;
+                    }
+                    !here
+                });
             }
         }
     }
@@ -1378,11 +1423,8 @@ pub fn rows(model: &Model) -> Vec<Row> {
                 let len = downpipe_length(model, d);
                 let gutter = gutter_of(model, d.gutter).map_or(0.0, |g| g.size_mm);
                 let mut x = vec![];
-                if d.elbows > 0 {
-                    x.push((
-                        format!("Koleno zvodu {}°", num(d.elbow_angle)),
-                        d.elbows as usize,
-                    ));
+                for (angle, n) in crate::downroute::elbow_counts(d) {
+                    x.push((format!("Koleno zvodu {}°", num(angle)), n));
                 }
                 x.push((format!("Kotlík {}/{}", num(gutter), num(d.size_mm)), 1));
                 x.push((

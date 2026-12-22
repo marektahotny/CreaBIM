@@ -423,6 +423,7 @@ mod tests {
                 mark: None,
                 marks: Vec::new(),
                 turn45: None,
+                fits: vec![],
             };
             tx = tx.insert(Element::new("Pipe", ElementKind::Pipe(p)));
         }

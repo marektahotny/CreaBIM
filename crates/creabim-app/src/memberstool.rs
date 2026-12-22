@@ -1756,8 +1756,10 @@ pub fn properties(ui: &mut egui::Ui, model: &Model, kind: &mut ElementKind) -> &
                         b.rise[1] = b.rise[0] + run * angle.to_radians().tan();
                         b.up = crate::app::framingui::up_of(b);
                     }
+                    let was = b.clone();
                     b.framing = Some(f);
                     creabim_core::framing::fit_beam(b);
+                    creabim_core::truss::hold_members(&was, b);
                     return l;
                 }
                 // its seats: how deep, against a third of its depth

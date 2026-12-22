@@ -112,6 +112,22 @@ pub fn rings(model: &Model, e: &Element) -> Vec<RingInfo> {
                 reshapes: true,
             }]
         }
+        // a detached soffit: its line at the eave, at its underside
+        ElementKind::Soffit(s) if s.own.is_some() => {
+            let Some(p) = s.place(model) else {
+                return vec![];
+            };
+            vec![RingInfo {
+                ring: Ring::Outline,
+                corners: p.trace[..s.points()]
+                    .iter()
+                    .map(|q| q.extend(p.bottom))
+                    .collect(),
+                closed: p.closed,
+                normal: DVec3::Z,
+                reshapes: true,
+            }]
+        }
         // extrusions and voids, terrain and hard landscape: at their top
         ElementKind::Part(p) => match &p.form {
             Form::Extrusion {
@@ -403,6 +419,10 @@ fn set_corner(e: &mut Element, ring: Ring, i: usize, p: DVec2) -> Result<(), Str
         *c = p.extend(c.z);
         return Ok(());
     }
+    if let ElementKind::Soffit(s) = &mut e.kind {
+        s.set_point(i, p);
+        return Ok(());
+    }
     if let ElementKind::Part(part) = &e.kind {
         if let Some(pl) = sweep_plane(part) {
             // a path on a face stays on that face
@@ -509,6 +529,7 @@ fn insert(e: &mut Element, ring: Ring, i: usize, p: DVec2) {
                 sk.kinds.insert(i + 1, Default::default());
             }
         }
+        (ElementKind::Soffit(s), Ring::Outline) => s.insert_point(i, p),
         (ElementKind::Railing(r), Ring::Outline) => {
             let n = r.path.len();
             let z = match (r.path.get(i), r.path.get((i + 1).min(n.saturating_sub(1)))) {
@@ -566,6 +587,7 @@ fn remove(e: &mut Element, ring: Ring, i: usize) {
             let count = sk.segment_count();
             sk.kinds.truncate(count);
         }
+        (ElementKind::Soffit(s), Ring::Outline) => s.remove_point(i),
         (ElementKind::Railing(r), Ring::Outline) => {
             if i < r.path.len() {
                 r.path.remove(i);
@@ -769,6 +791,9 @@ fn shape_problem(e: &Element, disc: bool) -> Option<String> {
         ElementKind::Roof(r) => (r.boundary.clone(), true, r.holes.clone()),
         ElementKind::Shaft(s) => (s.boundary.clone(), true, vec![]),
         ElementKind::Dormer(d) => (d.own.clone()?, true, vec![]),
+        ElementKind::Soffit(s) if s.own.is_some() => {
+            (s.trace[..s.points()].to_vec(), s.is_closed(), vec![])
+        }
         ElementKind::Railing(r) if r.stair.is_none() => {
             (r.path.iter().map(|p| p.truncate()).collect(), false, vec![])
         }
@@ -1009,7 +1034,7 @@ pub fn panel_hint(kind: &ElementKind) -> &'static str {
         ElementKind::Detail(_) => {
             "Click a point and press Delete to remove it; drag points to move them, a ◇ to add one. In this view only."
         }
-        ElementKind::Sketch(_) | ElementKind::Railing(_) => {
+        ElementKind::Sketch(_) | ElementKind::Railing(_) | ElementKind::Soffit(_) => {
             "Click a corner and press Delete to remove it; drag corners to move them, a ◇ to add one. Right-click for more."
         }
         ElementKind::Wall(w) if w.assembly.is_some() => {

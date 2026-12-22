@@ -2037,6 +2037,7 @@ mod tests {
                 mark: None,
                 marks: Vec::new(),
                 turn45: None,
+                fits: vec![],
             }),
         );
         assert!(notes(doc.model(), id).is_empty());
@@ -2091,6 +2092,7 @@ mod tests {
                     mark: None,
                     marks: Vec::new(),
                     turn45: None,
+                    fits: vec![],
                 }),
             ));
         }
@@ -2291,6 +2293,7 @@ mod tests {
                     mark: None,
                     marks: Vec::new(),
                     turn45: None,
+                    fits: vec![],
                 }),
             ));
         }
@@ -2448,6 +2451,7 @@ mod tests {
                 mark: None,
                 marks: Vec::new(),
                 turn45: None,
+                fits: vec![],
             }),
         );
         let mut fan = creabim_core::mep::Valve::new(duct.id, 0.5, "ventilator");

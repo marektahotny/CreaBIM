@@ -410,6 +410,9 @@ pub fn transformed(model: &Model, e: &Element, t: &Xform) -> Option<Element> {
                 let (at, _, _) = crate::flashing::downpipe_place(model, d)?;
                 let g = crate::flashing::gutter_of(model, d.gutter)?;
                 d.at = g.station_on_axis(model, t.point2(at));
+                for o in d.route.iter_mut().flatten() {
+                    o.by = t.point2(o.by) - t.point2(DVec2::ZERO);
+                }
             }
             // on its wall or chimney: it goes with that
             crate::flashing::FlashingItem::Capping(_)
@@ -420,6 +423,9 @@ pub fn transformed(model: &Model, e: &Element, t: &Xform) -> Option<Element> {
         ElementKind::Soffit(so) => {
             for p in &mut so.trace {
                 *p = t.point2(*p);
+            }
+            for c in so.own.iter_mut().flat_map(|o| &mut o.corners) {
+                (c.inner, c.core) = (t.point2(c.inner), t.point2(c.core));
             }
         }
         // a roof window slides on its roof
@@ -769,7 +775,10 @@ pub fn pivot(model: &Model, id: ElementId) -> Option<DVec3> {
             w.at.extend(z)
         }
         ElementKind::Soffit(s) => {
-            let z = crate::soffit::trusses_bottom(model, s.roof).unwrap_or(0.0);
+            let z = match &s.own {
+                Some(o) => crate::members::elevation(model, s.level) + o.bottom,
+                None => crate::soffit::trusses_bottom(model, s.roof).unwrap_or(0.0),
+            };
             (s.trace.iter().copied().sum::<DVec2>() / s.trace.len().max(1) as f64).extend(z)
         }
         ElementKind::Flashing(f) => match &f.item {

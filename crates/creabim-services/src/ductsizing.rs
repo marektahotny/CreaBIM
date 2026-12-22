@@ -1014,6 +1014,7 @@ mod tests {
             mark: None,
             marks: Vec::new(),
             turn45: None,
+            fits: vec![],
         };
         // an L: 2 m, a 90° bend, 1 m to a diffuser of 100 m³/h; a fire
         // damper on the first leg
@@ -1094,6 +1095,7 @@ mod tests {
             mark: None,
             marks: Vec::new(),
             turn45: None,
+            fits: vec![],
         };
         let z = 2.7;
         // a Ø200 main, on straight in Ø160 to 100 m³/h and then Ø125 to

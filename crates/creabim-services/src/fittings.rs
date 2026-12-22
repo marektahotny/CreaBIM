@@ -7,40 +7,11 @@
 //! pipe that is bent rather than fitted takes no elbow.
 
 use crate::pipe_types::{self, Fitting as CatalogueFitting, Medium, PipeType};
-use creabim_core::mep::{Pipe, SystemKind};
+pub use creabim_core::mep::FittingKind;
+use creabim_core::mep::{OwnFitting, Pipe, SystemKind};
 use creabim_core::{ElementId, ElementKind, Model};
 use glam::DVec3;
 use std::collections::BTreeMap;
-
-/// What kind of fitting a node is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum FittingKind {
-    Elbow,
-    Tee,
-    /// A tee in drainage, at 45° or 87°.
-    Branch,
-    Cross,
-    Reducer,
-    /// From one material to another.
-    Transition,
-    /// Closing a drain pipe's free upper end (George 2026-12-09).
-    Plug,
-}
-
-impl FittingKind {
-    /// Its name in Slovak, as schedules name it.
-    pub fn label(self) -> &'static str {
-        match self {
-            FittingKind::Elbow => "Koleno",
-            FittingKind::Tee => "T-kus",
-            FittingKind::Branch => "Odbočka",
-            FittingKind::Cross => "Kríž",
-            FittingKind::Reducer => "Redukcia",
-            FittingKind::Transition => "Prechod",
-            FittingKind::Plug => "Zátka",
-        }
-    }
-}
 
 /// A fitting where pipes meet.
 #[derive(Clone, Debug, PartialEq)]
@@ -247,6 +218,24 @@ pub fn derive(model: &Model) -> Vec<Fitting> {
             continue;
         }
         if list.len() < 2 {
+            continue;
+        }
+        // chosen by hand
+        if let Some((x, parts)) = own_parts(model, pos, &list) {
+            for f in parts {
+                out.push(Fitting {
+                    kind: f.kind,
+                    pos,
+                    level: x.pipe.level,
+                    system: x.pipe.system.clone(),
+                    pipe_type: x.pipe.pipe_type.clone(),
+                    d: f.d.clone(),
+                    angle: f.angle,
+                    pipes: list.iter().map(|x| x.id).collect(),
+                    label: f.label.clone(),
+                    code: f.code.clone(),
+                });
+            }
             continue;
         }
         // the largest pipe names the fitting
@@ -564,6 +553,153 @@ pub fn derive(model: &Model) -> Vec<Fitting> {
                 format!("Kríž {material} {}", szn(d[0])),
                 None,
             ),
+        }
+    }
+    out
+}
+
+/// The fittings chosen by hand where the pipes of `list` meet at `pos`,
+/// and the pipe they are kept with.
+fn own_parts<'a, 'b>(
+    model: &Model,
+    pos: DVec3,
+    list: &'b [End<'a>],
+) -> Option<(&'b End<'a>, &'a [OwnFitting])> {
+    list.iter().find_map(|x| {
+        let fits = x.pipe.fits.iter().find(|f| {
+            let (a, b) = ends(model, x.pipe);
+            key(if f.end { b } else { a }) == key(pos)
+        })?;
+        Some((x, fits.parts.as_slice()))
+    })
+}
+
+/// Fittings chosen by hand as a drain's plan marks them, each on the arm
+/// the program would put its kind (`auto`), else on the smaller pipe.
+fn own_drain_parts(
+    list: &[End],
+    out: usize,
+    own: &[OwnFitting],
+    auto: &[DrainPart],
+) -> Vec<DrainPart> {
+    let small = (0..list.len())
+        .filter(|i| *i != out)
+        .min_by(|a, b| list[*a].pipe.outer_mm.total_cmp(&list[*b].pipe.outer_mm));
+    own.iter()
+        .map(|f| {
+            let (d1, d2) = (f.d.first().copied(), f.d.get(1).copied());
+            let mark = match (f.kind, d1, d2, f.angle) {
+                (FittingKind::Reducer, Some(a), Some(b), _) => format!("R{}/{}", sk(b), sk(a)),
+                (FittingKind::Branch | FittingKind::Tee, Some(a), b, _) => {
+                    format!("O{}/{}", sk(a), sk(b.unwrap_or(a)))
+                }
+                (FittingKind::Elbow, _, _, Some(a)) => format!("{}°", sk(a)),
+                _ => String::new(),
+            };
+            DrainPart {
+                kind: f.kind,
+                arm: match f.kind {
+                    FittingKind::Branch | FittingKind::Tee | FittingKind::Cross => None,
+                    k => auto.iter().find(|p| p.kind == k).map_or(small, |p| p.arm),
+                },
+                mark,
+                label: f.label.clone(),
+                code: f.code.clone(),
+                d: f.d.clone(),
+                angle: f.angle,
+            }
+        })
+        .collect()
+}
+
+/// The fittings at an end of pipe `id`, chosen by hand or found.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Joint {
+    pub parts: Vec<OwnFitting>,
+    /// Chosen by hand: the pipe they are kept with, and which end of it.
+    pub own: Option<(ElementId, bool)>,
+}
+
+/// What is at the start (`end` false) or end of pipe `id`; none where no
+/// pipe meets it.
+pub fn joint(model: &Model, id: ElementId, end: bool) -> Option<Joint> {
+    let ElementKind::Pipe(p) = &model.get(id)?.kind else {
+        return None;
+    };
+    let (a, b) = ends(model, p);
+    let at = key(if end { b } else { a });
+    let nodes = nodes(model);
+    let (pos, list) = nodes.get(&at).filter(|n| n.1.len() > 1)?;
+    if let Some((x, parts)) = own_parts(model, *pos, list) {
+        let (a, _) = ends(model, x.pipe);
+        return Some(Joint {
+            parts: parts.to_vec(),
+            own: Some((x.id, key(a) != at)),
+        });
+    }
+    let parts = derive(model)
+        .into_iter()
+        .filter(|f| key(f.pos) == at)
+        .map(|f| OwnFitting {
+            kind: f.kind,
+            label: f.label,
+            code: f.code,
+            d: f.d,
+            angle: f.angle,
+        })
+        .collect();
+    Some(Joint { parts, own: None })
+}
+
+/// The fittings the makers of the pipes meeting at an end of pipe `id`
+/// have for their sizes, to choose from.
+pub fn choices(model: &Model, id: ElementId, end: bool) -> Vec<OwnFitting> {
+    let Some(ElementKind::Pipe(p)) = model.get(id).map(|e| &e.kind) else {
+        return vec![];
+    };
+    let (a, b) = ends(model, p);
+    let nodes = nodes(model);
+    let Some((_, list)) = nodes.get(&key(if end { b } else { a })) else {
+        return vec![];
+    };
+    let sizes: Vec<f64> = list.iter().map(|x| x.pipe.outer_mm).collect();
+    let fits = |d: f64| sizes.iter().any(|s| (s - d).abs() < 0.6);
+    let mut types: Vec<&PipeType> = vec![];
+    for x in list {
+        if let Some(t) = pipe_types::by_id(&x.pipe.pipe_type) {
+            if types.iter().all(|u| u.id != t.id) {
+                types.push(t);
+            }
+        }
+    }
+    let mut out: Vec<OwnFitting> = vec![];
+    for f in types.iter().flat_map(|t| &t.fittings) {
+        if !fits(f.d1) && !f.d2.is_some_and(fits) {
+            continue;
+        }
+        let kind = match f.kind.as_str() {
+            "Elbow" => FittingKind::Elbow,
+            "Tee" if list.iter().any(|x| is_drain(x.pipe.kind())) => FittingKind::Branch,
+            "Tee" => FittingKind::Tee,
+            "Reducer" => FittingKind::Reducer,
+            _ => FittingKind::Transition,
+        };
+        let mut size = sk(f.d1);
+        if let Some(d2) = f.d2.filter(|d| (d - f.d1).abs() > 0.1) {
+            size += &format!("/{}", sk(d2));
+        }
+        if let Some(t) = &f.thread {
+            size += &format!("×{t}");
+        }
+        let one = OwnFitting {
+            kind,
+            label: format!("{} d{size}", f.name),
+            code: f.code.clone(),
+            d: std::iter::once(f.d1).chain(f.d2).collect(),
+            angle: f.angle,
+        };
+        if !out.contains(&one) {
+            out.push(one);
         }
     }
     out
@@ -1789,7 +1925,10 @@ pub fn drain_nodes_over(model: &Model, min: f64) -> Vec<DrainNode> {
             continue;
         }
         let o = out_arm(&list);
-        let parts = drain_parts(&list, o);
+        let mut parts = drain_parts(&list, o);
+        if let Some((_, own)) = own_parts(model, pos, &list) {
+            parts = own_drain_parts(&list, o, own, &parts);
+        }
         if parts.is_empty() {
             continue;
         }
@@ -2498,6 +2637,7 @@ mod tests {
                     mark: None,
                     marks: Vec::new(),
                     turn45: None,
+                    fits: vec![],
                 }),
             ));
         }
@@ -2671,6 +2811,61 @@ mod tests {
         assert_eq!(f.len(), 1);
         assert_eq!((f[0].kind, f[0].angle), (FittingKind::Branch, Some(45.0)));
         assert_eq!(f[0].pipes.len(), 3, "the main counted on both sides");
+    }
+
+    /// Fittings chosen by hand (George 2026-12-21) are what the schedule
+    /// and the drain plan have there, until they follow the pipes again.
+    #[test]
+    fn fittings_chosen_by_hand_take_the_place_of_those_found() {
+        use creabim_core::mep::OwnJoint;
+        let mut m = model(&[
+            ("K", "WAS", 100.0, [0.0, 0.0, 0.0], [2.0, 0.0, 0.0]),
+            ("K", "WAS", 100.0, [2.0, 0.0, 0.0], [2.0, 2.0, 0.0]),
+        ]);
+        let ids: Vec<ElementId> = m
+            .iter()
+            .filter(|e| matches!(e.kind, ElementKind::Pipe(_)))
+            .map(|e| e.id)
+            .collect();
+        // each pipe meets the other at one of its ends only
+        let at = |m: &Model, id| [false, true].map(|end| joint(m, id, end));
+        let found = at(&m, ids[0]).into_iter().flatten().next().unwrap();
+        assert_eq!(found.own, None);
+        assert_eq!(found.parts[0].code, "HF015350W");
+        let end = at(&m, ids[0])[1].is_some();
+        assert!(at(&m, ids[0])[usize::from(!end)].is_none());
+        // two 45° elbows instead of the 87° one, from the maker's list
+        let half = choices(&m, ids[0], end)
+            .into_iter()
+            .find(|f| f.kind == FittingKind::Elbow && f.angle == Some(45.0))
+            .unwrap();
+        assert!(!half.code.is_empty());
+        let e = m.get(ids[0]).unwrap().clone();
+        let mut own = e.clone();
+        if let ElementKind::Pipe(p) = &mut own.kind {
+            p.fits = vec![OwnJoint {
+                end,
+                parts: vec![half.clone(), half.clone()],
+            }];
+        }
+        Transaction::new("own")
+            .replace(e, own)
+            .apply(&mut m)
+            .unwrap();
+        let f = derive(&m);
+        assert_eq!(f.len(), 2, "{f:?}");
+        assert!(f.iter().all(|f| f.code == half.code));
+        let n = drain_nodes(&m);
+        assert_eq!(n[0].parts.len(), 2);
+        assert!(n[0].parts.iter().all(|p| p.mark == "45°"), "{:?}", n[0]);
+        // seen from the other pipe too
+        let seen = at(&m, ids[1]).into_iter().flatten().next().unwrap();
+        assert_eq!(seen.own, Some((ids[0], end)));
+        creabim_core::detach::rejoin(&m, &[ids[0]])
+            .unwrap()
+            .apply(&mut m)
+            .unwrap();
+        assert_eq!(derive(&m)[0].code, "HF015350W");
     }
 
     #[test]
@@ -3111,6 +3306,7 @@ mod tests {
                 mark: None,
                 marks: Vec::new(),
                 turn45: None,
+                fits: vec![],
             }),
         );
         Transaction::new("waste")

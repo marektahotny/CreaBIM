@@ -32,6 +32,7 @@ fn fire_main(doc: &mut Document) {
                 mark: None,
                 marks: Vec::new(),
                 turn45: None,
+                fits: vec![],
             }),
         )
     };

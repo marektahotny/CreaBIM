@@ -1063,6 +1063,7 @@ mod tests {
             mark: None,
             marks: Vec::new(),
             turn45: None,
+            fits: vec![],
         };
         let a = of_valve("privzdus", &p, None).unwrap();
         assert_eq!(
@@ -1122,6 +1123,7 @@ mod tests {
                     mark: None,
                     marks: Vec::new(),
                     turn45: None,
+                    fits: vec![],
                 }),
             )
         };

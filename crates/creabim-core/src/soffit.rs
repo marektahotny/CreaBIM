@@ -54,6 +54,29 @@ pub struct Soffit {
     pub thickness: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub material: Option<ElementId>,
+    /// Its own shape, once detached from the roof and its trusses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own: Option<Shape>,
+}
+
+/// A detached soffit's shape: a corner for each point of its trace.
+/// Heights are above its level.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Shape {
+    pub corners: Vec<Corner>,
+    /// The underside of the trusses it hung under, its flat part's top.
+    pub bottom: f64,
+}
+
+/// The soffit across its overhang at one point of its trace.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Corner {
+    /// Where its flat part ends in at the wall's outer face, in plan.
+    pub inner: DVec2,
+    /// Where its load-bearing layers end, in the wall's insulation.
+    pub core: DVec2,
+    /// The top of its fascia: at its outer face and at its inner one.
+    pub top: [f64; 2],
 }
 
 fn default_thickness() -> f64 {
@@ -93,6 +116,53 @@ pub struct Place {
     pub bottom: f64,
     /// The whole build-up's thickness, m.
     pub total: f64,
+    /// A detached one's corners, their heights absolute.
+    pub own: Option<Vec<Corner>>,
+}
+
+impl Place {
+    /// The inner edge of its flat part, point by point: at the wall's
+    /// outer face, or for its load-bearing layers (`core`) at the wall's
+    /// core.
+    pub fn inner(&self, core: bool) -> Vec<DVec2> {
+        match &self.own {
+            Some(c) => c
+                .iter()
+                .map(|c| if core { c.core } else { c.inner })
+                .collect(),
+            None if core => self.inset(|k| self.core_depth[k]),
+            None => self.inset(|k| self.depth[k]),
+        }
+    }
+
+    /// Its trace moved in from the eave by `by(k)` on stretch `k`.
+    pub fn inset(&self, by: impl Fn(usize) -> f64) -> Vec<DVec2> {
+        inset_line(&self.trace, &self.outward, self.closed, by)
+    }
+
+    /// How high its fascia reaches `inn` in from its outer face, at each
+    /// point of its trace, absolute: to the underside of the roof.
+    pub fn fascia_top(&self, model: &Model, s: &Soffit, inn: f64) -> Vec<f64> {
+        if let Some(c) = &self.own {
+            let t = if self.total > 1e-9 {
+                inn / self.total
+            } else {
+                0.0
+            };
+            return c
+                .iter()
+                .map(|c| c.top[0] + (c.top[1] - c.top[0]) * t)
+                .collect();
+        }
+        let Some(r) = s.roof_of(model) else {
+            return vec![self.bottom; self.trace.len()];
+        };
+        let base = r.base(model);
+        self.inset(|_| inn)
+            .into_iter()
+            .map(|q| base + r.underside_at(q))
+            .collect()
+    }
 }
 
 impl Soffit {
@@ -104,6 +174,7 @@ impl Soffit {
             assembly: None,
             thickness: DEFAULT_THICKNESS,
             material: None,
+            own: None,
         }
     }
 
@@ -113,6 +184,17 @@ impl Soffit {
         }
         if !(self.thickness.is_finite() && self.thickness > 0.0) {
             return Err("soffit thickness must be positive".into());
+        }
+        if let Some(o) = &self.own {
+            let finite = |c: &Corner| {
+                c.inner.is_finite() && c.core.is_finite() && c.top.iter().all(|z| z.is_finite())
+            };
+            if o.corners.len() != self.trace.len()
+                || !o.bottom.is_finite()
+                || !o.corners.iter().all(finite)
+            {
+                return Err("a soffit's own shape needs a corner for each point".into());
+            }
         }
         Ok(())
     }
@@ -170,6 +252,23 @@ impl Soffit {
 
     /// Each stretch's unit normal out of the roof.
     pub fn outward(&self, model: &Model) -> Vec<DVec2> {
+        if let Some(o) = &self.own {
+            // away from its inner edge
+            return self
+                .trace
+                .windows(2)
+                .zip(o.corners.windows(2))
+                .map(|(w, c)| {
+                    let right = -(w[1] - w[0]).normalize_or_zero().perp();
+                    let inn = (c[0].inner + c[1].inner - w[0] - w[1]) / 2.0;
+                    if right.dot(inn) > 0.0 {
+                        -right
+                    } else {
+                        right
+                    }
+                })
+                .collect();
+        }
         let eaves = self.roof_of(model).map(|r| r.eave_outline());
         self.trace
             .windows(2)
@@ -187,6 +286,27 @@ impl Soffit {
     /// Where it hangs: the trusses' underside, each stretch's depth to
     /// the wall. None without the roof.
     pub fn place(&self, model: &Model) -> Option<Place> {
+        if let Some(o) = &self.own {
+            let z = crate::members::elevation(model, self.level);
+            return Some(Place {
+                trace: self.trace.clone(),
+                closed: self.is_closed(),
+                outward: self.outward(model),
+                depth: vec![],
+                core_depth: vec![],
+                bottom: z + o.bottom,
+                total: self.total(model),
+                own: Some(
+                    o.corners
+                        .iter()
+                        .map(|c| Corner {
+                            top: c.top.map(|t| t + z),
+                            ..*c
+                        })
+                        .collect(),
+                ),
+            });
+        }
         let r = self.roof_of(model)?;
         if self.trace.len() < 2 {
             return None;
@@ -262,13 +382,150 @@ impl Soffit {
             core_depth,
             bottom,
             total,
+            own: None,
         })
     }
 
-    /// The trace moved in from the eave by `by(k)` on stretch `k`: each
-    /// corner where the moved stretches meet.
-    pub fn inset(&self, p: &Place, by: impl Fn(usize) -> f64) -> Vec<DVec2> {
-        inset_line(&p.trace, &p.outward, p.closed, by)
+    /// Given a shape of its own, the one it has now.
+    pub fn free(&mut self, model: &Model) -> Result<(), String> {
+        const NONE: &str = "The soffit has no shape to keep";
+        if self.own.is_some() {
+            return Ok(());
+        }
+        let p = self.place(model).ok_or(NONE)?;
+        let z = crate::members::elevation(model, self.level);
+        let (out, inn) = (
+            p.fascia_top(model, self, 0.0),
+            p.fascia_top(model, self, p.total),
+        );
+        let corners: Vec<Corner> = p
+            .inner(false)
+            .into_iter()
+            .zip(p.inner(true))
+            .zip(out.into_iter().zip(inn))
+            .map(|((inner, core), (a, b))| Corner {
+                inner,
+                core,
+                top: [a - z, b - z],
+            })
+            .collect();
+        self.own = Some(Shape {
+            corners,
+            bottom: p.bottom - z,
+        });
+        Ok(())
+    }
+
+    /// Under the roof's overhang again, along its own line.
+    pub fn follow(&mut self, model: &Model) -> Result<(), String> {
+        if self.roof_of(model).is_none() {
+            return Err("The roof it followed is gone".into());
+        }
+        self.own = None;
+        self.place(model)
+            .map(|_| ())
+            .ok_or_else(|| "The roof has no trusses for it any more".into())
+    }
+
+    /// The points of its trace to edit: a closed one's last is its first.
+    pub fn points(&self) -> usize {
+        self.trace.len() - usize::from(self.is_closed())
+    }
+
+    /// Change point `i` of its trace (and a closed one's last with its
+    /// first), and its corner there.
+    fn edit(&mut self, i: usize, f: impl Fn(&mut DVec2, &mut Corner)) {
+        let closed = self.is_closed();
+        let last = self.trace.len() - 1;
+        let Some(o) = &mut self.own else { return };
+        let both = [Some(i), (closed && i == 0).then_some(last)];
+        for k in both.into_iter().flatten() {
+            if let (Some(p), Some(c)) = (self.trace.get_mut(k), o.corners.get_mut(k)) {
+                f(p, c);
+            }
+        }
+    }
+
+    /// Point `i` of a detached one's trace put at `p`; its inner edge
+    /// stays.
+    pub fn set_point(&mut self, i: usize, p: DVec2) {
+        self.edit(i, |q, _| *q = p);
+    }
+
+    /// A point `p` of its own on stretch `i`.
+    pub fn insert_point(&mut self, i: usize, p: DVec2) {
+        let (Some(a), Some(b)) = (self.trace.get(i), self.trace.get(i + 1)) else {
+            return;
+        };
+        let t = ((p - *a).dot(*b - *a) / (*b - *a).length_squared().max(1e-12)).clamp(0.0, 1.0);
+        let Some(o) = &mut self.own else { return };
+        let (c, d) = (o.corners[i], o.corners[i + 1]);
+        let mid = |x: f64, y: f64| x + (y - x) * t;
+        o.corners.insert(
+            i + 1,
+            Corner {
+                inner: c.inner.lerp(d.inner, t),
+                core: c.core.lerp(d.core, t),
+                top: [mid(c.top[0], d.top[0]), mid(c.top[1], d.top[1])],
+            },
+        );
+        self.trace.insert(i + 1, p);
+    }
+
+    /// Point `i` of its trace taken away.
+    pub fn remove_point(&mut self, i: usize) {
+        let closed = self.is_closed();
+        let least = if closed { 4 } else { 2 };
+        let Some(o) = &mut self.own else { return };
+        if self.trace.len() <= least || i >= self.trace.len() {
+            return;
+        }
+        self.trace.remove(i);
+        o.corners.remove(i);
+        if closed && i == 0 {
+            // the next point is where it begins and ends now
+            let last = self.trace.len() - 1;
+            self.trace[last] = self.trace[0];
+            o.corners[last] = o.corners[0];
+        }
+    }
+
+    /// A detached one's grips after its trace's points: its inner edge's
+    /// points, its fascia's tops, and its underside.
+    pub fn grips(&self, model: &Model) -> Vec<crate::members::Grip> {
+        use crate::members::{Grip, GripMove};
+        let Some(p) = self.place(model) else {
+            return vec![];
+        };
+        let Some(own) = &p.own else { return vec![] };
+        let n = self.points();
+        let at = |at, how| Grip { at, how };
+        let mut out: Vec<Grip> = vec![];
+        out.extend((0..n).map(|i| at(p.trace[i].extend(p.bottom), GripMove::Flat)));
+        out.extend((0..n).map(|i| at(own[i].inner.extend(p.bottom), GripMove::Flat)));
+        out.extend((0..n).map(|i| at(p.trace[i].extend(own[i].top[0]), GripMove::Vertical)));
+        let mid = (p.trace[0] + p.trace[1] + own[0].inner + own[1].inner) / 4.0;
+        out.push(at(mid.extend(p.bottom - p.total), GripMove::Vertical));
+        out
+    }
+
+    /// Grip `i` of [`Self::grips`] dragged by `by`.
+    pub fn drag(&mut self, i: usize, by: glam::DVec3) {
+        let n = self.points();
+        let side = by.truncate();
+        match i / n {
+            0 => self.edit(i, |p, _| *p += side),
+            1 => self.edit(i - n, |_, c| {
+                c.inner += side;
+                c.core += side;
+            }),
+            2 => self.edit(i - 2 * n, |_, c| c.top.iter_mut().for_each(|t| *t += by.z)),
+            _ => {
+                if let Some(o) = &mut self.own {
+                    o.bottom += by.z;
+                }
+            }
+        }
     }
 }
 
@@ -464,19 +721,16 @@ pub fn takeoff(model: &Model, s: &Soffit) -> Size {
     let Some(p) = s.place(model) else {
         return Size::default();
     };
-    let Some(r) = s.roof_of(model) else {
-        return Size::default();
-    };
-    let base = r.base(model);
-    let inner = s.inset(&p, |k| p.depth[k]);
+    let top = p.fascia_top(model, s, 0.0);
+    let inner = p.inner(false);
     let mut out = Size::default();
     for k in 0..p.trace.len() - 1 {
         let (a, b) = (p.trace[k], p.trace[k + 1]);
         let (c, d) = (inner[k + 1], inner[k]);
         out.length += a.distance(b);
         out.area += crate::polygon::signed_area2(&[a, b, c, d]).abs() / 2.0;
-        let high = |q: DVec2| base + r.underside_at(q) - (p.bottom - p.total);
-        out.area += a.distance(b) * (high(a) + high(b)).max(0.0) / 2.0;
+        let high = |k: usize| top[k] - (p.bottom - p.total);
+        out.area += a.distance(b) * (high(k) + high(k + 1)).max(0.0) / 2.0;
     }
     out
 }
@@ -535,7 +789,7 @@ pub fn settle(model: &Model, tx: &Transaction) -> Transaction {
             crate::Op::Remove(e) => {
                 any |= touches(&e.kind);
                 if let ElementKind::Soffit(s) = &e.kind {
-                    if model.get(e.id).is_none() {
+                    if s.own.is_none() && model.get(e.id).is_none() {
                         gone.push(s.clone());
                     }
                 }
@@ -544,7 +798,10 @@ pub fn settle(model: &Model, tx: &Transaction) -> Transaction {
                 any |= touches(&after.kind) || touches(&before.kind);
                 // where its trace was before, the trusses go back out
                 if let ElementKind::Soffit(s) = &before.kind {
-                    gone.push(s.clone());
+                    let freed = of(after).is_some_and(|s| s.own.is_some());
+                    if s.own.is_none() && !freed {
+                        gone.push(s.clone());
+                    }
                 }
             }
         }
@@ -557,6 +814,8 @@ pub fn settle(model: &Model, tx: &Transaction) -> Transaction {
     for (s, by) in model
         .iter()
         .filter_map(|e| of(e).map(|s| (s.clone(), s.total(model))))
+        // a detached one leaves the trusses as they are
+        .filter(|(s, _)| s.own.is_none())
         .chain(gone.into_iter().map(|s| (s, 0.0)))
     {
         let n = s.outward(model);
@@ -571,7 +830,8 @@ pub fn settle(model: &Model, tx: &Transaction) -> Transaction {
         let ElementKind::Beam(b) = &e.kind else {
             continue;
         };
-        if !crate::truss::is_truss(e) {
+        // one whose members were set by hand stays as it is
+        if crate::truss::of(e).is_none_or(|t| t.own.is_some()) {
             continue;
         }
         let mut nb = b.clone();

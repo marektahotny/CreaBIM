@@ -10933,6 +10933,7 @@ crate::props::row(ui, "File names", |ui| {
         }
         self.bond_rows(ui, &e);
         self.free_rows(ui, &e);
+        self.pipe_fittings(ui, &e);
         // a free form's shape is its body's: the sizes it had are only shown
         crate::props::lock_sizes(e.free.is_some());
         if self.prop_header(ui, "element", section, true, None) {
@@ -13761,7 +13762,10 @@ crate::props::row(ui, "File names", |ui| {
                     {
                         label = "Soffit assembly";
                     }
-                    crate::soffitui::fields(ui, self.doc.model(), so);
+                    let l = crate::soffitui::fields(ui, self.doc.model(), so);
+                    if !l.is_empty() {
+                        label = l;
+                    }
                 }
                 ElementKind::RoofWindow(w) => {
                     let l = crate::roofwindowui::fields(ui, self.doc.model(), w);

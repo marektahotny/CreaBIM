@@ -2538,7 +2538,9 @@ pub fn validate(kind: &ElementKind) -> Result<(), String> {
             positive(b.width, "beam width")?;
             positive(b.depth, "beam depth")?;
             finite(b.top_offset, "beam top offset")?;
-            positive(b.length(), "beam length")
+            positive(b.length(), "beam length")?;
+            let truss = b.framing.as_ref().and_then(|f| f.truss.as_ref());
+            truss.map_or(Ok(()), |t| t.validate())
         }
         ElementKind::Roof(r) => {
             positive(r.thickness, "roof thickness")?;
@@ -2845,6 +2847,10 @@ pub enum GripMove {
     Vertical,
     /// Along a direction in plan.
     Along(DVec2),
+    /// Across the plan, and in sections and elevations up and down too.
+    Space,
+    /// In the upright plane along a direction in plan.
+    Upright(DVec2),
 }
 
 /// A drag handle on a member.
@@ -2877,11 +2883,18 @@ pub fn grips(model: &Model, e: &Element) -> Vec<Grip> {
         }
         ElementKind::Beam(b) => {
             let z = b.top(model);
-            vec![
+            let mut out = vec![
                 flat(b.start.extend(z)),
                 flat(b.end.extend(z)),
                 up(((b.start + b.end) / 2.0).extend(z - b.depth)),
-            ]
+            ];
+            let dir = (b.end - b.start).normalize_or_zero();
+            let nodes = crate::truss::of(e).map(|t| t.nodes()).unwrap_or_default();
+            out.extend(nodes.iter().map(|p| Grip {
+                at: (b.start + dir * p.x).extend(z - b.depth + p.y),
+                how: GripMove::Upright(dir),
+            }));
+            out
         }
         ElementKind::Roof(r) => {
             let z = r.base(model);
@@ -2931,6 +2944,16 @@ pub fn grips(model: &Model, e: &Element) -> Vec<Grip> {
             .collect(),
         // a roof window: its middle across the plan, its edges along or
         // across the slope (the series' sizes)
+        ElementKind::Soffit(s) => s.grips(model),
+        ElementKind::Flashing(_) => crate::downroute::downpipe(e)
+            .map(|d| crate::downroute::grips(model, d))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|at| Grip {
+                at,
+                how: GripMove::Space,
+            })
+            .collect(),
         ElementKind::RoofWindow(w) => crate::roofwindow::grips(model, w)
             .into_iter()
             .map(|(at, d)| Grip {
@@ -3134,11 +3157,26 @@ pub fn drag_grip(
                 }
             }
         },
-        ElementKind::Beam(b) => match i {
-            0 => b.start = now.truncate(),
-            1 => b.end = now.truncate(),
-            _ => b.depth = round(b.depth - d.z, step / 5.0).max(0.05),
-        },
+        ElementKind::Beam(b) => {
+            let was = b.clone();
+            match i {
+                0 => b.start = now.truncate(),
+                1 => b.end = now.truncate(),
+                2 => b.depth = round(b.depth - d.z, step / 5.0).max(0.05),
+                // a node of a truss's members set by hand
+                _ => {
+                    let along = d.truncate().dot((b.end - b.start).normalize_or_zero());
+                    if let Some(t) = b.framing.as_mut().and_then(|f| f.truss.as_mut()) {
+                        let at = *t.nodes().get(i - 3).ok_or("no such handle")?;
+                        let by = DVec2::new(round(along, step), round(d.z, step));
+                        t.move_node(i - 3, at + by);
+                    }
+                }
+            }
+            if i < 3 {
+                crate::truss::hold_members(&was, b);
+            }
+        }
         ElementKind::Pipe(p) => {
             let to = now.truncate();
             if p.start.truncate().distance(p.end.truncate()) < 1e-6 {
@@ -3207,6 +3245,16 @@ pub fn drag_grip(
             }
         },
         ElementKind::Footing(f) => drag_footing(model, f, i, d, now, step)?,
+        ElementKind::Soffit(s) => {
+            let by = DVec3::new(round(d.x, step), round(d.y, step), round(d.z, step));
+            s.drag(i, by);
+        }
+        ElementKind::Flashing(f) => {
+            if let crate::flashing::FlashingItem::Downpipe(p) = &mut f.item {
+                let by = DVec3::new(round(d.x, step), round(d.y, step), round(d.z, step));
+                crate::downroute::drag(model, p, i, by);
+            }
+        }
         ElementKind::RoofWindow(w) => crate::roofwindow::drag(model, w, i, now.truncate())?,
         ElementKind::Dormer(dm) => crate::dormer::drag(model, dm, i, now.truncate(), d, step)?,
         ElementKind::Railing(r) => {

@@ -476,6 +476,10 @@ pub fn hand_report(model: &Model, found: &[HandEdited]) -> Vec<String> {
     found
         .iter()
         .map(|h| match h.from {
+            Some(from) if from == h.id => format!(
+                "{} is edited by hand: its fittings or members were chosen",
+                name(h.id)
+            ),
             Some(from) => format!(
                 "{} is edited by hand: detached from {}",
                 name(h.id),
@@ -490,6 +494,31 @@ pub fn hand_report(model: &Model, found: &[HandEdited]) -> Vec<String> {
                     lacks.join(", ")
                 )
             }
+        })
+        .collect()
+}
+
+/// The downpipes that run through the building (George 2026-12-21), a
+/// line each: what they meet first and at what height.
+pub fn downpipe_report(
+    model: &Model,
+    found: &[(crate::ElementId, Vec<crate::downroute::Hit>)],
+) -> Vec<String> {
+    let name = |id| model.get(id).map_or("?", |e| e.name.as_str());
+    found
+        .iter()
+        .filter_map(|(id, hits)| {
+            let h = hits.first()?;
+            let more = match hits.len() - 1 {
+                0 => String::new(),
+                n => format!(" and {n} more"),
+            };
+            Some(format!(
+                "{} runs through {} at {:+.2} m{more}",
+                name(*id),
+                name(h.id),
+                h.at.z
+            ))
         })
         .collect()
 }

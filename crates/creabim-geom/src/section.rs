@@ -2442,10 +2442,34 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
             for f in &feet {
                 match crate::rainplan::role(model, &storeys, *level, v.graphics.range.from_above, f)
                 {
-                    Some(crate::rainplan::Role::Roof) => rain_items.extend(
-                        crate::rainplan::roof_items(f, &written, &v.label_moves, rgb, mm),
-                    ),
+                    Some(crate::rainplan::Role::Roof) => {
+                        let (f, steps) = f.from_above();
+                        rain_items.extend(crate::rainplan::roof_items(
+                            &f,
+                            &written,
+                            &v.label_moves,
+                            rgb,
+                            mm,
+                        ));
+                        rain_items.extend(crate::rainplan::step_items(&f, &steps, rgb));
+                    }
                     Some(role) => {
+                        // one going its own way stands elsewhere in each
+                        // storey
+                        let (f, steps) = if f.way.is_empty() {
+                            (f.clone(), vec![])
+                        } else {
+                            let lo = creabim_core::members::elevation(model, *level);
+                            let hi = storeys
+                                .levels()
+                                .iter()
+                                .map(|s| s.1)
+                                .filter(|z| *z > lo + 1e-6)
+                                .fold(f64::MAX, f64::min);
+                            f.in_storey(lo, hi)
+                        };
+                        rain_items.extend(crate::rainplan::step_items(&f, &steps, rgb));
+                        let f = &f;
                         // the ways the rainwater pipes leave its foot
                         let along: Vec<DVec2> = pipes
                             .iter()

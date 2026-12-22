@@ -1443,6 +1443,7 @@ mod tests {
                     mark: None,
                     marks: Vec::new(),
                     turn45: None,
+                    fits: vec![],
                 }),
             )
         };
@@ -1537,6 +1538,7 @@ mod tests {
                     mark: None,
                     marks: Vec::new(),
                     turn45: None,
+                    fits: vec![],
                 }),
             )
         };
@@ -1638,6 +1640,7 @@ mod tests {
                     mark: None,
                     marks: Vec::new(),
                     turn45: None,
+                    fits: vec![],
                 }),
             )
         };
@@ -1700,6 +1703,7 @@ mod tests {
                     mark: None,
                     marks: Vec::new(),
                     turn45: None,
+                    fits: vec![],
                 }),
             )
         };
@@ -1771,6 +1775,7 @@ mod tests {
                     mark: None,
                     marks: Vec::new(),
                     turn45: None,
+                    fits: vec![],
                 }),
             )
         };
@@ -1834,6 +1839,7 @@ mod tests {
                     mark: None,
                     marks: Vec::new(),
                     turn45: None,
+                    fits: vec![],
                 }),
             )
         };
@@ -1911,6 +1917,7 @@ mod tests {
                     mark: None,
                     marks: Vec::new(),
                     turn45: None,
+                    fits: vec![],
                 }),
             )
         };

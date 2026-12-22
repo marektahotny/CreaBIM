@@ -25,6 +25,7 @@ fn pipe(level: creabim_core::ElementId, system: &str, height_mm: Option<f64>) ->
         mark: None,
         marks: Vec::new(),
         turn45: None,
+        fits: vec![],
     }
 }
 
@@ -148,4 +149,33 @@ fn a_valve_exports_with_its_class() {
         .expect("the valve is written");
     assert!(line.contains(".CHECK."), "{line}");
     assert!(text.contains("CreaBIM_Valve"));
+}
+
+/// Fittings chosen by hand at a pipe's end go out by name and code, and
+/// come back with the pipe.
+#[test]
+fn fittings_chosen_by_hand_go_out_with_their_pipe() {
+    use creabim_core::mep::{FittingKind, OwnFitting, OwnJoint};
+    let mut m = sample_house();
+    let level = m.levels().next().unwrap().0.id;
+    let mut p = pipe(level, "SV", None);
+    let elbow = OwnFitting {
+        kind: FittingKind::Elbow,
+        label: "Koleno 45°".into(),
+        code: "E45".into(),
+        d: vec![16.0],
+        angle: Some(45.0),
+    };
+    p.fits = vec![OwnJoint {
+        end: true,
+        parts: vec![elbow.clone(), elbow],
+    }];
+    let e = Element::new("Pipe", ElementKind::Pipe(p));
+    let id = e.id;
+    Transaction::new("p").insert(e).apply(&mut m).unwrap();
+    let ifc = export_ifc4(&m, &ExportOptions::default());
+    assert!(ifc.contains("'CreaBIM_Fittings'"));
+    assert!(ifc.contains("IFCPROPERTYSINGLEVALUE('End 2',$,"));
+    let back = import_ifcx(&export_ifcx(&m)).unwrap();
+    assert_eq!(back.model.get(id), m.get(id));
 }

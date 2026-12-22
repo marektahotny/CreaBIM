@@ -78,6 +78,235 @@ pub struct Truss {
     /// over its middle.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub roof: Option<ElementId>,
+    /// Its members as set by hand, no longer laid out under the roof
+    /// (George 2026-12-21); none: laid out by the program.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub own: Option<Vec<OwnMember>>,
+}
+
+/// A member of a truss set by hand: its axis from `a` to `b`, each (m
+/// along the truss from its start, m over its bottom chord's underside),
+/// and the section of one ply, m.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OwnMember {
+    pub a: DVec2,
+    pub b: DVec2,
+    pub width: f64,
+    pub height: f64,
+    pub chord: bool,
+}
+
+impl OwnMember {
+    pub fn length(&self) -> f64 {
+        self.a.distance(self.b)
+    }
+
+    /// Its section as typed, "45/75".
+    pub fn section(&self) -> String {
+        format!("{:.0}/{:.0}", self.width * 1000.0, self.height * 1000.0)
+    }
+}
+
+/// How near a dragged node comes to another node or to a chord's face to
+/// go onto it, m.
+const NODE_SNAP: f64 = 0.04;
+
+impl Truss {
+    /// The nodes of its own members: each place an end of one or more of
+    /// them is, once.
+    pub fn nodes(&self) -> Vec<DVec2> {
+        let mut out: Vec<DVec2> = vec![];
+        for p in self.own.iter().flatten().flat_map(|m| [m.a, m.b]) {
+            if out.iter().all(|q| q.distance(p) > 1e-6) {
+                out.push(p);
+            }
+        }
+        out
+    }
+
+    /// Node `i` of [`nodes`](Self::nodes) moved to `to` with every member
+    /// ending there. A web's end goes onto a node or a chord's face near
+    /// it. Members it would leave without a length are taken away.
+    pub fn move_node(&mut self, i: usize, to: DVec2) {
+        let Some(at) = self.nodes().get(i).copied() else {
+            return;
+        };
+        let Some(own) = &mut self.own else { return };
+        let here = |p: DVec2| p.distance(at) <= 1e-6;
+        let web = own.iter().all(|m| !m.chord || (!here(m.a) && !here(m.b)));
+        let to = if web { onto(own, at, to) } else { to };
+        for m in own.iter_mut() {
+            if here(m.a) {
+                m.a = to;
+            }
+            if here(m.b) {
+                m.b = to;
+            }
+        }
+        own.retain(|m| m.length() > 0.01);
+    }
+
+    /// A web added in the middle of the longest stretch between its nodes
+    /// on the bottom chord, up to the chord over it.
+    pub fn add_member(&mut self) {
+        let web = wh(&self.web).unwrap_or((0.045, 0.075));
+        let Some(own) = &mut self.own else { return };
+        let Some(bottom) = own.iter().copied().find(|m| m.chord) else {
+            own.push(OwnMember {
+                a: DVec2::ZERO,
+                b: DVec2::new(1.0, 0.0),
+                width: web.0,
+                height: web.1,
+                chord: true,
+            });
+            return;
+        };
+        let foot = bottom.a.y.max(bottom.b.y) + bottom.height / 2.0;
+        let (lo, hi) = (bottom.a.x.min(bottom.b.x), bottom.a.x.max(bottom.b.x));
+        let mut xs = vec![lo, hi];
+        xs.extend(
+            own.iter()
+                .filter(|m| !m.chord)
+                .flat_map(|m| [m.a, m.b])
+                .filter(|p| (p.y - foot).abs() < 0.01)
+                .map(|p| p.x),
+        );
+        xs.sort_by(f64::total_cmp);
+        let x = xs
+            .windows(2)
+            .max_by(|p, q| (p[1] - p[0]).total_cmp(&(q[1] - q[0])))
+            .map_or((lo + hi) / 2.0, |w| (w[0] + w[1]) / 2.0);
+        let top = own
+            .iter()
+            .filter(|m| m.chord)
+            .filter_map(|m| face_at(m, x))
+            .filter(|y| *y > foot + 0.05)
+            .fold(foot + 0.5, f64::max);
+        own.push(OwnMember {
+            a: DVec2::new(x, foot),
+            b: DVec2::new(x, top),
+            width: web.0,
+            height: web.1,
+            chord: false,
+        });
+    }
+
+    /// The members set by hand take the sections typed for the whole
+    /// truss where they had the ones before: `now` and `was` are each the
+    /// bottom chord's, the top chord's and the webs'.
+    pub fn resize(&mut self, was: [(f64, f64); 3], now: [(f64, f64); 3]) {
+        let first = self.own.iter().flatten().position(|m| m.chord);
+        for (i, m) in self.own.iter_mut().flatten().enumerate() {
+            let k = match (m.chord, Some(i) == first) {
+                (true, true) => 0,
+                (true, false) => 1,
+                _ => 2,
+            };
+            let same = (m.width - was[k].0).abs() < 1e-6 && (m.height - was[k].1).abs() < 1e-6;
+            if same && was[k] != now[k] {
+                // the bottom chord's top stays where it is
+                if k == 0 {
+                    let by = DVec2::Y * (now[0].1 - was[0].1) / 2.0;
+                    m.a -= by;
+                    m.b -= by;
+                }
+                (m.width, m.height) = now[k];
+            }
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        let ok = |m: &OwnMember| {
+            m.a.is_finite()
+                && m.b.is_finite()
+                && m.length() > 1e-6
+                && (0.005..=1.0).contains(&m.width)
+                && (0.005..=2.0).contains(&m.height)
+        };
+        if self.own.iter().flatten().all(ok) {
+            Ok(())
+        } else {
+            Err("a truss member needs a length and a section".into())
+        }
+    }
+}
+
+/// The height of chord `m`'s underside at `x` along the truss.
+fn face_at(m: &OwnMember, x: f64) -> Option<f64> {
+    let d = m.b - m.a;
+    if d.x.abs() < 1e-6 || x < m.a.x.min(m.b.x) - 1e-6 || x > m.a.x.max(m.b.x) + 1e-6 {
+        return None;
+    }
+    let half = m.height / 2.0 * d.length() / d.x.abs();
+    Some(m.a.y + d.y * (x - m.a.x) / d.x - half)
+}
+
+/// Where a web's end dragged from `at` to `to` lands: on a node near it,
+/// else on the near face of a chord.
+fn onto(own: &[OwnMember], at: DVec2, to: DVec2) -> DVec2 {
+    let nodes = own
+        .iter()
+        .filter(|m| !m.chord)
+        .flat_map(|m| [m.a, m.b])
+        .filter(|p| p.distance(at) > 1e-6);
+    if let Some(p) = nodes
+        .filter(|p| p.distance(to) < NODE_SNAP)
+        .min_by(|p, q| p.distance(to).total_cmp(&q.distance(to)))
+    {
+        return p;
+    }
+    let mut first = true;
+    let mut best: Option<f64> = None;
+    for m in own.iter().filter(|m| m.chord) {
+        // the bottom chord is met on its top, the others from under
+        let y = face_at(m, to.x).map(|y| if first { y + m.height } else { y });
+        first = false;
+        if let Some(y) = y.filter(|y| (y - to.y).abs() < NODE_SNAP + m.height / 2.0) {
+            if best.is_none_or(|b| (y - to.y).abs() < (b - to.y).abs()) {
+                best = Some(y);
+            }
+        }
+    }
+    best.map_or(to, |y| DVec2::new(to.x, y))
+}
+
+/// The members of truss `e` as they are laid out now, to be set by hand.
+pub fn own_members(model: &Model, e: &Element) -> Option<Vec<OwnMember>> {
+    let ElementKind::Beam(b) = &e.kind else {
+        return None;
+    };
+    let plies = of(e)?.plies.max(1) as f64;
+    let up = DVec2::Y * bearing(model, b);
+    let g = geometry(model, e)?;
+    (g.members.len() > 1).then(|| {
+        g.members
+            .iter()
+            .map(|m| OwnMember {
+                a: m.a - up,
+                b: m.b - up,
+                width: m.width / plies,
+                height: m.height,
+                chord: m.chord,
+            })
+            .collect()
+    })
+}
+
+/// Truss `b` with its members set by hand, its start or its bottom
+/// chord's underside moved from where it was in `was`: the members stay
+/// in place.
+pub fn hold_members(was: &crate::Beam, b: &mut crate::Beam) {
+    let d = (b.end - b.start).normalize_or_zero();
+    let by = DVec2::new((b.start - was.start).dot(d), was.depth - b.depth);
+    let own = b
+        .framing
+        .as_mut()
+        .and_then(|f| f.truss.as_mut())
+        .and_then(|t| t.own.as_mut());
+    for m in own.into_iter().flatten() {
+        m.a -= by;
+        m.b -= by;
+    }
 }
 
 impl Default for Truss {
@@ -91,6 +320,7 @@ impl Default for Truss {
             inner_supports: true,
             panel: 2.0,
             roof: None,
+            own: None,
         }
     }
 }
@@ -453,6 +683,31 @@ pub fn geometry(model: &Model, e: &Element) -> Option<Geometry> {
         length: len,
         ..Default::default()
     };
+    if let Some(own) = &tr.own {
+        g.members = own
+            .iter()
+            .map(|m| Member {
+                a: m.a + DVec2::Y * under,
+                b: m.b + DVec2::Y * under,
+                width: m.width * plies,
+                height: m.height,
+                chord: m.chord,
+            })
+            .collect();
+        // each chord to its faces, measured plumb
+        let chords = own
+            .iter()
+            .filter(|m| m.chord && (m.b.x - m.a.x).abs() > 0.01);
+        let (lo, hi) = chords.fold((0.0_f64, bh), |(lo, hi), m| {
+            let half = m.height / 2.0 * m.length() / (m.b.x - m.a.x).abs();
+            (
+                lo.min(m.a.y.min(m.b.y) - half),
+                hi.max(m.a.y.max(m.b.y) + half),
+            )
+        });
+        g.height = hi - lo;
+        return Some(g);
+    }
     let bottom = under + bh / 2.0;
     let chord_top = under + bh;
     g.members.push(Member {
@@ -699,6 +954,7 @@ pub fn shape_key(model: &Model, e: &Element) -> String {
         return String::new();
     };
     let h = match (&e.kind, roof_of(model, e)) {
+        _ if tr.own.is_some() => geometry(model, e).map_or(0.0, |g| g.height),
         (ElementKind::Beam(b), Some(r)) => {
             top_line(model, r, b.start, b.end)
                 .iter()
@@ -713,14 +969,47 @@ pub fn shape_key(model: &Model, e: &Element) -> String {
         .iter()
         .map(|s| ((s.t * 100.0).round() as i64).to_string())
         .collect();
+    // members set by hand: to the mm, whichever way each was drawn; those
+    // still as the program lays them out are no other truss
+    let mm = |v: f64| (v * 1000.0).round() as i64;
+    let laid = tr.own.as_ref().and_then(|_| {
+        let mut e = e.clone();
+        if let ElementKind::Beam(b) = &mut e.kind {
+            b.framing.as_mut()?.truss.as_mut()?.own = None;
+        }
+        own_members(model, &e)
+    });
+    let near = |a: &OwnMember, b: &OwnMember| {
+        a.a.distance(b.a) < 5e-4
+            && a.b.distance(b.b) < 5e-4
+            && a.section() == b.section()
+            && a.chord == b.chord
+    };
+    let same = match (&tr.own, &laid) {
+        (Some(o), Some(l)) => o.len() == l.len() && o.iter().zip(l).all(|(a, b)| near(a, b)),
+        _ => false,
+    };
+    let mut own: Vec<String> = tr
+        .own
+        .iter()
+        .flatten()
+        .filter(|_| !same)
+        .map(|m| {
+            let mut ends = [(mm(m.a.x), mm(m.a.y)), (mm(m.b.x), mm(m.b.y))];
+            ends.sort();
+            format!("|{ends:?}{}{}", m.section(), m.chord)
+        })
+        .collect();
+    own.sort();
     format!(
-        "{:?}|{}|{}|{}|{}|{}",
+        "{:?}|{}|{}|{}|{}|{}{}",
         tr.kind,
         tr.plies,
         tr.top,
         tr.web,
         (h * 100.0).round() as i64,
-        at.join(",")
+        at.join(","),
+        own.concat()
     )
 }
 
@@ -1188,7 +1477,8 @@ pub struct Placed {
 }
 
 /// The trusses of roof `roof` laid out by `s` (see [`layout`]) as new
-/// elements on the roof's level, those it had before removed.
+/// elements on the roof's level, those it had before removed; one whose
+/// members were set by hand stays, with none laid out in its place.
 pub fn place(
     model: &Model,
     roof: ElementId,
@@ -1204,7 +1494,21 @@ pub fn place(
         "Pod strechou nie je nosná stena, veniec ani pomúrnica, na ktorú by väzníky dosadli."
             .to_string()
     })?;
-    let plan = layout(model, roof, bearing, s);
+    let mut plan = layout(model, roof, bearing, s);
+    let kept: Vec<(DVec2, DVec2)> = model
+        .iter()
+        .filter(|e| of(e).is_some_and(|t| t.own.is_some()) && roof_of(model, e) == Some(roof))
+        .filter_map(|e| match &e.kind {
+            ElementKind::Beam(b) => Some((b.start, b.end)),
+            _ => None,
+        })
+        .collect();
+    plan.retain(|p| {
+        let near = s.spacing.clamp(0.3, 3.0) / 4.0;
+        !kept
+            .iter()
+            .any(|(a, b)| seg_dist(p.start, *a, *b) < near && seg_dist(p.end, *a, *b) < near)
+    });
     if plan.is_empty() {
         return Err("Strecha je na väzníky príliš nízka alebo malá.".into());
     }
@@ -1222,7 +1526,7 @@ pub fn place(
     }
     let old: Vec<ElementId> = model
         .iter()
-        .filter(|e| of(e).is_some() && roof_of(model, e) == Some(roof))
+        .filter(|e| of(e).is_some_and(|t| t.own.is_none()) && roof_of(model, e) == Some(roof))
         .map(|e| e.id)
         .collect();
     let mut done = Placed {

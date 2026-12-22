@@ -148,28 +148,53 @@ pub fn tool_options(d: &crate::flashingui::FlashingDraft) -> Vec<serde_json::Val
 
 /// The soffit's properties: its build-up (an assembly of the ceilings'
 /// kind) and what it covers.
-pub fn fields(ui: &mut egui::Ui, model: &Model, s: &Soffit) {
+pub fn fields(ui: &mut egui::Ui, model: &Model, s: &mut Soffit) -> &'static str {
     let Some(p) = s.place(model) else {
         crate::props::note(ui, crate::i18n::t("Its roof has no trusses or is gone."));
-        return;
+        return "";
     };
     let size = soffit::takeoff(model, s);
     let t = crate::i18n::t;
-    for line in [
-        format!("{}: {}", t("Thickness"), crate::units::len(p.total)),
-        format!(
+    let mut label = "";
+    let mut notes = vec![format!(
+        "{}: {}",
+        t("Thickness"),
+        crate::units::len(p.total)
+    )];
+    if let Some(o) = &mut s.own {
+        // its underside, from ±0,000
+        let z = p.bottom - o.bottom;
+        let mut low = p.bottom - p.total;
+        if crate::props::row(ui, "Underside", |ui| {
+            crate::props::fill(ui, crate::units::drag(&mut low).range(-50.0..=300.0)).changed()
+        }) {
+            o.bottom = low + p.total - z;
+            label = "Soffit underside";
+        }
+    } else {
+        notes.push(format!(
             "{}: {} m",
             t("Under the trusses' bottom chords at"),
             crate::i18n::num(p.bottom, 3)
-        ),
-        format!(
+        ));
+        notes.push(format!(
             "{}: {}",
             t("Trusses shortened by"),
             crate::units::len(p.total)
-        ),
-        format!("{}: {} m", t("Length"), crate::i18n::num(size.length, 2)),
-        format!("{}: {} m²", t("Area"), crate::i18n::num(size.area, 2)),
-    ] {
+        ));
+    }
+    notes.push(format!(
+        "{}: {} m",
+        t("Length"),
+        crate::i18n::num(size.length, 2)
+    ));
+    notes.push(format!(
+        "{}: {} m²",
+        t("Area"),
+        crate::i18n::num(size.area, 2)
+    ));
+    for line in notes {
         crate::props::note(ui, line);
     }
+    label
 }

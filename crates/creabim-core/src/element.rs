@@ -201,6 +201,7 @@ impl Element {
             ElementKind::Join(j) => vec![j.a, j.b],
             ElementKind::Detail(d) => vec![d.view],
             ElementKind::Pipe(p) => vec![p.level],
+            ElementKind::Soffit(s) if s.own.is_some() => vec![s.level],
             // a soffit goes with its roof
             ElementKind::Soffit(s) => vec![s.level, s.roof],
             // a roof window goes with its roof
