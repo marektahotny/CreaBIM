@@ -75,6 +75,7 @@ impl Importer<'_> {
             ElementKind::Roof(_) => "Roof",
             ElementKind::Stair(_) => "Stair",
             ElementKind::Lift(_) => "Elevator",
+            ElementKind::Escalator(_) => "Escalator",
             _ => "Railing",
         };
         let free = self.free_form(id, &kind);
@@ -199,6 +200,7 @@ impl Importer<'_> {
             // its other stops are on storeys that keep their ids from their
             // GlobalIds
             ElementKind::Lift(l) => (l.level, l.material) = (level, material),
+            ElementKind::Escalator(x) => x.level = level,
             ElementKind::Railing(r) => {
                 (r.level, r.material) = (level, material);
                 // the stair it follows keeps its id from its GlobalId

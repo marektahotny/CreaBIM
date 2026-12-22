@@ -2641,6 +2641,7 @@ pub fn level_of(kind: &ElementKind) -> Option<ElementId> {
         ElementKind::RoofWindow(w) => w.level,
         ElementKind::Dormer(d) => d.level,
         ElementKind::Lift(l) => l.level,
+        ElementKind::Escalator(x) => x.level,
         _ => return None,
     })
 }
@@ -2662,6 +2663,7 @@ pub fn level_mut(kind: &mut ElementKind) -> Option<&mut ElementId> {
         ElementKind::RoofWindow(w) => &mut w.level,
         ElementKind::Dormer(d) => &mut d.level,
         ElementKind::Lift(l) => &mut l.level,
+        ElementKind::Escalator(x) => &mut x.level,
         _ => return None,
     })
 }
@@ -2816,6 +2818,13 @@ pub fn transform(model: &Model, kind: &mut ElementKind, t: &Xform) -> Option<()>
                 }
             }
         }
+        ElementKind::Escalator(x) => {
+            let d = DVec2::from_angle(x.rotation.to_radians());
+            x.at = t.point2(x.at);
+            let nd = t.point2(d) - t.point2(DVec2::ZERO);
+            x.rotation = nd.to_angle().to_degrees().rem_euclid(360.0);
+            x.base_offset += dz;
+        }
         ElementKind::Lift(l) => {
             let d = DVec2::from_angle(l.rotation.to_radians());
             l.at = t.point2(l.at);
@@ -2886,6 +2895,7 @@ pub fn pivot(model: &Model, e: &Element) -> Option<DVec3> {
         }
         ElementKind::Stair(s) => s.start.extend(s.base(model)),
         ElementKind::Lift(l) => l.at.extend(elevation(model, l.level) + l.base_offset),
+        ElementKind::Escalator(x) => x.at.extend(elevation(model, x.level) + x.base_offset),
         ElementKind::Railing(r) => {
             let p = r.path_in(model);
             let n = p.len().max(1) as f64;
@@ -3018,6 +3028,13 @@ pub fn grips(model: &Model, e: &Element) -> Vec<Grip> {
                 how: GripMove::Along(last.dir),
             });
             out
+        }
+        // its lower end moves it, its upper one turns it (and makes a
+        // horizontal walkway longer)
+        ElementKind::Escalator(x) => {
+            let z = elevation(model, x.level) + x.base_offset;
+            let l = x.layout(model).length;
+            vec![flat(x.at.extend(z)), flat(x.to_plan(l, 0.0).extend(z))]
         }
         // its middle moves it, the one in front of it turns it
         ElementKind::Lift(l) => {
@@ -3326,6 +3343,20 @@ pub fn drag_grip(
                 }
             }
         }
+        ElementKind::Escalator(x) => match i {
+            0 => x.at = now.truncate(),
+            _ => {
+                let to = now.truncate() - x.at;
+                if to.length() > 1e-3 {
+                    let by = if step > 0.0 { 15.0 } else { 0.0 };
+                    let a = to.to_angle().to_degrees();
+                    x.rotation = round(a, by).rem_euclid(360.0);
+                    if x.is_flat() {
+                        x.length = round(to.length(), step).max(3.0);
+                    }
+                }
+            }
+        },
         ElementKind::Lift(l) => match i {
             0 => l.at = now.truncate(),
             _ => {
@@ -3429,6 +3460,16 @@ pub fn readout(model: &Model, e: &Element) -> Option<String> {
             r.pitch,
             r.plan_area()
         ),
+        ElementKind::Escalator(x) => {
+            let l = x.layout(model);
+            format!(
+                "{:.0} mm, {:.0}°, rise {:.2} m, {:.2} m long",
+                x.width * 1000.0,
+                x.inclination,
+                l.rise,
+                l.length
+            )
+        }
         ElementKind::Lift(l) => format!(
             "{:.0} kg, car {:.0} × {:.0} mm, {} stops",
             l.load,

@@ -184,6 +184,7 @@ impl Element {
             ElementKind::Shaft(s) => vec![s.level],
             // its highest level is soft too, and so are its stops'
             ElementKind::Lift(l) => vec![l.level],
+            ElementKind::Escalator(x) => vec![x.level],
             // an object's shape is its type's: without it there is nothing
             // to show, so deleting a type deletes its objects
             ElementKind::Object(o) => std::iter::once(o.level)
@@ -304,7 +305,7 @@ impl Element {
             ElementKind::Soffit(_) => "IfcCovering",
             ElementKind::RoofWindow(_) => "IfcWindow",
             ElementKind::Dormer(_) => "IfcElementAssembly",
-            ElementKind::Lift(_) => "IfcTransportElement",
+            ElementKind::Lift(_) | ElementKind::Escalator(_) => "IfcTransportElement",
             ElementKind::Valve(v) => v.kind_def().map_or("IfcValve", |k| k.ifc.0),
             ElementKind::Circuit(_) => "IfcDistributionCircuit",
             ElementKind::Guide(_) => "Guide",
@@ -524,6 +525,7 @@ impl Element {
             ElementKind::RoofWindow(w) => w.validate(),
             ElementKind::Dormer(d) => d.validate(),
             ElementKind::Lift(l) => l.validate(),
+            ElementKind::Escalator(x) => x.validate(),
             ElementKind::Valve(v) => v.validate(),
             ElementKind::Circuit(c) => c.validate(),
             ElementKind::Cut(c) => {
@@ -638,6 +640,8 @@ pub enum ElementKind {
     Dormer(crate::dormer::Dormer),
     /// A lift with its car, doors, stops and shaft (výťah).
     Lift(Box<crate::lift::Lift>),
+    /// An escalator or a moving walkway (pohyblivé schody, chodník).
+    Escalator(crate::escalator::Escalator),
     /// A final circuit of the electrical installation.
     Circuit(crate::electrical::Circuit),
     /// What the calculations found about rooms, pipes, valves and
@@ -673,6 +677,7 @@ impl ElementKind {
             ElementKind::Roof(_) => "Roof",
             ElementKind::Stair(_) => "Stair",
             ElementKind::Lift(_) => "Elevator",
+            ElementKind::Escalator(_) => "Escalator",
             ElementKind::Railing(_) => "Railing",
             ElementKind::Note(_) => "Note",
             ElementKind::TextStyle(_) => "TextStyle",

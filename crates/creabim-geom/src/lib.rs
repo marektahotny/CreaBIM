@@ -32,6 +32,7 @@ pub mod drawcompare;
 pub mod ductsection;
 pub mod dxfout;
 pub mod elplan;
+pub mod escalator;
 pub mod etics;
 pub mod firechange;
 pub mod firecheck;

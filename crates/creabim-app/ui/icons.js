@@ -180,6 +180,7 @@ window.ICONS = {
 "snap-guides": "<path d=\"M2 16h20M7 21 19 3\" stroke-dasharray=\"2.5 2\" /> <circle cx=\"13.7\" cy=\"12\" r=\"2.5\" />",
 "anno-styles": "<path d=\"M2 4.5h20\"></path><path d=\"M2 12h13.75\"></path><path d=\"M2 19.5h7.5\"></path>",
 "sheet-template": "<rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" /> <path d=\"M11 14h10M11 14v6M16 14v6\" />",
+"escalator": "<path d=\"M2 20h4.5l11-12H22\"></path><path d=\"M2 15.5h3L15.5 4H22\"></path><path d=\"M9 21h11\"></path><path d=\"m17.5 18.5 2.5 2.5-2.5 2.5\"></path>",
 "elevator": "<path d=\"M4.5 3h15v18h-15z\"></path><path d=\"M12 9.5V21\"></path><path d=\"M4.5 9.5h15\"></path><path d=\"M8 7.2 9.5 5.2 11 7.2\"></path><path d=\"M13 5.2 14.5 7.2 16 5.2\"></path>",
 "stair": "<path d=\"M2 19.5h5v-5h5v-5h5V4.5h5\"></path>",
 "drywall-systems": "<path d=\"M2.5 3v18M5 3v18M19 3v18M21.5 3v18\" /><path d=\"M10.5 5H8v14h2.5\" /><path d=\"M13 5c2 1.2-2 2.3 0 3.5s-2 2.3 0 3.5-2 2.3 0 3.5-2 2.3 0 3.5\" />",

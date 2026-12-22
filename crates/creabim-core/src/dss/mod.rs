@@ -1080,6 +1080,8 @@ pub fn auto_class(model: &Model, e: &crate::Element) -> Option<&'static Class> {
         }),
         ElementKind::Stair(_) => Some("XSB001"),
         ElementKind::Lift(_) => Some("GMB001"),
+        // a walkway without steps has no class of its own
+        ElementKind::Escalator(x) => (!x.walkway).then_some("GLE000"),
         ElementKind::Railing(_) => Some("FQD002"),
         // the data standard's table has no class for a pile
         ElementKind::Footing(f) => match f.kind {
@@ -2256,6 +2258,7 @@ pub fn is_classifiable(e: &crate::Element) -> bool {
             | ElementKind::Roof(_)
             | ElementKind::Stair(_)
             | ElementKind::Lift(_)
+            | ElementKind::Escalator(_)
             | ElementKind::Railing(_)
             | ElementKind::Footing(_)
             | ElementKind::Ceiling(_)

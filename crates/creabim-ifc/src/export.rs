@@ -2287,6 +2287,8 @@ fn member_entity(k: &ElementKind) -> (&'static str, &'static str) {
         ElementKind::Stair(s) if s.ramp.is_some() => ("IFCRAMP", ",$,.STRAIGHT_RUN_RAMP."),
         ElementKind::Stair(s) if s.landing.is_some() => ("IFCSTAIR", ",$,.QUARTER_TURN_STAIR."),
         ElementKind::Lift(_) => ("IFCTRANSPORTELEMENT", ",$,.ELEVATOR."),
+        ElementKind::Escalator(x) if x.walkway => ("IFCTRANSPORTELEMENT", ",$,.MOVINGWALKWAY."),
+        ElementKind::Escalator(_) => ("IFCTRANSPORTELEMENT", ",$,.ESCALATOR."),
         ElementKind::Stair(_) => ("IFCSTAIR", ",$,.STRAIGHT_RUN_STAIR."),
         ElementKind::Footing(f) => match f.kind {
             creabim_core::FootingKind::Strip => ("IFCFOOTING", ",$,.STRIP_FOOTING."),

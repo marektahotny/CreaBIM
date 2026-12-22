@@ -62,6 +62,8 @@ pub enum Tool {
     Railing,
     /// A lift with its shaft (výťah).
     Lift,
+    /// An escalator or a moving walkway (eskalátor).
+    Escalator,
     /// A strip footing under a wall or a pad footing under a column.
     Footing,
     /// An eaves gutter traced along a roof's eave.
@@ -156,7 +158,7 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 70] = [
+    pub const ALL: [Tool; 71] = [
         Tool::Select,
         Tool::Wall,
         Tool::Door,
@@ -228,6 +230,7 @@ impl Tool {
         Tool::EdgeLevel,
         Tool::Fill,
         Tool::Lift,
+        Tool::Escalator,
     ];
 
     /// Dimensions, tags and notes: tools that annotate a view.
@@ -261,6 +264,7 @@ impl Tool {
             Tool::Point => "Point",
             Tool::Fill => "Fill",
             Tool::Lift => "Elevator",
+            Tool::Escalator => "Escalator",
             Tool::Radius => "Radius",
             Tool::Diameter => "Diameter",
             Tool::ArcLength => "Arc length",
@@ -352,6 +356,7 @@ impl Tool {
             Tool::Stair => "Click where the stair starts, then click the way it climbs; an L or a U turns where you click. It rises to the next level in equal risers.",
             Tool::Railing => "Click inside a stair to rail both its sides (near one side: only that side), or click the points of a path; click the last point again to finish.",
             Tool::Gutter => "Click along a roof's eave, corner by corner: the gutter hangs at the offsets set in the top bar. Click the last point again or press Enter to finish.",
+            Tool::Escalator => "Click where the middle of its lower end goes, then the way it climbs. It goes up to the next level, as long as its inclination asks; a horizontal walkway ends where you click. The floors open for it. Pick its kind in the bar.",
             Tool::Lift => "Click where the middle of the elevator's shaft goes; Space turns it a quarter. It stops on every storey up to the highest one with walls, the floors open for it. Pick its kind, its doors and its shaft in the bar; the Properties set the doors of each stop, half-landings, the car, the pit and the machine room.",
             Tool::RoofWindow => "Click on a sloped roof face where the window's middle goes: it is set into the roof there, the build-up cut round it and lined. Pick its series, size and glazing in the bar; drag its edges to the next size.",
             Tool::SunTunnel => "Click on a roof where the sun tunnel's middle goes: its frame lies on the roofing (a sloped roof 15–60° or a flat one up to 15°), its tube runs down to the ceiling under it and the ceiling gets its ring's hole. Pick its kind and size in the bar.",
@@ -3841,6 +3846,7 @@ fn show_pane(
             | Tool::Beam
             | Tool::Pipe
             | Tool::Stair
+            | Tool::Escalator
             | Tool::Railing
             | Tool::Footing
             | Tool::Gutter
@@ -4972,6 +4978,7 @@ fn plan_click(
         | Tool::Beam
         | Tool::Stair
         | Tool::Lift
+        | Tool::Escalator
         | Tool::Railing
         | Tool::Footing
         | Tool::Gutter

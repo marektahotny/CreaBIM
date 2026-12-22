@@ -1494,7 +1494,18 @@ pub fn net_area(model: &Model, r: &Room, s: &RoomShape) -> f64 {
         })
         .map(|o| crate::polygon::signed_area2(&o).abs() / 2.0)
         .sum();
-    (s.area() - voids - lifts).max(0.0)
+    // and the floor's openings for the escalators that come up through it
+    let climbs: f64 = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Escalator(x) if x.layout(model).z0 < floor - 0.5 => {
+                x.hole_in(model, &s.outline, floor - 0.25, floor)
+            }
+            _ => None,
+        })
+        .map(|o| crate::polygon::signed_area2(&o).abs() / 2.0)
+        .sum();
+    (s.area() - voids - lifts - climbs).max(0.0)
 }
 
 /// How tall a room is: its own height, else up to the underside of the

@@ -220,3 +220,42 @@ fn a_lift_goes_out_as_an_elevator_and_comes_back() {
     let r = import_ifcx(&export_ifcx(&m)).unwrap();
     assert_eq!(r.model.get(e.id), Some(&e));
 }
+
+/// An escalator and a moving walkway go out as what they are and come back.
+#[test]
+fn an_escalator_and_a_walkway_go_out_and_come_back() {
+    use creabim_core::escalator::{Escalator, KINDS};
+    let mut m = sample_house();
+    let level = m
+        .levels()
+        .min_by(|a, b| a.1.elevation.total_cmp(&b.1.elevation))
+        .unwrap()
+        .0
+        .id;
+    for (i, k) in [&KINDS[0], &KINDS[4]].into_iter().enumerate() {
+        let at = glam::DVec2::new(30.0, 4.0 * i as f64);
+        let mut x = Escalator::new(level, at, 30.0, k);
+        x.top_level = x.top(&m);
+        let e = Element::new(k.label, ElementKind::Escalator(x));
+        Transaction::new("x").insert(e).apply(&mut m).unwrap();
+    }
+    let text = export_ifc4(&m, &ExportOptions::default());
+    for what in [".ESCALATOR.", ".MOVINGWALKWAY."] {
+        assert!(text
+            .lines()
+            .any(|l| l.contains("IFCTRANSPORTELEMENT(") && l.contains(what)));
+    }
+    let all = |m: &creabim_core::Model| {
+        let mut v: Vec<Escalator> = m
+            .iter()
+            .filter_map(|e| match &e.kind {
+                ElementKind::Escalator(x) => Some(x.clone()),
+                _ => None,
+            })
+            .collect();
+        v.sort_by_key(|x| x.walkway);
+        v
+    };
+    let back = creabim_ifc::import_ifc(&text).unwrap().model;
+    assert_eq!(all(&back), all(&m));
+}

@@ -361,7 +361,7 @@ fn material_label(model: &Model, l: &Line) -> String {
     name_of(model, l.material).unwrap_or_else(|| {
         if matches!(
             l.category,
-            "Doors" | "Windows" | "Objects" | "Railings" | "Elevators"
+            "Doors" | "Windows" | "Objects" | "Railings" | "Elevators" | "Escalators"
         ) {
             construction(model, l.element)
         } else {

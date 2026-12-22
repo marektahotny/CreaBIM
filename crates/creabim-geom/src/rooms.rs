@@ -310,6 +310,7 @@ pub fn as_ceiling_plan(model: &Model, items: &mut Vec<PlanItem>) {
                 ElementKind::Slab(_)
                 | ElementKind::Stair(_)
                 | ElementKind::Lift(_)
+                | ElementKind::Escalator(_)
                 | ElementKind::Railing(_)
                 | ElementKind::Footing(_),
             ) => false,

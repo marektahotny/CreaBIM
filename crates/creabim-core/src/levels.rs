@@ -257,6 +257,9 @@ pub fn rebase(model: &Model, e: &Element, from: ElementId, to: ElementId) -> Ele
                 };
             }
         }
+        ElementKind::Escalator(x) => {
+            x.top_level = x.top_level.and_then(|t| shifted(model, from, to, t));
+        }
         ElementKind::Lift(l) => {
             l.top_level = l.top_level.and_then(|t| shifted(model, from, to, t));
             l.stops = l

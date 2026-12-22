@@ -238,7 +238,9 @@ impl Category {
                 FlashingItem::Outlet(_) => Category::RoofOutlets,
             },
             ElementKind::Soffit(_) => Category::Soffits,
-            ElementKind::Stair(_) | ElementKind::Lift(_) => Category::Stairs,
+            ElementKind::Stair(_) | ElementKind::Lift(_) | ElementKind::Escalator(_) => {
+                Category::Stairs
+            }
             ElementKind::Railing(_) => Category::Railings,
             ElementKind::Object(_) if kinds.terminals.contains(&e.id) => Category::Terminals,
             ElementKind::Object(_) => Category::Objects,

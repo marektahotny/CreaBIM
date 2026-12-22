@@ -983,6 +983,10 @@ pub fn holes_of(model: &Model, e: &crate::Element) -> Vec<Vec<DVec2>> {
             holes.push(h);
         }
     }
+    // an escalator, and the room over its steps
+    if matches!(e.kind, ElementKind::Slab(_)) {
+        holes.extend(crate::escalator::holes_in(model, &outline, z0, z1));
+    }
     // a sun tunnel's tube through a slab under its roof
     if matches!(e.kind, ElementKind::Slab(_)) {
         holes.extend(crate::roofwindow::tunnel_holes(model, e.id));
