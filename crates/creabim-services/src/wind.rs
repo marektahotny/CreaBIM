@@ -199,7 +199,8 @@ pub fn wall_net(
 }
 
 /// cf,0 of a rectangular member `b` m wide across the wind and `d` m deep
-/// along it (7.6, fig. 7.23), linear between the table's points.
+/// along it (7.6, fig. 7.23): straight lines between the table's points on
+/// the figure's logarithmic axis of d/b.
 pub fn member_cf(tables: &[ParamTable], b: f64, d: f64) -> Option<f64> {
     let t = table(tables, T_CF_RECT)?;
     let mut p: Vec<(f64, f64)> = t
@@ -217,7 +218,7 @@ pub fn member_cf(tables: &[ParamTable], b: f64, d: f64) -> Option<f64> {
         p.windows(2)
             .find(|w| x <= w[1].0 + 1e-9)
             .map_or(first.1, |w| {
-                w[0].1 + (w[1].1 - w[0].1) * (x - w[0].0) / (w[1].0 - w[0].0).max(1e-9)
+                w[0].1 + (w[1].1 - w[0].1) * (x / w[0].0).ln() / (w[1].0 / w[0].0).ln().max(1e-9)
             }),
     )
 }
@@ -788,7 +789,7 @@ a2\t2\t-3,0\t-4,0\t-2,0\t-2,5\t2,0\t2,5\t-1,0\t-1,0\n",
         near(wall_net(&t, half, (1.0, 1.0), true).unwrap(), (1.85, 3.9));
         assert_eq!(member_cf(&t, 0.4, 0.4), None);
         t.extend(fireparams::parse(
-            "#table stat_wind_cf_rect\n#columns key\td_b\tcf0\na\t0,5\t3,0\nb\t1,5\t2,0\n",
+            "#table stat_wind_cf_rect\n#columns key\td_b\tcf0\na\t0,5\t3,0\nb\t2,0\t2,0\n",
         ));
         assert!((member_cf(&t, 0.4, 0.4).unwrap() - 2.5).abs() < 1e-9);
         assert_eq!(member_cf(&t, 0.1, 0.4), None);
