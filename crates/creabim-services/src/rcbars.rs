@@ -475,7 +475,19 @@ pub fn column_bars(
     }
     let mut out = vec![];
     for (id, chk) in cols {
-        let Ok(chk) = chk else { continue };
+        let chk = match chk {
+            Ok(c) => c,
+            Err(why) => {
+                // bars typed by hand stay on the drawing and in the weight
+                if let Some((e, r)) = model.get(*id).and_then(|e| match &e.kind {
+                    ElementKind::Column(c) => Some((e, c.rebar.as_ref()?)),
+                    _ => None,
+                }) {
+                    out.push(own_or(*id, &e.name, Some(r), vec![], |_| vec![why.clone()]));
+                }
+                continue;
+            }
+        };
         let crate::rccolumn::Shape::Rect { b, h } = chk.shape else {
             continue;
         };
@@ -535,7 +547,20 @@ pub fn column_bars(
                 vec![]
             },
         }));
-        let mut one = own_or(e.id, &chk.name, None, bars, |_| vec![]);
+        let mut one = own_or(e.id, &chk.name, c.rebar.as_ref(), bars, |bars| {
+            // the upright bars were checked as typed (N–M, As,min)
+            let mut short: Vec<String> = chk
+                .items
+                .iter()
+                .filter(|i| i.2 > 1.0 + 1e-9)
+                .map(|i| format!("{}: {}", i.0, i.1))
+                .collect();
+            if !bars.iter().any(|b| b.role == Role::Vertical) {
+                short.push("zvislá výstuž chýba".into());
+            }
+            short.extend(shortfalls(bars, 0.0, 0.0, Some((phw, s_mid))));
+            short
+        });
         one.along = Some(chk.layout.along);
         out.push(one);
     }

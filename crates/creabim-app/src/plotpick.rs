@@ -425,6 +425,7 @@ mod tests {
             piece: None,
             mark_at: None,
             framing: None,
+            rebar: None,
         };
         doc.commit(
             Transaction::new("columns")

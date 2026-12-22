@@ -131,6 +131,10 @@ pub struct Column {
     /// and grade (see [`crate::framing`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub framing: Option<crate::framing::Framing>,
+    /// An RC column's reinforcement typed by hand; none takes the one its
+    /// check designs (see [`crate::rebar`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rebar: Option<crate::rebar::Reinforcement>,
 }
 
 /// A library profile a member is made with: its name, and its outline as
@@ -159,6 +163,7 @@ impl Column {
             piece: None,
             mark_at: None,
             framing: None,
+            rebar: None,
         }
     }
 

@@ -393,6 +393,39 @@ impl Layout {
     }
 }
 
+/// The layout of a column's upright bars typed by hand: one in each
+/// corner, the others shared by the faces, the longer ones first; bars of
+/// several diameters count as the thinnest. None without upright bars.
+pub fn typed_layout(bars: &[creabim_core::rebar::Bar], shape: &Shape) -> Option<Layout> {
+    let up = || {
+        bars.iter()
+            .filter(|b| b.role == creabim_core::rebar::Role::Vertical && b.count > 0)
+    };
+    let n: usize = up().map(|b| b.count).sum();
+    let phi = up().map(|b| b.phi).reduce(f64::min)?;
+    match *shape {
+        Shape::Round { .. } => Some(Layout {
+            n,
+            phi,
+            along: (n, 0),
+        }),
+        Shape::Rect { b, h } => {
+            let pairs = n.saturating_sub(4) / 2;
+            let (more, less) = (pairs.div_ceil(2), pairs / 2);
+            let along = if b > h {
+                (2 + more, 2 + less)
+            } else {
+                (2 + less, 2 + more)
+            };
+            Some(Layout {
+                n: 4 + 2 * pairs,
+                phi,
+                along,
+            })
+        }
+    }
+}
+
 /// The section's resistance: concrete, steel and its strains.
 struct Section<'a> {
     n: &'a Norm,
@@ -794,6 +827,172 @@ pub fn combos(tables: &[ParamTable], cat: &str, snow: &str) -> Option<(Vec<[f64;
     Some((sets, [1.0, p2q, p2s]))
 }
 
+/// The STN EN 1990 factors (γ·ψ) of G, Q, S and the wind W: those of
+/// `sets` with W accompanying, W leading, and W leading over G where it
+/// helps (γG,inf). None without the wind's ψ0 or γG,inf.
+pub fn wind_combos(
+    tables: &[ParamTable],
+    sets: &[[f64; 3]],
+    cat: &str,
+    snow: &str,
+) -> Option<Vec<[f64; 4]>> {
+    let p0 = |k: &str| value(tables, statics::T_PSI, k, "psi0");
+    let gq = value(tables, statics::T_COMBINATION, "gamma_Q", "value")?;
+    let gi = value(tables, statics::T_COMBINATION, "gamma_G_inf", "value")?;
+    let (pq, ps, pw) = (p0(cat)?, p0(snow)?, p0("wind")?);
+    let mut out: Vec<[f64; 4]> = sets.iter().map(|x| [x[0], x[1], x[2], gq * pw]).collect();
+    // the permanent load as with any other leading variable
+    let gg = sets.last()?[0];
+    out.push([gg, gq * pq, gq * ps, gq]);
+    out.push([gi, 0.0, 0.0, gq]);
+    Some(out)
+}
+
+/// The wind on one column, characteristic: the moment it adds in each
+/// direction (0 along h, 1 along b), either way, kNm, and how it came.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Wind {
+    m: [f64; 2],
+    text: String,
+    notes: Vec<String>,
+}
+
+/// The wind on column `col`, `l` m high. In an exterior wall: the wall's
+/// strip up to half way to the next cross walls or columns, on the column
+/// held at its foot and by the ring beam (w·l²/8). Free-standing: the
+/// wind on its own faces, w·l²/8 when its head is held (no larger at the
+/// ends of a continuous one either), w·l²/2 at the foot of a cantilever.
+fn column_wind(
+    model: &Model,
+    tables: &[ParamTable],
+    s: &Settings,
+    col: &FCol,
+    l: f64,
+    braced: bool,
+    ze: Result<f64, String>,
+) -> Result<Option<Wind>, String> {
+    let turn = DVec2::from_angle(col.rotation.to_radians());
+    let (ux, uy) = (turn, turn.perp());
+    if col.in_wall {
+        let Some(st) = creabim_core::masonry::wind_strip(model, col.id) else {
+            return Ok(Some(Wind {
+                notes: vec!["stĺp vo vnútornej stene: vietor naň nepôsobí".into()],
+                ..Default::default()
+            }));
+        };
+        let ze = ze?;
+        let qp = statics::wind_qp(tables, s, ze)?;
+        let b = st.width();
+        // e = min(b; 2h) with the wind along the wall
+        let e5 = st.across.min(2.0 * ze) / 5.0;
+        let edge = st.to_start - st.before < e5 || st.to_end - st.after < e5;
+        let (press, suck) = crate::wind::wall_net(
+            tables,
+            b * l,
+            (ze / st.across.max(0.1), ze / st.length().max(0.1)),
+            edge,
+        )?;
+        let c = press.max(suck);
+        let m = qp * c * b * l * l / 8.0;
+        let k = usize::from(st.out.dot(uy).abs() < st.out.dot(ux).abs());
+        let mut out = Wind::default();
+        out.m[k] = m;
+        out.text = format!(
+            "vietor na stenu: qp({} m) = {} kN/m², tlak cpe − cpi = {}, sanie {}, pás steny {} m → w = {} kN/m, Mw = w·l²/8 = {} kNm",
+            f1(ze),
+            f2(qp),
+            f2(press),
+            f2(suck),
+            f2(b),
+            f2(qp * c * b),
+            f2(m)
+        );
+        out.notes.push(
+            "vietor na stenu: stĺp nesie pás steny do polovice vzdialenosti k susedným priečnym stenám alebo stĺpom, dole aj hore (veniec) kĺbovo podopretý; vodorovná reakcia do venca sa tu neposudzuje"
+                .into(),
+        );
+        return Ok(Some(out));
+    }
+    let ze = ze?.max(col.top);
+    let qp = statics::wind_qp(tables, s, ze)?;
+    let waits = || {
+        "vietor na voľný stĺp nie je započítaný: chýba súčiniteľ sily cf,0 (STN EN 1991-1-4, obr. 7.23, tabuľka stat_wind_cf_rect)".to_string()
+    };
+    // its faces as built, the insulation and render with it
+    let wrap = match model.get(col.id).map(|e| &e.kind) {
+        Some(ElementKind::Column(c)) => c.wrap.clone(),
+        _ => None,
+    };
+    let side = |i: usize| wrap.as_ref().map_or(0.0, |w| w.side(i) + w.plaster_on(i));
+    let arm = if braced { 8.0 } else { 2.0 };
+    let mut out = Wind::default();
+    let mut texts = vec![];
+    match col.shape {
+        Shape::Rect { b, h } => {
+            let bx = b / 1000.0 + side(1) + side(3);
+            let hy = h / 1000.0 + side(0) + side(2);
+            for (k, (w, d)) in [(bx, hy), (hy, bx)].into_iter().enumerate() {
+                let cf = crate::wind::member_cf(tables, w, d).ok_or_else(waits)?;
+                let q = qp * cf * w;
+                out.m[k] = q * l * l / arm;
+                texts.push(format!(
+                    "cf = {}, šírka {} m → w = {} kN/m, Mw = {} kNm",
+                    f2(cf),
+                    f2(w),
+                    f2(q),
+                    f2(out.m[k])
+                ));
+            }
+        }
+        Shape::Round { d } => {
+            let cf = value(tables, crate::wind::T_CF_ROUND, "cf0", "value").ok_or(
+                "vietor na voľný stĺp nie je započítaný: chýba súčiniteľ sily cf,0 kruhového prierezu (STN EN 1991-1-4, 7.9.2, tabuľka stat_wind_cf_round)",
+            )?;
+            let w = d / 1000.0 + 2.0 * (0..4).map(side).fold(0.0, f64::max);
+            let q = qp * cf * w;
+            out.m[0] = q * l * l / arm;
+            texts.push(format!(
+                "cf = {}, šírka {} m → w = {} kN/m, Mw = {} kNm",
+                f2(cf),
+                f2(w),
+                f2(q),
+                f2(out.m[0])
+            ));
+        }
+    }
+    texts.dedup();
+    out.text = format!(
+        "vietor na stĺp: qp({} m) = {} kN/m², {} (w·l²/{arm:.0})",
+        f1(ze),
+        f2(qp),
+        texts.join("; ")
+    );
+    out.notes
+        .push("vietor na voľný stĺp: ψr = ψλ = 1,0 (na strane bezpečnej)".into());
+    if !braced {
+        out.notes.push(
+            "nestužený stĺp: vodorovný vietor na strechu a prievlaky nad ním sa tu nepočíta".into(),
+        );
+    }
+    Ok(Some(out))
+}
+
+/// The building's height for the wind, m above ±0,000: the top of its
+/// highest roof, wall or column.
+fn wind_height(model: &Model, tables: &[ParamTable], s: &Settings) -> Result<f64, String> {
+    let mut z = 0.0f64;
+    for e in model.iter() {
+        match &e.kind {
+            ElementKind::Roof(r) => {
+                z = z.max(statics::roof_wind(r, r.base(model), tables, s)?.ze);
+            }
+            ElementKind::Column(c) if c.piece.is_none() => z = z.max(c.span(model).1),
+            _ => {}
+        }
+    }
+    Ok(z)
+}
+
 /// A frame node at `p`: the one already there (within 8 cm in plan and
 /// 30 cm in height) or a new one.
 fn node_at(f: &mut Frame, p: DVec3) -> usize {
@@ -834,6 +1033,8 @@ struct FCol {
     top: f64,
     in_wall: bool,
     own: f64,
+    /// Its bars typed by hand, checked instead of designing them.
+    typed: Option<Layout>,
 }
 
 /// The frame of the RC beams and columns: built once, each model of the
@@ -1154,6 +1355,7 @@ pub fn check_columns(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Se
             .push("γ, ψ (STN EN 1990) chýbajú v tabuľkách".into());
         return out;
     };
+    let wind_sets = wind_combos(tables, &sets, &cat, snow);
     // the RC columns
     let mut cols = vec![];
     for r in &td.columns {
@@ -1175,6 +1377,10 @@ pub fn check_columns(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Se
             top,
             in_wall: c.in_wall.is_some(),
             own: r.own,
+            typed: c
+                .rebar
+                .as_ref()
+                .and_then(|x| typed_layout(&x.bars, &Shape::of(&c.profile))),
         });
     }
     // the RC beams
@@ -1281,6 +1487,11 @@ pub fn check_columns(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Se
             );
         }
     }
+    let ze = if cols.is_empty() {
+        Ok(0.0)
+    } else {
+        wind_height(model, tables, s)
+    };
     for (c, col) in cols.iter().enumerate() {
         let row = td.columns.iter().find(|r| r.id == col.id);
         // its forces by unit case, each model
@@ -1323,8 +1534,37 @@ pub fn check_columns(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Se
         let head = built.col_head[c].unwrap_or(col.top);
         let l = (head - col.bottom).max(0.1);
         let braced = built.braced[c];
+        let wind = match &wind_sets {
+            None => Err("chýba ψ0 vetra alebo γG,inf (STN EN 1990)".to_string()),
+            Some(_) => column_wind(model, tables, s, col, l, braced, ze.clone()),
+        };
+        let (wind, all) = match (wind, &wind_sets) {
+            (Ok(Some(w)), Some(ws)) => {
+                let on = w.m.iter().any(|m| *m > 0.0);
+                let mut all: Vec<[f64; 4]> = sets.iter().map(|x| [x[0], x[1], x[2], 0.0]).collect();
+                if on {
+                    all.extend(ws);
+                }
+                (w, all)
+            }
+            (r, _) => {
+                let why = r.err().unwrap_or_default();
+                let note = if why.starts_with("vietor") {
+                    why
+                } else {
+                    format!("vietor na stĺp nie je započítaný: {why}")
+                };
+                (
+                    Wind {
+                        notes: vec![note],
+                        ..Default::default()
+                    },
+                    sets.iter().map(|x| [x[0], x[1], x[2], 0.0]).collect(),
+                )
+            }
+        };
         let res = check_column(
-            model, tables, s, &cn, col, l, braced, in_frame, &unit, &sets, qp,
+            tables, s, &cn, col, l, braced, in_frame, &unit, &all, qp, &wind,
         );
         out.columns.push((col.id, res));
     }
@@ -1357,6 +1597,10 @@ pub fn proposals(
         let ElementKind::Column(col) = &e.kind else {
             continue;
         };
+        // its bars typed by hand are to be changed first
+        if col.rebar.is_some() {
+            continue;
+        }
         let mm = |v: f64| format!("{:.0}", v * 1000.0);
         let label = |p: &Profile| match p {
             Profile::Rectangle { width, depth } => format!("{} × {} mm", mm(*width), mm(*depth)),
@@ -1453,7 +1697,6 @@ type Worst = (f64, f64, [f64; 2], [f64; 2], [f64; 2], f64, f64, String);
 /// The design of one column: the least reinforcement that holds.
 #[allow(clippy::too_many_arguments)]
 fn check_column(
-    _model: &Model,
     tables: &[ParamTable],
     s: &Settings,
     cn: &ColNorm,
@@ -1462,8 +1705,9 @@ fn check_column(
     braced: bool,
     in_frame: bool,
     unit: &[[EndForces; 3]],
-    sets: &[[f64; 3]],
+    sets: &[[f64; 4]],
     qp: [f64; 3],
+    wind: &Wind,
 ) -> Result<ColumnCheck, String> {
     let exposure = if col.in_wall {
         s.concrete_exposure.clone()
@@ -1482,6 +1726,7 @@ fn check_column(
     // effective length: braced l0 ≤ l (5.15 with any restraint), taken l;
     // a free cantilever 2·l (fig. 5.7 b)
     let l0 = if braced { l } else { 2.0 * l };
+    notes.extend(wind.notes.iter().cloned());
     if braced {
         notes.push(format!(
             "stužený stĺp: l0 = l = {} m (5.8.3.2, obr. 5.7 a; s votknutím koncov by bolo l0 menšie – na strane bezpečnej)",
@@ -1534,6 +1779,9 @@ fn check_column(
             }
         }
     }
+    if let Some(own) = col.typed {
+        layouts = vec![own];
+    }
     layouts.sort_by(|a, b| a.area().total_cmp(&b.area()).then(a.n.cmp(&b.n)));
     let mut best: Option<ColumnCheck> = None;
     let mut last: Option<ColumnCheck> = None;
@@ -1559,7 +1807,8 @@ fn check_column(
                 r > 0.0 && std::f64::consts::TAU * r / lay.n as f64 - phi >= gap_need(phi)
             }
         };
-        if !fits {
+        // the bars typed by hand are checked as they are
+        if !fits && col.typed.is_none() {
             continue;
         }
         let sec = Section {
@@ -1573,13 +1822,25 @@ fn check_column(
         let omega = as_ * n.fyd / (ac * n.fcd);
         let nrd = ac * n.fcd + as_ * n.fyd; // N (5.39)
         let mut worst: Option<Worst> = None;
+        // the least steel (9.5.2) goes with the largest force
+        let mut n_max = 0.0f64;
+        // the wind blows in one direction at a time
+        let blows: Vec<(&[f64; 4], usize)> = sets
+            .iter()
+            .flat_map(|x| {
+                let dirs = (0..2).filter(move |k| x[3] > 0.0 && wind.m[*k] > 0.0);
+                let still = (x[3] <= 0.0).then_some(0);
+                still.into_iter().chain(dirs).map(move |k| (x, k))
+            })
+            .collect();
         for (mi, u) in unit.iter().enumerate() {
-            for set in sets {
+            for (set, dir) in &blows {
                 let ned = (0..3).map(|k| set[k] * u[k].n).sum::<f64>(); // kN
                 let nqp = (0..3).map(|k| qp[k] * u[k].n).sum::<f64>();
                 if ned <= 0.0 {
                     continue;
                 }
+                n_max = n_max.max(ned);
                 let nn = ned * 1000.0 / (ac * n.fcd);
                 let mut lam = [0.0; 2];
                 let mut m2 = [0.0; 2];
@@ -1601,8 +1862,11 @@ fn check_column(
                     } else {
                         0.0
                     };
-                    m02[k] = m2a;
-                    m0e[k] = (cn.m0e_a * m2a + cn.m0e_b * m1a).max(cn.m0e_b * m2a);
+                    // the wind's own moment, whichever way it blows: at
+                    // the ends as in the middle, on the safe side
+                    let mw = if k == *dir { set[3] * wind.m[k] } else { 0.0 };
+                    m02[k] = m2a + mw;
+                    m0e[k] = (cn.m0e_a * m2a + cn.m0e_b * m1a).max(cn.m0e_b * m2a) + mw;
                     let dd = shape.depth(k);
                     lam[k] = l0 * 1000.0 / shape.radius(k);
                     // φef (5.19): the moments grow with the loads, so
@@ -1704,7 +1968,7 @@ fn check_column(
             return Err("stĺp nie je tlačený".into());
         };
         // As,min, As,max (9.5.2)
-        let as_min = (cn.as_min_n * ned * 1000.0 / n.fyd).max(cn.as_min_ac * ac);
+        let as_min = (cn.as_min_n * n_max * 1000.0 / n.fyd).max(cn.as_min_ac * ac);
         let as_max = cn.as_max * ac;
         // links (9.5.3)
         let s_max = (cn.link_s_phi * phi).min(shape.least()).min(cn.link_s_mm);
@@ -1808,6 +2072,16 @@ fn check_column(
             ),
             0.0,
         ));
+        if !wind.text.is_empty() {
+            items.push((
+                "Vietor (STN EN 1991-1-4)".into(),
+                format!(
+                    "{}; v kombináciách aj ako hlavné zaťaženie, aj s priaznivým stálym zaťažením",
+                    wind.text
+                ),
+                0.0,
+            ));
+        }
         let chk = ColumnCheck {
             id: col.id,
             name: col.name.clone(),
@@ -1844,8 +2118,14 @@ fn check_column(
         (Some(b), _) => b,
         (None, Some(l)) => {
             let mut l = l;
-            l.notes
-                .push("ani najväčšia skúšaná výstuž nevyhovuje – zväčšite prierez".into());
+            l.notes.push(
+                if col.typed.is_some() {
+                    "ručne zadaná výstuž nevyhovuje – pridajte prúty alebo sa vráťte k návrhu z posudku"
+                } else {
+                    "ani najväčšia skúšaná výstuž nevyhovuje – zväčšite prierez"
+                }
+                .into(),
+            );
             l
         }
         (None, None) => return Err("do prierezu sa nevojde žiadna výstuž".into()),
@@ -2033,6 +2313,7 @@ mod tests {
         };
         let cn = ColNorm::of(&t, "C25/30").unwrap();
         let (sets, qp) = combos(&t, "A", "snow_up_to_1000").unwrap();
+        let sets: Vec<[f64; 4]> = sets.iter().map(|x| [x[0], x[1], x[2], 0.0]).collect();
         let col = |l: f64| FCol {
             id: ElementId::new(),
             name: "Stĺp S1".into(),
@@ -2043,6 +2324,7 @@ mod tests {
             top: l,
             in_wall: false,
             own: 0.0,
+            typed: None,
         };
         let unit = [[
             EndForces {
@@ -2055,9 +2337,7 @@ mod tests {
             },
             EndForces::default(),
         ]];
-        let model = Model::default();
         let short = check_column(
-            &model,
             &t,
             &s,
             &cn,
@@ -2068,10 +2348,10 @@ mod tests {
             &unit,
             &sets,
             qp,
+            &Wind::default(),
         )
         .unwrap();
         let tall = check_column(
-            &model,
             &t,
             &s,
             &cn,
@@ -2082,6 +2362,7 @@ mod tests {
             &unit,
             &sets,
             qp,
+            &Wind::default(),
         )
         .unwrap();
         assert!(short.ok() && tall.ok(), "{short:?} {tall:?}");
@@ -2095,6 +2376,79 @@ mod tests {
         // SK NA: φ ≥ 10 mm, links ≤ 15φ
         assert!(short.layout.phi >= 10.0);
         assert!(short.links.1 <= 15.0 * short.layout.phi + 1e-9);
+    }
+
+    /// The wind's moment comes on top, in its own direction; bars typed
+    /// by hand are checked as they are.
+    #[test]
+    fn the_wind_bends_a_column_and_typed_bars_are_checked() {
+        let t = combination_tables();
+        let s = Settings {
+            concrete: "C25/30".into(),
+            concrete_exposure: "XC1".into(),
+            col_exposure_out: "XC1".into(),
+            ..Default::default()
+        };
+        let cn = ColNorm::of(&t, "C25/30").unwrap();
+        let (_, qp) = combos(&t, "A", "snow_up_to_1000").unwrap();
+        let mut col = FCol {
+            id: ElementId::new(),
+            name: "Stĺp S2".into(),
+            pos: DVec2::ZERO,
+            rotation: 0.0,
+            shape: Shape::Rect { b: 250.0, h: 250.0 },
+            bottom: 0.0,
+            top: 3.0,
+            in_wall: true,
+            own: 0.0,
+            typed: None,
+        };
+        let unit = [[
+            EndForces {
+                n: 5.0,
+                ..Default::default()
+            },
+            EndForces::default(),
+            EndForces::default(),
+        ]];
+        let sets = [[1.35, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 1.5]];
+        let run = |col: &FCol, m: f64| {
+            let wind = Wind {
+                m: [m, 0.0],
+                text: "vietor".into(),
+                notes: vec![],
+            };
+            check_column(&t, &s, &cn, col, 3.0, true, false, &unit, &sets, qp, &wind).unwrap()
+        };
+        let calm = run(&col, 0.0);
+        let windy = run(&col, 20.0);
+        assert!(calm.ok() && windy.ok());
+        assert!(windy.med[0] >= 30.0 && windy.med[1] < 1.0, "{windy:?}");
+        assert!(windy.layout.area() > calm.layout.area());
+        // the designed bars typed by hand give the same; too few fail
+        col.typed = Some(windy.layout);
+        assert_eq!(run(&col, 20.0).items[0], windy.items[0]);
+        col.typed = Some(calm.layout);
+        assert!(!run(&col, 20.0).ok());
+    }
+
+    #[test]
+    fn typed_bars_stand_in_the_corners_first() {
+        use creabim_core::rebar::{Bar, Role, Shape as Bent};
+        let bar = |phi: f64, count: usize| Bar {
+            role: Role::Vertical,
+            phi,
+            shape: Bent::Straight { length: 3000.0 },
+            count,
+            spacing: None,
+            zones: vec![],
+        };
+        let sq = Shape::Rect { b: 250.0, h: 300.0 };
+        let l = typed_layout(&[bar(18.0, 6)], &sq).unwrap();
+        assert_eq!((l.n, l.phi, l.along), (6, 18.0, (2, 3)));
+        let l = typed_layout(&[bar(18.0, 4), bar(12.0, 4)], &sq).unwrap();
+        assert_eq!((l.n, l.phi, l.along), (8, 12.0, (3, 3)));
+        assert!(typed_layout(&[], &sq).is_none());
     }
 
     /// A column no reinforcement makes hold gets the least section by

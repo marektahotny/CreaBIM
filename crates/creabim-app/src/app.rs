@@ -13826,9 +13826,9 @@ crate::props::row(ui, "File names", |ui| {
                             label = l;
                         }
                     }
-                    // a cast lintel's or ring beam's bar marks (George
-                    // 2026-12-09)
-                    if matches!(k, ElementKind::Beam(_)) {
+                    // the bar marks of concrete beams and columns (George
+                    // 2026-12-09, columns 2026-12-22)
+                    if matches!(k, ElementKind::Beam(_) | ElementKind::Column(_)) {
                         let l = self.rebar_fields(ui, &e, k);
                         if !l.is_empty() {
                             label = l;

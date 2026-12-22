@@ -80,22 +80,31 @@ pub fn marks(model: &Model) -> Arc<Marks> {
     cached(&CACHE, model.revision(), || {
         let s = crate::statics::settings(model);
         let tables = crate::statics::tables(model);
-        let td = statics::take_down(model, &s, &tables);
-        let checks = rclintel::check_all(model, &td, &tables, &s);
-        let mut all = rcbars::element_bars(model, &checks, &tables, &s)?;
-        // the RC beams between supports (prievlaky) as the frame designs
-        // them (George 2026-12-11)
-        if let Some(n) = &checks.norm {
-            let cols = creabim_services::rccolumn::check_columns(model, &td, &tables, &s);
-            all.extend(rcbars::frame_beam_bars(model, &tables, &cols.beams));
-            // and its columns (George 2026-12-11: "výstuž stĺpov … chýba
-            // vo výkrese výstuže"); without their table rows none
-            if let Ok(c) = rcbars::column_bars(model, n, &tables, &cols.columns) {
-                all.extend(c);
-            }
-        }
-        Ok(all)
+        marks_with(model, &s, &tables)
     })
+}
+
+/// [`marks`] by the settings `s` and the norm `tables`, not cached.
+pub fn marks_with(
+    model: &Model,
+    s: &statics::Settings,
+    tables: &[creabim_core::fireparams::ParamTable],
+) -> Marks {
+    let td = statics::take_down(model, s, tables);
+    let checks = rclintel::check_all(model, &td, tables, s);
+    let mut all = rcbars::element_bars(model, &checks, tables, s)?;
+    // the RC beams between supports (prievlaky) as the frame designs
+    // them (George 2026-12-11)
+    if let Some(n) = &checks.norm {
+        let cols = creabim_services::rccolumn::check_columns(model, &td, tables, s);
+        all.extend(rcbars::frame_beam_bars(model, tables, &cols.beams));
+        // and its columns (George 2026-12-11: "výstuž stĺpov … chýba
+        // vo výkrese výstuže"); without their table rows none
+        if let Ok(c) = rcbars::column_bars(model, n, tables, &cols.columns) {
+            all.extend(c);
+        }
+    }
+    Ok(all)
 }
 
 /// Runs `f` with the bar marks of `model` pinned, for work on copies of
@@ -136,6 +145,8 @@ pub struct Detail {
     pub bearing: f64,
     /// The concrete's top above ±0,000, m.
     pub top: f64,
+    /// How deep the ring beam is a lintel is merged with, m.
+    pub ring_depth: Option<f64>,
 }
 
 /// What a column's detail draws besides a beam's: its foot above
@@ -257,8 +268,12 @@ fn merged(all: &[&[Bar]]) -> Vec<Bar> {
 /// A ring beam position's bars: its stirrups summed over its beams, its
 /// tie bars run round the whole position (all its beams, `length` m) in
 /// stock bars, lapped, as one mark a diameter (the sample's "ØR12,
-/// bm=200,00"): as many side by side as a beam has.
-fn ring_bars(beams: &[&ElementBars], length: f64) -> Vec<Bar> {
+/// bm=200,00"): as many side by side as a beam has. A diameter only some
+/// of the beams have, or in another number, runs along those only.
+/// `beams`: each with its own length, m.
+fn ring_bars(beams: &[(&ElementBars, f64)], length: f64) -> Vec<Bar> {
+    let lengths: Vec<f64> = beams.iter().map(|b| b.1).collect();
+    let beams: Vec<&ElementBars> = beams.iter().map(|b| b.0).collect();
     let lists: Vec<&[Bar]> = beams.iter().map(|b| b.bars.as_slice()).collect();
     let mut out: Vec<Bar> = merged(&lists).into_iter().filter(|b| !is_run(b)).collect();
     let mut phis: Vec<f64> = vec![];
@@ -272,7 +287,7 @@ fn ring_bars(beams: &[&ElementBars], length: f64) -> Vec<Bar> {
         }
     }
     for phi in phis {
-        let n = beams
+        let counts: Vec<usize> = beams
             .iter()
             .map(|e| {
                 e.bars
@@ -281,8 +296,18 @@ fn ring_bars(beams: &[&ElementBars], length: f64) -> Vec<Bar> {
                     .map(|b| b.count)
                     .sum::<usize>()
             })
-            .max()
-            .unwrap_or(0);
+            .collect();
+        let n = counts.iter().copied().max().unwrap_or(0);
+        let length = if counts.iter().all(|c| *c == n) {
+            length
+        } else {
+            let along: f64 = counts
+                .iter()
+                .zip(&lengths)
+                .map(|(c, l)| *c as f64 * l)
+                .sum();
+            along / n.max(1) as f64
+        };
         let lap = beams
             .iter()
             .flat_map(|e| e.laps.iter())
@@ -366,17 +391,30 @@ fn make_details(model: &Model) -> Vec<Detail> {
                     under,
                     bearing,
                     top: b.top(model),
+                    ring_depth: b
+                        .lintel
+                        .as_ref()
+                        .and_then(|_| creabim_core::masonry::joined_ring_depth(model, b)),
                 });
             }
         }
         out.extend(here);
     }
     for p in structural::ring_positions(model) {
-        let mine: Vec<&ElementBars> = p
+        let mine: Vec<(&ElementBars, f64)> = p
             .beams
             .iter()
-            .filter_map(|id| all.iter().find(|x| x.id == *id))
+            .filter_map(|id| {
+                let len = beam(model, *id)?.length();
+                Some((all.iter().find(|x| x.id == *id)?, len))
+            })
             .collect();
+        // the bars typed for the whole position, as they are
+        let whole = p
+            .beams
+            .iter()
+            .filter_map(|id| beam(model, *id)?.rebar.as_ref())
+            .find(|r| r.whole);
         let Some(b) = p.beams.first().and_then(|id| beam(model, *id)) else {
             continue;
         };
@@ -390,7 +428,10 @@ fn make_details(model: &Model) -> Vec<Detail> {
             ring: true,
             beam: false,
             column: None,
-            bars: ring_bars(&mine, p.length),
+            bars: match whole {
+                Some(r) => r.bars.clone(),
+                None => ring_bars(&mine, p.length),
+            },
             length: p.length,
             width: p.width,
             depth: p.depth,
@@ -398,6 +439,7 @@ fn make_details(model: &Model) -> Vec<Detail> {
             under,
             bearing: 0.0,
             top: b.top(model),
+            ring_depth: None,
         });
     }
     // the RC columns by position, those with the same bars one detail
@@ -452,6 +494,7 @@ fn make_details(model: &Model) -> Vec<Detail> {
                 under: 0.0,
                 bearing: 0.0,
                 top: z1,
+                ring_depth: None,
             });
         }
         out.extend(here);
@@ -608,6 +651,24 @@ fn side_levels(n: usize, bot: f64, top: f64, inset: f64) -> Vec<f64> {
     (1..=n)
         .map(|i| lo + (hi - lo) * i as f64 / (n + 1) as f64)
         .collect()
+}
+
+/// The heights of the side bars `bar` of detail `d`: skin bars up the
+/// lower half; those longer than a lintel merged with a ring beam are the
+/// ring beam's own running through it, so they lie within its depth, from
+/// its lower bars up (as the engineer draws them, RD Baláž).
+fn distribution_levels(d: &Detail, bar: &Bar, bot: f64, top: f64, inset: f64, k: f64) -> Vec<f64> {
+    let n = bar.count / 2;
+    match d.ring_depth {
+        Some(ring) if bar.length() > d.length * 1000.0 && n > 0 => {
+            let lo = top - ring * 1000.0 * k + inset;
+            let hi = top - inset;
+            (0..n)
+                .map(|i| lo + (hi - lo) * i as f64 / n as f64)
+                .collect()
+        }
+        _ => side_levels(n, bot, top, inset),
+    }
 }
 
 /// The detail's bars in the order they are written: the stirrups, then
@@ -1556,7 +1617,7 @@ fn elevation(p: &mut Pen2, d: &Detail, k: f64, cover: f64, phi_w: f64, top: f64)
                 // skin bars: evenly up the lower half (to the neutral
                 // axis), one line per level
                 let s = x0 + (len_mm - length) / 2.0 * k;
-                for y in side_levels(bar.count / 2, bot, top, (cover + phi_w) * k) {
+                for y in distribution_levels(d, bar, bot, top, (cover + phi_w) * k, k) {
                     p.bar(vec![DVec2::new(s, y), DVec2::new(s + length * k, y)]);
                 }
             }
@@ -1744,7 +1805,7 @@ fn section(
     // skin bars on both side faces
     for bar in d.bars.iter().filter(|b| b.role == Role::Distribution) {
         let r = (bar.phi / 2.0 * k).max(0.35);
-        let levels = side_levels(bar.count / 2, bot, top, (cover + phi_w) * k);
+        let levels = distribution_levels(d, bar, bot, top, (cover + phi_w) * k, k);
         for y in &levels {
             p.dot(DVec2::new(x + inside(bar.phi), *y), r);
             p.dot(DVec2::new(x + b - inside(bar.phi), *y), r);
@@ -1908,6 +1969,30 @@ mod tests {
         assert_eq!(m.len(), 1, "{m:?}");
         // 4 bars × 15 m
         assert!((m[0].metres() - 60.0).abs() < 1e-9, "{}", m[0].metres());
+    }
+
+    /// Thicker bars typed on one piece of a ring beam run along it only:
+    /// neither they nor the others count over the whole length.
+    #[test]
+    fn a_piece_with_other_bars_does_not_double_the_ring_beams_steel() {
+        let run = |m: f64| Shape::Run {
+            metres: m,
+            lap: 0.0,
+        };
+        let piece = |phi: f64, n: usize, m: f64| ElementBars {
+            id: ElementId::new(),
+            name: String::new(),
+            bars: vec![bar(Role::Bottom, phi, run(m), n)],
+            manual: false,
+            short: vec![],
+            laps: vec![],
+            along: None,
+        };
+        let (a, b) = (piece(8.0, 4, 6.0), piece(12.0, 6, 3.0));
+        let out = ring_bars(&[(&a, 6.0), (&b, 3.0)], 9.0);
+        let metres = |phi: f64| out.iter().find(|x| x.phi == phi).unwrap().metres();
+        assert!((metres(8.0) - 24.0).abs() < 1e-9, "{out:?}");
+        assert!((metres(12.0) - 18.0).abs() < 1e-9, "{out:?}");
     }
 
     #[test]
