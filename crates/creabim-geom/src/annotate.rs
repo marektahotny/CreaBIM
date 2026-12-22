@@ -2753,6 +2753,7 @@ pub fn edge_reads(kind: &ElementKind) -> bool {
             | ElementKind::Stair(_)
             | ElementKind::Lift(_)
             | ElementKind::Escalator(_)
+            | ElementKind::RetainingWall(_)
             | ElementKind::Pipe(_)
             | ElementKind::Shaft(_)
             | ElementKind::Ceiling(_)

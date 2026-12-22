@@ -116,6 +116,17 @@ pub fn rings(model: &Model, e: &Element) -> Vec<RingInfo> {
                 reshapes: true,
             }]
         }
+        ElementKind::RetainingWall(w) => {
+            // where its own grips are: at the crown
+            let grips = w.grips(model);
+            vec![RingInfo {
+                ring: Ring::Outline,
+                corners: grips[..w.points.len()].iter().map(|g| g.0.at).collect(),
+                closed: w.closed,
+                normal: DVec3::Z,
+                reshapes: true,
+            }]
+        }
         // a detached soffit: its line at the eave, at its underside
         ElementKind::Soffit(s) if s.own.is_some() => {
             let Some(p) = s.place(model) else {
@@ -423,6 +434,10 @@ fn set_corner(e: &mut Element, ring: Ring, i: usize, p: DVec2) -> Result<(), Str
         *c = p.extend(c.z);
         return Ok(());
     }
+    if let ElementKind::RetainingWall(w) = &mut e.kind {
+        *w.points.get_mut(i).ok_or("that corner is gone")? = p;
+        return Ok(());
+    }
     if let ElementKind::Soffit(s) = &mut e.kind {
         s.set_point(i, p);
         return Ok(());
@@ -534,6 +549,7 @@ fn insert(e: &mut Element, ring: Ring, i: usize, p: DVec2) {
             }
         }
         (ElementKind::Soffit(s), Ring::Outline) => s.insert_point(i, p),
+        (ElementKind::RetainingWall(w), Ring::Outline) => w.insert_point(i, p),
         (ElementKind::Railing(r), Ring::Outline) => {
             let n = r.path.len();
             let z = match (r.path.get(i), r.path.get((i + 1).min(n.saturating_sub(1)))) {
@@ -592,6 +608,7 @@ fn remove(e: &mut Element, ring: Ring, i: usize) {
             sk.kinds.truncate(count);
         }
         (ElementKind::Soffit(s), Ring::Outline) => s.remove_point(i),
+        (ElementKind::RetainingWall(w), Ring::Outline) => w.remove_point(i),
         (ElementKind::Railing(r), Ring::Outline) => {
             if i < r.path.len() {
                 r.path.remove(i);
@@ -801,6 +818,7 @@ fn shape_problem(e: &Element, disc: bool) -> Option<String> {
         ElementKind::Railing(r) if r.stair.is_none() => {
             (r.path.iter().map(|p| p.truncate()).collect(), false, vec![])
         }
+        ElementKind::RetainingWall(w) => (w.points.clone(), w.closed, vec![]),
         ElementKind::Sketch(sk) if sk.circle.is_none() => (sk.points.clone(), sk.closed, vec![]),
         ElementKind::Detail(d) if d.kind.is_area() => (d.points.clone(), true, vec![]),
         ElementKind::Part(p) => match &p.form {
@@ -1038,7 +1056,10 @@ pub fn panel_hint(kind: &ElementKind) -> &'static str {
         ElementKind::Detail(_) => {
             "Click a point and press Delete to remove it; drag points to move them, a ◇ to add one. In this view only."
         }
-        ElementKind::Sketch(_) | ElementKind::Railing(_) | ElementKind::Soffit(_) => {
+        ElementKind::Sketch(_)
+        | ElementKind::Railing(_)
+        | ElementKind::RetainingWall(_)
+        | ElementKind::Soffit(_) => {
             "Click a corner and press Delete to remove it; drag corners to move them, a ◇ to add one. Right-click for more."
         }
         ElementKind::Wall(w) if w.assembly.is_some() => {

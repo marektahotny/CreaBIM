@@ -37,6 +37,7 @@ pub fn tool_for(e: &Element) -> Option<Tool> {
         ElementKind::Railing(_) => Tool::Railing,
         ElementKind::Lift(_) => Tool::Lift,
         ElementKind::Escalator(_) => Tool::Escalator,
+        ElementKind::RetainingWall(_) => Tool::RetainingWall,
         ElementKind::Flashing(f) => match f.item {
             creabim_core::flashing::FlashingItem::Gutter(_) => Tool::Gutter,
             creabim_core::flashing::FlashingItem::Downpipe(_) => Tool::Downpipe,
@@ -262,6 +263,7 @@ pub fn pick_up(state: &mut PlanState, model: &Model, id: ElementId) -> Result<St
             s.members.roof_shape = r.shape;
             s.members.roof_pitch = r.pitch;
         }
+        ElementKind::RetainingWall(w) => s.members.retaining.like(w),
         ElementKind::Stair(st) if st.ramp.is_some() => s.members.ramp.like(st),
         ElementKind::Stair(st) => {
             s.members.stair_width = st.width;

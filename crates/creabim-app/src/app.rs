@@ -5700,7 +5700,7 @@ impl CreaBimApp {
         // walls and whole shapes drawn other than straight
         self.plan.ways.track(from.map(|a| a.truncate()), p);
         let ghost = crate::drawways::ghost(&self.plan, from.map(|a| a.truncate()), p);
-        if tool == Tool::Wall || tool.draws_outline() {
+        if matches!(tool, Tool::Wall | Tool::RetainingWall) || tool.draws_outline() {
             let flat = |q: DVec2| project(q.extend(z));
             crate::drawways::draw_marks(painter, &flat, &self.plan, Some(p));
             if let Some(g) = &ghost {
@@ -5860,6 +5860,7 @@ impl CreaBimApp {
                         | Tool::Lift
                         | Tool::Escalator
                         | Tool::Ramp
+                        | Tool::RetainingWall
                         | Tool::Railing
                         | Tool::Footing
                         | Tool::Gutter
@@ -13875,6 +13876,16 @@ crate::props::row(ui, "File names", |ui| {
                         label = l;
                     }
                 }
+                ElementKind::RetainingWall(w) => {
+                    let what = crate::retainingui::fields(ui, self.doc.model(), w);
+                    if !what.is_empty() {
+                        label = what;
+                    }
+                    let usage = creabim_core::library::MaterialUse::Member;
+                    if self.material_combo(ui, &mut w.material, usage) {
+                        label = "Material";
+                    }
+                }
                 ElementKind::Escalator(x) => {
                     let what = crate::escalatorui::fields(ui, self.doc.model(), x);
                     if !what.is_empty() {
@@ -17069,6 +17080,7 @@ pub(crate) fn kind_word(k: &ElementKind) -> &'static str {
         ElementKind::Stair(_) => "stair",
         ElementKind::Lift(_) => "elevator",
         ElementKind::Escalator(_) => "escalator",
+        ElementKind::RetainingWall(_) => "retaining wall",
         ElementKind::Railing(_) => "railing",
         ElementKind::CropBox(_) => "crop box",
         ElementKind::Object(_) => "object",

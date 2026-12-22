@@ -1959,6 +1959,32 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
     // a site plan: the building as its outer walls only, filled grey
     if let creabim_core::ViewKind::Plan { level, cut_height } = kind {
         if v.graphics.range.from_above && v.graphics.range.footprint {
+            // retaining walls by their stems, not with the footings the
+            // ground covers
+            let is_retaining = |id: ElementId| {
+                matches!(
+                    model.get(id).map(|e| &e.kind),
+                    Some(ElementKind::RetainingWall(_))
+                )
+            };
+            let mut retaining: Vec<ElementId> = vec![];
+            d.items.retain(|it| {
+                let id = it.id();
+                if !is_retaining(id) {
+                    return true;
+                }
+                if !retaining.contains(&id) {
+                    retaining.push(id);
+                }
+                false
+            });
+            for e in retaining.iter().filter_map(|id| model.get(*id)) {
+                if let ElementKind::RetainingWall(w) = &e.kind {
+                    let mut items = crate::retaining::site_items(model, e, w);
+                    crate::plan::category_pens(model, &mut items, &v.graphics);
+                    d.items.append(&mut items);
+                }
+            }
             d.items
                 .retain(|it| by_choice(it.id()) || !crate::sitefoot::hides(model, it.id()));
             d.items

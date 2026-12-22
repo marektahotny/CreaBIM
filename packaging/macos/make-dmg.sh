@@ -85,6 +85,10 @@ mkdir -p "$(dirname "$output")"
 if [[ -n $zip_output ]]; then
     ditto -c -k --keepParent "$app" "$zip_output"
 fi
-hdiutil create -volname "CreaBIM $version" -srcfolder "$stage" \
+# Left to itself hdiutil can size the image too small for what goes in
+# ("No space left on device"), so it is given room; the compressed image
+# does not grow by it.
+size=$(($(du -sm "$stage" | cut -f1) * 5 / 4 + 50))
+hdiutil create -volname "CreaBIM $version" -srcfolder "$stage" -size "${size}m" \
     -ov -format UDZO "$output"
 echo "Created $output for CreaBIM $version (release date $date)"

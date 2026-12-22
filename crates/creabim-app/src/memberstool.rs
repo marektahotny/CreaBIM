@@ -269,6 +269,8 @@ pub struct MemberSettings {
     pub dormer: crate::dormerui::DormerDraft,
     /// What the Elevator tool sets next (George 2026-12-22).
     pub lift: crate::liftui::LiftDraft,
+    /// What the Retaining wall tool sets next (George 2026-12-22).
+    pub retaining: crate::retainingui::RetainingDraft,
     /// What the Escalator tool sets next (George 2026-12-22).
     pub escalator: crate::escalatorui::EscalatorDraft,
     /// Heights and build-ups of new constructions (George 2026-11-24).
@@ -331,6 +333,7 @@ impl Default for MemberSettings {
             dormer: Default::default(),
             lift: crate::liftui::LiftDraft::new(),
             escalator: Default::default(),
+            retaining: Default::default(),
             place: Default::default(),
         }
     }
@@ -635,6 +638,7 @@ pub fn click(
         }
         Tool::Lift => crate::liftui::click(doc, level, p, state, selection),
         Tool::Escalator => crate::escalatorui::click(doc, level, p, state, selection),
+        Tool::RetainingWall => crate::retainingui::click(doc, level, p, state, selection),
         Tool::Ramp => crate::rampui::click(doc, level, p, state, selection),
         Tool::Dormer => crate::dormerui::click(doc, level, p, state, selection),
         Tool::Capping | Tool::ChimneyFlashing | Tool::RoofOutlet => {
@@ -1418,6 +1422,11 @@ pub fn preview(
             }
             for (l, _) in s.layout(rise).landings {
                 ring(&l);
+            }
+        }
+        (Tool::RetainingWall, Some(level)) => {
+            for r in crate::retainingui::ghost(model, level, state, b.truncate()) {
+                ring(&r);
             }
         }
         (Tool::Escalator, Some(level)) if a.distance(b) > 1e-3 => {
@@ -3529,6 +3538,7 @@ pub fn tool_options(state: &PlanState) -> Vec<serde_json::Value> {
         Tool::Lift => crate::liftui::tool_options(&m.lift),
         Tool::Escalator => crate::escalatorui::tool_options(&m.escalator),
         Tool::Ramp => crate::rampui::tool_options(&m.ramp),
+        Tool::RetainingWall => crate::retainingui::tool_options(&m.retaining),
         Tool::Dormer => crate::dormerui::tool_options(&m.dormer),
         // an RC lintel between supports: its size comes from its span
         Tool::Beam if m.free_lintel => vec![
@@ -3801,6 +3811,9 @@ pub fn set_option(state: &mut PlanState, key: &str, v: f64) {
         "beam_depth" => m.beam_depth = v.clamp(0.05, 3.0),
         "pitch" => m.roof_pitch = v.clamp(1.0, 75.0),
         "lift_rotation" => m.lift.rotation = v.rem_euclid(360.0),
+        k if k.starts_with("retaining.") => {
+            crate::retainingui::set_option(&mut m.retaining, &k[10..], v);
+        }
         k if k.starts_with("ramp.") => crate::rampui::set_option(&mut m.ramp, &k[5..], v),
         "stair_width" => m.stair_width = v.clamp(0.5, 5.0),
         "stair_edge" => m.stair_build.edge_offset = v.clamp(0.0, 0.5),
@@ -3866,6 +3879,9 @@ pub fn toggle_option(state: &mut PlanState, what: &str) {
         "round" => m.set_round(true),
         "stair.winders" => m.stair_build.winders = !m.stair_build.winders,
         "stair.left" => m.stair_build.left = !m.stair_build.left,
+        w if w.starts_with("retaining.") => {
+            crate::retainingui::toggle_option(&mut m.retaining, &w[10..]);
+        }
         w if w.starts_with("ramp.") => crate::rampui::toggle_option(&mut m.ramp, &w[5..]),
         "stair.risers" => m.stair_build.risers_closed = !m.stair_build.risers_closed,
         "footing.strip" | "footing.pad" | "footing.pile" => {

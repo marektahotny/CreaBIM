@@ -2665,6 +2665,7 @@ pub fn level_of(kind: &ElementKind) -> Option<ElementId> {
         ElementKind::Dormer(d) => d.level,
         ElementKind::Lift(l) => l.level,
         ElementKind::Escalator(x) => x.level,
+        ElementKind::RetainingWall(w) => w.level,
         _ => return None,
     })
 }
@@ -2687,6 +2688,7 @@ pub fn level_mut(kind: &mut ElementKind) -> Option<&mut ElementId> {
         ElementKind::Dormer(d) => &mut d.level,
         ElementKind::Lift(l) => &mut l.level,
         ElementKind::Escalator(x) => &mut x.level,
+        ElementKind::RetainingWall(w) => &mut w.level,
         _ => return None,
     })
 }
@@ -2700,6 +2702,7 @@ pub fn material_mut(kind: &mut ElementKind) -> Option<&mut Option<ElementId>> {
         ElementKind::Stair(s) => &mut s.material,
         ElementKind::Lift(l) => &mut l.material,
         ElementKind::Railing(r) => &mut r.material,
+        ElementKind::RetainingWall(w) => &mut w.material,
         ElementKind::Footing(f) => &mut f.material,
         ElementKind::Part(p) => &mut p.material,
         ElementKind::Site(s) => &mut s.material,
@@ -2715,6 +2718,7 @@ pub fn material(kind: &ElementKind) -> Option<ElementId> {
         ElementKind::Stair(s) => s.material,
         ElementKind::Lift(l) => l.material,
         ElementKind::Railing(r) => r.material,
+        ElementKind::RetainingWall(w) => w.material,
         ElementKind::Footing(f) => f.material,
         ElementKind::Part(p) => p.material,
         ElementKind::Site(s) => s.material,
@@ -2846,6 +2850,18 @@ pub fn transform(model: &Model, kind: &mut ElementKind, t: &Xform) -> Option<()>
                 }
             }
         }
+        ElementKind::RetainingWall(w) => {
+            let o = t.point2(DVec2::ZERO);
+            for p in &mut w.points {
+                *p = t.point2(*p);
+            }
+            // a mirror turns its sides and its arcs over
+            if (t.point2(DVec2::X) - o).perp_dot(t.point2(DVec2::Y) - o) < 0.0 {
+                w.flip();
+                w.bulges.iter_mut().for_each(|k| *k = -*k);
+            }
+            w.base_offset += dz;
+        }
         ElementKind::Escalator(x) => {
             let d = DVec2::from_angle(x.rotation.to_radians());
             x.at = t.point2(x.at);
@@ -2923,6 +2939,11 @@ pub fn pivot(model: &Model, e: &Element) -> Option<DVec3> {
         }
         ElementKind::Stair(s) => s.start.extend(s.base(model)),
         ElementKind::Lift(l) => l.at.extend(elevation(model, l.level) + l.base_offset),
+        ElementKind::RetainingWall(w) => {
+            let n = w.points.len().max(1) as f64;
+            let c = w.points.iter().sum::<DVec2>() / n;
+            c.extend(elevation(model, w.level) + w.base_offset)
+        }
         ElementKind::Escalator(x) => x.at.extend(elevation(model, x.level) + x.base_offset),
         ElementKind::Railing(r) => {
             let p = r.path_in(model);
@@ -3061,6 +3082,7 @@ pub fn grips(model: &Model, e: &Element) -> Vec<Grip> {
             });
             out
         }
+        ElementKind::RetainingWall(w) => w.grips(model).into_iter().map(|(g, _)| g).collect(),
         // its lower end moves it, its upper one turns it (and makes a
         // horizontal walkway longer)
         ElementKind::Escalator(x) => {
@@ -3375,6 +3397,7 @@ pub fn drag_grip(
                 }
             }
         }
+        ElementKind::RetainingWall(w) => w.drag(model, i, d, now.truncate(), step)?,
         ElementKind::Escalator(x) => match i {
             0 => x.at = now.truncate(),
             _ => {
@@ -3498,6 +3521,16 @@ pub fn readout(model: &Model, e: &Element) -> Option<String> {
             r.pitch,
             r.plan_area()
         ),
+        ElementKind::RetainingWall(w) => {
+            let (lo, hi) = w.span(model);
+            format!(
+                "{:.0} mm, {:.2} m high with its footing {:.2} m wide, {:.2} m long",
+                w.thickness * 1000.0,
+                hi - lo,
+                w.footing_width(model),
+                w.quantities(model).length
+            )
+        }
         ElementKind::Escalator(x) => {
             let l = x.layout(model);
             format!(

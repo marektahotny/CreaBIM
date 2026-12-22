@@ -178,6 +178,7 @@ pub(crate) fn tool_icon(t: Tool) -> &'static str {
         Tool::Lift => "elevator",
         Tool::Escalator => "escalator",
         Tool::Ramp => "ramp",
+        Tool::RetainingWall => "retaining-wall",
         Tool::Footing => "footing",
         Tool::Gutter => "gutter",
         Tool::Downpipe => "downpipe",
@@ -3151,6 +3152,7 @@ impl CreaBimApp {
             _ if crate::roofwindowui::action(&mut self.plan.members.roof_window, head, arg) => {}
             _ if crate::roofwindowui::action(&mut self.plan.members.rooflight, head, arg) => {}
             _ if crate::roofwindowui::action(&mut self.plan.members.sun_tunnel, head, arg) => {}
+            _ if crate::retainingui::action(&mut self.plan, head, arg) => {}
             _ if crate::rampui::action(&mut self.plan.members.ramp, head, arg) => {}
             _ if crate::escalatorui::action(&mut self.plan.members.escalator, head, arg) => {}
             _ if crate::liftui::action(&mut self.plan.members.lift, head, arg) => {}
