@@ -315,8 +315,8 @@ impl Tool {
             Tool::Window => "Click on a wall to place a window.",
             Tool::Opening => "Click on a wall for a penetration through it (outline, cross, label P 300×300 sp. 300), or on a floor or ceiling slab for one through the slab (outline, broken line from corner to corner, label P 300×300). Pick the host and the shape in the top bar, the size in Properties.",
             Tool::Niche => "Click on a wall for a niche: a recess into its face, the wall thinner there. Width, height, depth, sill and the face (interior or exterior) in the top bar; doors and windows go into it as into the wall.",
-            Tool::Shaft => "Draw the shaft's outline like a slab (1–4: Polygon, Rectangle, Fill room, From sketch). It runs from this level to the one above, cutting every slab and roof in between.",
-            Tool::Slab => "Click the slab's corners, then the first again or Enter. A draws arcs, L lines; Esc or right-click takes back a point, right-click again leaves. 1–4: Polygon, Rectangle, Fill room, From sketch.",
+            Tool::Shaft => "Draw the shaft's outline like a slab (1–8: the ways of drawing, as in the palette). It runs from this level to the one above, cutting every slab and roof in between.",
+            Tool::Slab => "Click the slab's corners, then the first again or Enter. A draws arcs, L lines; Esc or right-click takes back a point, right-click again leaves. 1–8: the ways of drawing, as in the palette.",
             Tool::Mass => "Click to place a freeform mass you can then edit like a mesh.",
             Tool::Section => "Click two points for the section line. It looks to the left of the direction you draw.",
             Tool::Elevation => "Click two points for the elevation line, outside the building. It looks to the left of the direction you draw.",
@@ -344,7 +344,7 @@ impl Tool {
             Tool::Column => "Click to place a column. It runs up to the next level; set its size in the top bar or Properties.",
             Tool::Beam => "Click the beam's start, then its end; keep clicking to chain beams. Its top sits at the top of the storey. Esc or right-click ends.",
             Tool::Pipe => "Click where the pipe starts, then each next point; keep clicking to go on. Pick its system, type and size in the bar. Drains fall by their system's slope. Esc or right-click ends.",
-            Tool::Roof => "Draw the roof's outline like a slab (1–4: Polygon, Rectangle, Fill room, From sketch). Pick Flat, Mono-pitch, Gable or Hip in the bar first.",
+            Tool::Roof => "Draw the roof's outline like a slab (1–8: the ways of drawing, as in the palette). Pick Flat, Mono-pitch, Gable or Hip in the bar first.",
             Tool::Stair => "Click where the stair starts, then click the way it climbs; an L or a U turns where you click. It rises to the next level in equal risers.",
             Tool::Railing => "Click inside a stair to rail both its sides (near one side: only that side), or click the points of a path; click the last point again to finish.",
             Tool::Gutter => "Click along a roof's eave, corner by corner: the gutter hangs at the offsets set in the top bar. Click the last point again or press Enter to finish.",
@@ -362,7 +362,7 @@ impl Tool {
             Tool::Trim => "Trim or extend walls, beams, pipes, ducts and grid lines as in Revit: To corner (click two, each on the part that stays), To a reference (click the reference, then each element) or Split (click where it is cut). Pipes keep their fall; two pipes at different heights get a vertical piece. Key X; Shift+X splits.",
             Tool::Align => "Click a reference line (a wall face, slab edge, guide or grid line), then the edge of what to align: it turns parallel and moves flush. In Extend mode a wall, beam or grid line end stretches to the reference instead; in Stretch mode the face moves and the rest stays. Centre lines (dashed purple) can be picked too, both ways. In 3D, click a face, edge, corner, centre line or grid line, then a face.",
             Tool::Object => "Click to place the object picked in the Catalogue window. Sinks, WCs, kitchen units, beds and sofas back onto the nearest wall; Space turns the next one a quarter.",
-            Tool::Extrusion => "Draw the outline like a slab (1–4: Polygon, Rectangle, Fill room, From sketch). It is pulled up from its base by its height, set in the bar: a chimney, a hearth, a pier. In the 3D view, draw it on any face: it stands square out of that face.",
+            Tool::Extrusion => "Draw the outline like a slab (1–8: the ways of drawing, as in the palette). It is pulled up from its base by its height, set in the bar: a chimney, a hearth, a pier. In the 3D view, draw it on any face: it stands square out of that face.",
             Tool::Sweep => "Click a wall to run the profile along its top (coping) or base (plinth); it follows the wall. Or click the points of a path, and the last one again to finish. Pick the profile and its sizes in the bar.",
             Tool::Void => "Draw the void's outline like a slab. It cuts every wall, slab, roof, site surface and extrusion it meets, between its base and height: a firebox, a hole through a floor. In the 3D view, draw it on any face, a sloped roof or a wall: it cuts square into that face, as deep as Depth on a face.",
             Tool::Terrain => "Draw the ground's outline like a slab. It starts flat at the level; add spot heights in Properties to shape it. Paving drawn inside it sits flush.",
@@ -529,11 +529,9 @@ pub struct PlanState {
     /// is on (the right of the direction drawn, or flipped its left).
     pub wall_location: creabim_core::LocationLine,
     pub wall_flip: bool,
-    /// What the Wall tool draws (MU40): 0 straight, 1 an arc (start, end,
-    /// then a point it passes through), 2 a circle (centre, then radius).
-    pub wall_shape: u8,
-    /// An arc wall's end, once clicked: the next click bends it.
-    pub wall_arc_end: Option<DVec2>,
+    /// How walls and the sides of outlines are drawn, what is clicked of
+    /// them, and the palette they are picked from.
+    pub ways: crate::drawways::Ways,
     /// Section line handle being dragged, and the line when the drag began.
     drag: Option<(Handle, DVec2, DVec2, DVec2)>,
     /// Dimension being drawn: its points so far, attached and as drawn.
@@ -587,8 +585,6 @@ pub struct PlanState {
     pub slab_mode: crate::slabtool::SlabMode,
     /// What the underfloor heating zone tool draws.
     pub ufh_zone: crate::roomtool::UfhZone,
-    /// The next side of a slab outline is an arc.
-    pub slab_arc: bool,
     /// A new slab thickness keeps the underside where it is (the top
     /// moves) instead of the top.
     pub slab_keep_bottom: bool,
@@ -875,8 +871,7 @@ impl Default for PlanState {
             wall_thickness: 0.2,
             wall_location: Default::default(),
             wall_flip: false,
-            wall_shape: 0,
-            wall_arc_end: None,
+            ways: Default::default(),
             drag: None,
             dim: vec![],
             tag_host: None,
@@ -898,7 +893,6 @@ impl Default for PlanState {
             outline: None,
             slab_mode: Default::default(),
             ufh_zone: Default::default(),
-            slab_arc: false,
             slab_keep_bottom: false,
             boxsel: None,
             pivot: modal::Pivot::default(),
@@ -1021,6 +1015,7 @@ impl PlanState {
     /// Drop any half-finished tool input.
     pub fn cancel(&mut self) {
         self.pending = None;
+        self.ways.reset();
         self.dim.clear();
         self.chain_line = None;
         self.chain_dim = None;
@@ -1045,6 +1040,7 @@ impl PlanState {
     /// Is a tool part way through, with clicks to undo?
     pub fn has_input(&self) -> bool {
         self.pending.is_some()
+            || self.ways.has_input()
             || self.members.pipe.edit_first.is_some()
             || self.trim.has_input()
             || !self.dim.is_empty()
@@ -2422,20 +2418,39 @@ fn show_pane(
         || matches!(tool, Tool::Line | Tool::Polyline)
             && matches!(kind, PaneKind::Plan { .. } | PaneKind::Section { .. });
     let mut tracker_enter = false;
-    let hover_world = match (state.pending.or(detail_last), pointer_world, line_tool) {
-        (Some(a), Some(b), true) if response.hovered() => {
+    // what is being set: a line's length and angle, a rectangle's sides, a
+    // radius... An outline drawn here takes them too (George 2026-12-22)
+    let outline_here = matches!(kind, PaneKind::Plan { level }
+        if state.outline.as_ref().is_some_and(|o| o.level == level));
+    let whole_shape =
+        matches!(kind, PaneKind::Plan { .. }) && tool.draws_outline() && state.pending.is_some();
+    let aim = (line_tool || outline_here || whole_shape)
+        .then(|| crate::drawways::Aim::of(state, state.pending.or(detail_last)))
+        .flatten();
+    let hover_world = match (aim, pointer_world) {
+        (Some(aim), Some(b)) if response.hovered() => {
             if state.tracker.keys(ui.ctx()) == crate::tracker::Keys::Enter {
                 tracker_enter = true;
             }
-            Some(state.tracker.end(a, b))
+            Some(aim.point(&state.tracker, b))
         }
         _ => {
-            if state.pending.is_none() && !state.tracker.fields.iter().all(String::is_empty) {
+            if state.pending.is_none()
+                && state.outline.is_none()
+                && !state.tracker.fields.iter().all(String::is_empty)
+            {
                 state.tracker.clear();
             }
             pointer_world
         }
     };
+    if let Some(p) = hover_world {
+        // an arc about a centre goes the way the pointer went round it
+        state.ways.track(state.pending, p);
+        if let Some(o) = state.outline.as_mut().filter(|_| outline_here) {
+            o.track(state.ways.side, p);
+        }
+    }
     // temporary dimensions while drawing: from the point being placed (or
     // what a click would place) to the construction beside it, and a
     // typed value setting one of them (George 2026-12-07, as Revit's)
@@ -2477,7 +2492,7 @@ fn show_pane(
                 snaps::draw_guides(&painter, &project, &guides, &t.guides);
                 snaps::draw_guided(&painter, &project, t, &guides, from);
             }
-            o.draw(&painter, &project, hover_world);
+            o.draw(state.ways.side, &painter, &project, hover_world);
             // hard landscape and earthworks: how far the pointer is from
             // the house's load-bearing faces (George 2026-12-03)
             if let (Tool::Paving | Tool::Terrain, Some(h)) = (tool, hover_world) {
@@ -2497,14 +2512,38 @@ fn show_pane(
                     here && !typing && i.key_pressed(egui::Key::Backspace),
                 )
             });
-            let click = match (response.clicked(), hover_world, response.hover_pos()) {
-                (true, Some(p), Some(h)) => Some((p, o.near_first(h, &project))),
+            if let (Some(aim), Some(b), Some(at)) = (aim, hover_world, response.hover_pos()) {
+                let look = crate::handles::PillLook::of(&crate::theme::Palette::of(ui.ctx()));
+                let step = snap_cfg.step_label();
+                crate::tracker::draw(&painter, at, &state.tracker, &aim.fields(b), &step, &look);
+            }
+            // an edge asked for: the next side runs along or square to it
+            if response.clicked() {
+                if let Some(p) = pointer_world {
+                    if crate::drawways::hold_click(doc.model(), level, p, state) {
+                        return None;
+                    }
+                }
+            }
+            let click = match (
+                response.clicked() || tracker_enter,
+                hover_world,
+                response.hover_pos(),
+            ) {
+                (true, Some(p), Some(h)) => {
+                    let typed = state.tracker.typing();
+                    state.tracker.clear();
+                    Some((p, !typed && o.near_first(h, &project)))
+                }
                 _ => None,
             };
             let right = response.secondary_clicked() && !shift;
             let double = response.double_clicked();
             let enter = enter || std::mem::take(&mut state.close_outline);
-            let arc = state.slab_arc;
+            if click.is_some() {
+                state.ways.hold = None;
+            }
+            let arc = state.ways.side;
             let next = state
                 .outline
                 .as_mut()?
@@ -3588,6 +3627,23 @@ fn show_pane(
             }
         }
     }
+    // walls being drawn: Enter ends them, C closes them, Backspace takes
+    // one back; and a smooth outline ends on Enter or a double-click
+    if let (PaneKind::Plan { level }, true, false) = (kind, response.hovered(), tracker_enter) {
+        if let Some(e) = crate::drawways::wall_keys(ui.ctx(), doc, level, state, selection) {
+            return Some(e.to_string());
+        }
+        if let Some(e) = crate::slabtool::shape_keys(
+            ui.ctx(),
+            doc,
+            level,
+            response.double_clicked(),
+            state,
+            selection,
+        ) {
+            return Some(e.to_string());
+        }
+    }
     // a gutter traced: Enter hangs it
     if let (Tool::Gutter | Tool::Soffit, PaneKind::Plan { level }) = (tool, kind) {
         let enter = response.hovered()
@@ -3726,6 +3782,25 @@ fn show_pane(
     } else if tool != Tool::Measure {
         state.measured = None;
     }
+    // the walls or the whole shape the pointer would make now
+    if let (PaneKind::Plan { level }, true) = (kind, tool == Tool::Wall || tool.draws_outline()) {
+        let at = |p: DVec2| Some(xf.to_screen(p));
+        crate::drawways::draw_marks(&painter, &at, state, hover_world);
+        if let Some(p) = hover_world {
+            if let Some(g) = crate::drawways::ghost(state, state.pending, p) {
+                let walls: Vec<Wall> = g
+                    .paths
+                    .iter()
+                    .filter(|_| tool == Tool::Wall)
+                    .filter_map(|path| {
+                        crate::drawways::walls_along(doc.model(), level, state, path.clone()).ok()
+                    })
+                    .flatten()
+                    .collect();
+                crate::drawways::draw_ghost(&painter, &at, &g, Some(&walls), p);
+            }
+        }
+    }
     // preview of the tool in progress
     if let (Some(a), Some(b)) = (state.pending, hover_world) {
         let accent = Stroke::new(1.5, crate::theme::interaction());
@@ -3773,40 +3848,17 @@ fn show_pane(
                     a.extend(0.0),
                     b.extend(0.0),
                 );
-                // an arc, circle or rectangle of walls being drawn: its
-                // centrelines and both faces (MU40); no straight line to
-                // the pointer, which read as a straight wall
-                let shape = (tool == Tool::Wall)
-                    .then(|| wall_shape_preview(state, a, b))
-                    .flatten();
-                if shape.is_none() {
+                // an arc or a whole shape of walls draws its own ghost
+                // below: no straight line to the pointer, which read as a
+                // straight wall (MU40)
+                let shape =
+                    tool == Tool::Wall && crate::drawways::ghost(state, Some(a), b).is_some();
+                if shape {
+                    // drawn below, with the whole shapes of outlines
+                } else {
                     painter.line_segment([xf.to_screen(a), xf.to_screen(b)], accent);
-                } else if state.wall_shape == 2 {
-                    // a circle's radius, faint
-                    painter.extend(egui::Shape::dashed_line(
-                        &[xf.to_screen(a), xf.to_screen(b)],
-                        Stroke::new(1.0, accent.color.gamma_multiply(0.6)),
-                        6.0,
-                        4.0,
-                    ));
                 }
-                if let Some(lines) = shape {
-                    let t = state.wall_thickness / 2.0;
-                    for pts in lines {
-                        painter.add(egui::Shape::line(
-                            pts.iter().map(|p| xf.to_screen(*p)).collect(),
-                            Stroke::new(2.0, accent.color),
-                        ));
-                        for side in [-t, t] {
-                            painter.add(egui::Shape::line(
-                                offset_line(&pts, side)
-                                    .iter()
-                                    .map(|p| xf.to_screen(*p))
-                                    .collect(),
-                                Stroke::new(1.0, accent.color),
-                            ));
-                        }
-                    }
+                if shape {
                 } else if tool == Tool::Wall && matches!(kind, PaneKind::Plan { .. }) {
                     // the wall's faces about the line it is drawn along
                     if let Some(faces) = wall_preview(doc.model(), state, a, b) {
@@ -3823,58 +3875,19 @@ fn show_pane(
                         crate::tempdims::draw_angles(&painter, &xf, &angles, dark);
                     }
                 }
-                let len = a.distance(b);
-                let text = match (tool, state.wall_shape) {
-                    (Tool::Wall, 2) => format!("R {}", crate::units::len(len)),
-                    (Tool::Wall, 3) => format!(
-                        "{} × {}",
-                        crate::units::len((b.x - a.x).abs()),
-                        crate::units::len((b.y - a.y).abs())
-                    ),
-                    (Tool::Wall, 1) => match state.wall_arc_end.and_then(|e| {
-                        bulge_through(a, b, e).map(|k| creabim_core::sketch::Curve::arc(a, e, k))
-                    }) {
-                        Some(c) => format!(
-                            "Arc {}",
-                            crate::units::len(
-                                c.points()
-                                    .windows(2)
-                                    .map(|w| w[0].distance(w[1]))
-                                    .sum::<f64>()
-                            )
-                        ),
-                        None => crate::units::len(len),
-                    },
-                    _ => crate::units::len(len),
-                };
-                painter.text(
-                    xf.to_screen((a + b) / 2.0) + Vec2::new(0.0, -12.0),
-                    egui::Align2::CENTER_BOTTOM,
-                    text,
-                    egui::FontId::proportional(13.0),
-                    accent.color,
-                );
+                if !shape {
+                    painter.text(
+                        xf.to_screen((a + b) / 2.0) + Vec2::new(0.0, -12.0),
+                        egui::Align2::CENTER_BOTTOM,
+                        crate::units::len(a.distance(b)),
+                        egui::FontId::proportional(13.0),
+                        accent.color,
+                    );
+                }
             }
             t if t.draws_outline() => {
-                painter.rect_stroke(
-                    Rect::from_two_pos(xf.to_screen(a), xf.to_screen(b)),
-                    0.0,
-                    accent,
-                    egui::StrokeKind::Middle,
-                );
-                // its size as it is drawn (George 2026-12-03: a parking
-                // space could not be drawn to size)
-                painter.text(
-                    xf.to_screen((a + b) / 2.0),
-                    egui::Align2::CENTER_CENTER,
-                    format!(
-                        "{} × {}",
-                        crate::units::len((b.x - a.x).abs()),
-                        crate::units::len((b.y - a.y).abs())
-                    ),
-                    egui::FontId::proportional(13.0),
-                    accent.color,
-                );
+                // its whole shape, with its size, is drawn below (George
+                // 2026-12-03: a parking space could not be drawn to size)
                 if let (Tool::Paving | Tool::Terrain, PaneKind::Plan { level }) = (t, kind) {
                     let dims = crate::tempdims::from_house(doc.model(), level, b, state.temp_ref);
                     let dark = crate::theme::Palette::of(ui.ctx()).dark;
@@ -4063,8 +4076,8 @@ fn show_pane(
         crate::handles::plain_pill(&painter, at + Vec2::new(16.0, 18.0), &text, &look);
     }
     // the tracker's pill by the pointer
-    if let (true, Some(a), Some(b), Some(at)) = (
-        line_tool,
+    if let (Some(aim), Some(a), Some(b), Some(at)) = (
+        aim,
         state.pending.or(detail_last),
         hover_world,
         response.hover_pos(),
@@ -4074,8 +4087,7 @@ fn show_pane(
             &painter,
             at,
             &state.tracker,
-            a.distance(b),
-            crate::tracker::angle_of(a, b),
+            &aim.fields(b),
             &snap_cfg.step_label(),
             &look,
         );
@@ -4798,40 +4810,6 @@ pub fn new_wall(
     w
 }
 
-/// The centrelines the Wall tool's shape would make from its clicks so
-/// far (`a`, the arc's end if clicked) to the pointer `b`, for its ghost in
-/// plans and in 3D (MU40): an arc, a circle, a rectangle's four sides.
-/// None for a straight wall, which draws its own.
-pub fn wall_shape_preview(state: &PlanState, a: DVec2, b: DVec2) -> Option<Vec<Vec<DVec2>>> {
-    match (state.wall_shape, state.wall_arc_end) {
-        // the arc's end not yet clicked: already an arc (a quarter turn),
-        // so it never reads as a straight wall; the next click bends it
-        (1, None) if a.distance(b) > 1e-6 => Some(vec![creabim_core::sketch::Curve::arc(
-            a,
-            b,
-            -(std::f64::consts::PI / 8.0).tan(),
-        )
-        .points()]),
-        (1, Some(e)) => Some(vec![match bulge_through(a, b, e) {
-            Some(k) => creabim_core::sketch::Curve::arc(a, e, k).points(),
-            None => vec![a, e],
-        }]),
-        (2, _) if a.distance(b) > 1e-6 => Some(vec![(0..=72)
-            .map(|i| a + DVec2::from_angle(i as f64 / 72.0 * std::f64::consts::TAU) * a.distance(b))
-            .collect()]),
-        (3, _) => Some(vec![vec![
-            a,
-            DVec2::new(b.x, a.y),
-            b,
-            DVec2::new(a.x, b.y),
-            a,
-        ]]),
-        _ => None,
-    }
-}
-
-/// The bulge of the arc from `a` through `t` to `b` (as [`Wall::bulge`]);
-/// none when the three are in a line.
 /// `pts` moved `d` to its left, corner by corner (a ghost's faces).
 pub fn offset_line(pts: &[DVec2], d: f64) -> Vec<DVec2> {
     let n = pts.len();
@@ -4848,29 +4826,6 @@ pub fn offset_line(pts: &[DVec2], d: f64) -> Vec<DVec2> {
             pts[i] + dir.perp() * d
         })
         .collect()
-}
-
-pub fn bulge_through(a: DVec2, t: DVec2, b: DVec2) -> Option<f64> {
-    let d = 2.0 * (a.x * (t.y - b.y) + t.x * (b.y - a.y) + b.x * (a.y - t.y));
-    if d.abs() < 1e-9 {
-        return None;
-    }
-    let sq = |p: DVec2| p.length_squared();
-    let c = DVec2::new(
-        (sq(a) * (t.y - b.y) + sq(t) * (b.y - a.y) + sq(b) * (a.y - t.y)) / d,
-        (sq(a) * (b.x - t.x) + sq(t) * (a.x - b.x) + sq(b) * (t.x - a.x)) / d,
-    );
-    let tau = std::f64::consts::TAU;
-    let ang = |p: DVec2| (p - c).y.atan2((p - c).x);
-    let norm = |x: f64| x.rem_euclid(tau);
-    let (a0, at, ae) = (ang(a), ang(t), ang(b));
-    let sweep = if norm(at - a0) < norm(ae - a0) {
-        norm(ae - a0)
-    } else {
-        -norm(a0 - ae)
-    };
-    // Curve::arc's bulge: tan(sweep / 4), anticlockwise positive
-    Some((sweep / 4.0).tan())
 }
 
 /// The faces of the wall being drawn from `a` to `b`, and where its
@@ -4936,108 +4891,7 @@ fn plan_click(
             }
             Some(_) => Ok(()),
         },
-        // a circle: its centre, then a point on it; two half walls (MU40)
-        Tool::Wall if state.wall_shape == 2 => match state.pending.take() {
-            None => {
-                state.pending = Some(p);
-                state.status = Some("Circle wall: click a point on it (its radius).".into());
-                Ok(())
-            }
-            Some(c) if c.distance(p) > 0.1 => {
-                let a = p;
-                let b = c - (p - c);
-                let mut w1 = new_wall(doc.model(), level, state, a, b);
-                let mut w2 = new_wall(doc.model(), level, state, b, a);
-                for (w, s, e) in [(&mut w1, a, b), (&mut w2, b, a)] {
-                    // on its centreline: a curve's location line is its middle
-                    w.start = s;
-                    w.end = e;
-                    w.bulge = 1.0;
-                }
-                let e1 = state.typed(doc.model(), Element::new("Wall", ElementKind::Wall(w1)));
-                let e2 = state.typed(doc.model(), Element::new("Wall", ElementKind::Wall(w2)));
-                selection.only(e1.id);
-                state.status = Some(format!(
-                    "Circle wall, radius {}: two half walls. Click a centre for another.",
-                    crate::units::len(c.distance(p))
-                ));
-                doc.commit(Transaction::new("Draw circle wall").insert(e1).insert(e2))
-            }
-            Some(_) => Ok(()),
-        },
-        // a rectangle of walls: two opposite corners (MU40)
-        Tool::Wall if state.wall_shape == 3 => match state.pending.take() {
-            None => {
-                state.pending = Some(p);
-                state.status = Some("Rectangle of walls: click the opposite corner.".into());
-                Ok(())
-            }
-            Some(a) if (p - a).abs().min_element() > 0.1 => {
-                let c = [a, DVec2::new(p.x, a.y), p, DVec2::new(a.x, p.y)];
-                let mut tx = Transaction::new("Draw rectangle of walls");
-                let mut first = None;
-                for i in 0..4 {
-                    let w = new_wall(doc.model(), level, state, c[i], c[(i + 1) % 4]);
-                    let e = state.typed(doc.model(), Element::new("Wall", ElementKind::Wall(w)));
-                    first.get_or_insert(e.id);
-                    tx = tx.insert(e);
-                }
-                if let Some(id) = first {
-                    selection.only(id);
-                }
-                state.status =
-                    Some("Four walls, joined at the corners. Click a corner for another.".into());
-                doc.commit(tx)
-            }
-            Some(_) => Ok(()),
-        },
-        // an arc: its start, its end, then a point it passes through
-        Tool::Wall if state.wall_shape == 1 => match (state.pending, state.wall_arc_end) {
-            (None, _) => {
-                state.pending = Some(p);
-                state.wall_arc_end = None;
-                state.status = Some("Arc wall: click its end.".into());
-                Ok(())
-            }
-            (Some(a), None) if a.distance(p) > 0.05 => {
-                state.wall_arc_end = Some(p);
-                state.status = Some("Arc wall: click a point it passes through.".into());
-                Ok(())
-            }
-            (Some(a), Some(b)) => {
-                let Some(bulge) = bulge_through(a, p, b) else {
-                    state.status =
-                        Some("That point is on the straight line: pick one off it.".into());
-                    return Ok(());
-                };
-                let mut w = new_wall(doc.model(), level, state, a, b);
-                w.start = a;
-                w.end = b;
-                w.bulge = bulge;
-                let e = state.typed(doc.model(), Element::new("Wall", ElementKind::Wall(w)));
-                selection.only(e.id);
-                // the next arc starts where this one ends
-                state.pending = Some(b);
-                state.wall_arc_end = None;
-                state.status = Some("Arc wall placed. Click the next one's end, or Esc.".into());
-                doc.commit(Transaction::new("Draw arc wall").insert(e))
-            }
-            _ => Ok(()),
-        },
-        Tool::Wall => match state.pending {
-            None => {
-                state.pending = Some(p);
-                Ok(())
-            }
-            Some(a) if a.distance(p) > 0.05 => {
-                let w = new_wall(doc.model(), level, state, a, p);
-                let e = state.typed(doc.model(), Element::new("Wall", ElementKind::Wall(w)));
-                selection.only(e.id);
-                state.pending = Some(p);
-                doc.commit(Transaction::new("Draw wall").insert(e))
-            }
-            Some(_) => Ok(()),
-        },
+        Tool::Wall => crate::drawways::wall_click(doc, level, p, state, selection),
         Tool::Door | Tool::Window | Tool::Opening | Tool::Niche => {
             place_opening(doc, level, p, tool, state, selection)
         }
@@ -12221,25 +12075,6 @@ mod dimension_chain_tests {
 
 #[cfg(test)]
 mod tests {
-
-    #[test]
-    fn an_arc_wall_passes_through_the_point_clicked() {
-        let (a, b) = (DVec2::new(3.0, 0.0), DVec2::new(-3.0, 0.0));
-        for t in [
-            DVec2::new(0.0, 3.0),
-            DVec2::new(0.0, -3.0),
-            DVec2::new(2.0, 1.0),
-        ] {
-            let k = bulge_through(a, t, b).unwrap();
-            let c = creabim_core::sketch::Curve::arc(a, b, k);
-            let pts = c.points();
-            let near = pts.iter().map(|p| p.distance(t)).fold(f64::MAX, f64::min);
-            // within a step of the arc's own drawing
-            assert!(near < 0.25, "{t}: {near}");
-        }
-        assert!(bulge_through(a, DVec2::ZERO, b).is_none());
-    }
-
     /// A section drawn in a VZT plan is a VZT section: its ducts over the
     /// blind building, marked only in the VZT plans (George 2026-11-27).
     #[test]

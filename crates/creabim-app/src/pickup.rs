@@ -216,7 +216,7 @@ pub fn pick_up(state: &mut PlanState, model: &Model, id: ElementId) -> Result<St
             s.wall_thickness = w.thickness;
             s.wall_location = w.location;
             s.wall_flip = w.flip;
-            s.wall_shape = 0;
+            s.ways.wall = crate::drawways::Way::Line;
         }
         ElementKind::Opening(o) => {
             let size = [o.width, o.height, o.sill];

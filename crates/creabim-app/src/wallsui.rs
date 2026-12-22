@@ -1239,17 +1239,21 @@ impl CreaBimApp {
                         format!("New walls are drawn on their {}.", l.label().to_lowercase());
                 }
             }
-            "wall.shape" => {
-                self.plan.wall_shape = arg.parse().unwrap_or(0);
-                self.plan.pending = None;
-                self.plan.wall_arc_end = None;
-                self.status = match self.plan.wall_shape {
-                    1 => "Arc wall: click its start, its end, then a point it passes through.",
-                    2 => "Circle wall: click its centre, then a point on it.",
-                    3 => "Rectangle of walls: click a corner, then the opposite one.",
-                    _ => "Straight walls: click to start, click for each corner.",
+            "wall.way" => {
+                if let Some(w) = arg
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|i| crate::drawways::Way::WALLS.get(i))
+                {
+                    let going = self.plan.pending.is_some() || self.pending_3d.is_some();
+                    crate::drawways::pick_wall(&mut self.plan, *w, going);
+                    self.pending_3d = self.pending_3d.filter(|_| self.plan.ways.chain_goes_on());
+                    self.status = format!(
+                        "{}: {}",
+                        crate::i18n::tr(w.label()),
+                        crate::i18n::tr(w.hint())
+                    );
                 }
-                .into();
             }
             "tempdims.ref" => {
                 if let Some(r) = arg

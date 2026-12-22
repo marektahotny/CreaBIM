@@ -9,7 +9,13 @@ Pick the **Slab** tool, then a mode in the tool options (or its number key):
 - **Polygon** (`1`): click each corner, then the first corner again or `Enter`. Press `A` for an arc (click its end, then a point it passes through) and `L` to go back to straight lines.
 - **Rectangle** (`2`): click two opposite corners.
 - **Fill room** (`3`): click inside a room; the slab fills it to the walls.
-- **From sketch** (`4`): click a closed [sketch](sketches).
+- **From sketch** (`4`): click inside a closed [sketch](sketches), or a closed shape drafted in the plan.
+- **Turned rectangle** (`5`): click the two ends of its first side, then how wide it is.
+- **Circle** (`6`): click its centre, then a point on it, or type its radius.
+- **Ellipse** (`7`): click its centre, then the ends of both semi-axes.
+- **Smooth curve** (`8`): click the points it passes through, then `Enter` or the first point.
+
+The palette over the view has them all with icons, and more ways to draw one side of a polygon: an arc about a centre, or one that goes on smoothly from the side before.
 
 `Esc` or right-click takes back the last point, and again leaves the tool. Corners line up with earlier ones: dashed lines show when the pointer is level with or plumb under a corner.
 

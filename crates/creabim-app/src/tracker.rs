@@ -105,6 +105,16 @@ impl Tracker {
             .filter(|l| *l > 0.0)
     }
 
+    /// The size typed in field `i`, metres, if it reads as one: a
+    /// rectangle's width in the first and its depth in the second.
+    pub fn size(&self, i: usize) -> Option<f64> {
+        let t = self.fields.get(i)?.trim();
+        (!t.is_empty())
+            .then(|| crate::units::parse(t))
+            .flatten()
+            .filter(|l| *l > 0.0)
+    }
+
     /// The typed distance: like [`Tracker::length`], but 0 too (a
     /// temporary dimension typed 0 sets its element flush).
     pub fn distance(&self) -> Option<f64> {
@@ -150,14 +160,15 @@ pub fn angle_of(a: DVec2, b: DVec2) -> f64 {
 }
 
 /// The tracker's pill below and right of `at`: "Length 3000  Angle 90°
-/// Step 50 mm", a typed field in the accent with a caret on the active
-/// one, on the theme's raised surface.
+/// Step 50 mm" (or a rectangle's width and depth, an arc's radius: the
+/// names and values in `fields`, the second empty where there is one), a
+/// typed field in the accent with a caret on the active one, on the
+/// theme's raised surface.
 pub fn draw(
     painter: &Painter,
     at: Pos2,
     t: &Tracker,
-    len: f64,
-    angle: f64,
+    fields: &[(&str, String); 2],
     step: &str,
     look: &crate::handles::PillLook,
 ) {
@@ -174,19 +185,21 @@ pub fn draw(
         ..Default::default()
     };
     let len_text = if t.fields[0].is_empty() {
-        bare(len)
+        fields[0].1.clone()
     } else {
         t.fields[0].clone()
     };
     let ang_text = if t.fields[1].is_empty() {
-        format!("{angle:.1}°")
-    } else {
+        fields[1].1.clone()
+    } else if fields[1].0 == "Angle" {
         format!("{}°", t.fields[1])
+    } else {
+        t.fields[1].clone()
     };
     let typed = |i: usize| !t.fields[i].is_empty();
     let on = |i: usize| t.typing() && t.active == i;
     job.append(
-        &format!("{} ", crate::i18n::tr("Length")),
+        &format!("{} ", crate::i18n::tr(fields[0].0)),
         0.0,
         fmt(look.text, false),
     );
@@ -202,23 +215,25 @@ pub fn draw(
             on(0),
         ),
     );
-    job.append(
-        &format!("   {} ", crate::i18n::tr("Angle")),
-        0.0,
-        fmt(look.text, false),
-    );
-    job.append(
-        &ang_text,
-        0.0,
-        fmt(
-            if typed(1) || on(1) {
-                look.number
-            } else {
-                look.text
-            },
-            on(1),
-        ),
-    );
+    if !fields[1].0.is_empty() {
+        job.append(
+            &format!("   {} ", crate::i18n::tr(fields[1].0)),
+            0.0,
+            fmt(look.text, false),
+        );
+        job.append(
+            &ang_text,
+            0.0,
+            fmt(
+                if typed(1) || on(1) {
+                    look.number
+                } else {
+                    look.text
+                },
+                on(1),
+            ),
+        );
+    }
     job.append(
         &format!("   {} {}", crate::i18n::tr("Step"), crate::i18n::tr(step)),
         0.0,
@@ -243,7 +258,7 @@ pub fn draw(
 }
 
 /// A length's number alone, in the project's units.
-fn bare(metres: f64) -> String {
+pub fn bare(metres: f64) -> String {
     let s = crate::units::len(metres);
     let unit = format!(" {}", crate::units::symbol());
     s.strip_suffix(&unit).map(str::to_string).unwrap_or(s)

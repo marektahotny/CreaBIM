@@ -4170,9 +4170,9 @@ mod tests {
         let mut o = st.outline.take().unwrap();
         assert!(o.roof.is_some());
         for (x, y) in [(24.0, 0.0), (24.0, 4.0), (20.0, 4.0)] {
-            o.click(DVec2::new(x, y), false, false);
+            o.click(DVec2::new(x, y), false, crate::drawways::Way::Line);
         }
-        o.click(DVec2::new(20.0, 0.0), true, false);
+        o.click(DVec2::new(20.0, 0.0), true, crate::drawways::Way::Line);
         let (_, id) = o.finish(&mut doc, true).unwrap();
         assert!(matches!(
             doc.model().get(id.unwrap()).map(|e| &e.kind),

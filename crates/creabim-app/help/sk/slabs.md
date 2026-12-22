@@ -9,7 +9,13 @@ Zvoľte nástroj **Doska**, potom režim vo voľbách nástroja (alebo jeho čí
 - **Mnohouholník** (`1`): kliknite na každý roh, potom znova na prvý roh alebo `Enter`. `A` kreslí oblúk (kliknite na jeho koniec, potom na bod, cez ktorý prechádza) a `L` vráti rovné čiary.
 - **Obdĺžnik** (`2`): kliknite na dva protiľahlé rohy.
 - **Vyplniť miestnosť** (`3`): kliknite dovnútra miestnosti; doska ju vyplní po steny.
-- **Z náčrtu** (`4`): kliknite na uzavretý [náčrt](sketches).
+- **Z náčrtu** (`4`): kliknite dovnútra uzavretého [náčrtu](sketches) alebo uzavretého tvaru nakresleného v pôdoryse.
+- **Natočený obdĺžnik** (`5`): kliknite na dva konce prvej strany, potom na šírku.
+- **Kruh** (`6`): kliknite na stred, potom na bod na ňom, alebo zadajte polomer.
+- **Elipsa** (`7`): kliknite na stred, potom na konce oboch polosí.
+- **Plynulá krivka** (`8`): klikajte na body, cez ktoré prechádza, potom `Enter` alebo prvý bod.
+
+Paletka nad pohľadom ich má všetky s ikonkami a k tomu ďalšie spôsoby, ako nakresliť jednu stranu mnohouholníka: oblúk zo stredu alebo oblúk, ktorý plynulo pokračuje z predošlej strany.
 
 `Esc` alebo pravé tlačidlo vráti posledný bod a ďalšie opustí nástroj. Rohy sa zarovnávajú s predchádzajúcimi: čiarkované čiary ukazujú, keď je ukazovateľ vodorovne alebo zvisle s rohom.
 

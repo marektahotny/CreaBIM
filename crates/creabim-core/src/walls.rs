@@ -268,15 +268,26 @@ pub fn corner_span(model: &Model, id: crate::ElementId, wall: &Wall) -> (f64, f6
 
 /// The wall's location line, start to end.
 pub fn location_line(model: &Model, wall: &Wall) -> (DVec2, DVec2) {
-    let n = wall.direction().perp() * location_offset(model, wall);
-    (wall.start + n, wall.end + n)
+    let off = location_offset(model, wall);
+    let (u, v) = end_ways(wall.start, wall.end, wall.bulge);
+    (wall.start + u.perp() * off, wall.end + v.perp() * off)
+}
+
+/// The ways a line or an arc from `a` to `b` runs at its two ends. An arc
+/// set off to its side by square steps there keeps its centre and how far
+/// it turns.
+fn end_ways(a: DVec2, b: DVec2, bulge: f64) -> (DVec2, DVec2) {
+    let back = crate::drawpath::end_direction(b, a, -bulge);
+    (-back, crate::drawpath::end_direction(a, b, bulge))
 }
 
 /// Put the wall's location line at `a` → `b`: its centreline moves to suit.
+/// An arc keeps its bulge, so its centreline is the arc set off from it.
 pub fn set_location_line(model: &Model, wall: &mut Wall, a: DVec2, b: DVec2) {
-    let n = (b - a).normalize_or_zero().perp() * location_offset(model, wall);
-    wall.start = a - n;
-    wall.end = b - n;
+    let off = location_offset(model, wall);
+    let (u, v) = end_ways(a, b, wall.bulge);
+    wall.start = a - u.perp() * off;
+    wall.end = b - v.perp() * off;
 }
 
 /// The absolute height of the wall's base.

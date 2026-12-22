@@ -608,7 +608,7 @@ pub fn plain(line: &str) -> String {
 
 /// A key or a mouse action that isn't on a menu, and what it does.
 pub struct Binding {
-    /// As it is shown: `Ctrl+K`, `Shift+D`, `1–4`, `Shift+right-click`.
+    /// As it is shown: `Ctrl+K`, `Shift+D`, `1–8`, `Shift+right-click`.
     pub keys: &'static str,
     pub what: &'static str,
     /// The heading it is listed under on the shortcuts page.
@@ -785,13 +785,18 @@ pub const KEYS: &[Binding] = &[
     ),
     key(
         DRAW,
-        "1–4",
-        "Slab, roof and shaft: Polygon, Rectangle, Fill room, From sketch",
+        "1–8",
+        "Slab, roof and shaft: Polygon, Rectangle, Fill room, From sketch, Turned rectangle, Circle, Ellipse, Smooth curve",
     ),
     key(
         DRAW,
         "L",
         "Draw straight lines (slab outlines and sketches)",
+    ),
+    key(
+        DRAW,
+        "Backspace",
+        "Take back the last wall of a run, or the last point of a shape",
     ),
     key(DRAW, "A", "Draw an arc (slab outlines and sketches)"),
     key(DRAW, "C", "Draw a circle (sketches)"),
@@ -830,7 +835,7 @@ pub fn key_names(keys: &str) -> Vec<String> {
         "/" => vec!["Slash".into()],
         "PgUp" => vec!["PageUp".into()],
         "PgDn" => vec!["PageDown".into()],
-        "1–4" => (1..=4).map(|n| format!("Num{n}")).collect(),
+        "1–8" => (1..=8).map(|n| format!("Num{n}")).collect(),
         "Arrow keys" => ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]
             .map(String::from)
             .to_vec(),

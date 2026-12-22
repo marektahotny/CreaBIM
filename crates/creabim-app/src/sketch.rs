@@ -4,10 +4,11 @@
 //! (lengths, radii, horizontal, vertical, perpendicular, parallel, equal)
 //! are added in the Properties panel and shown on the sketch.
 
+use crate::drawways::{self, Side, Way};
 use crate::planview::{PaneKind, Xf};
 use creabim_core::{
-    bulge_through, Constraint, Curve, Document, Element, ElementId, ElementKind, FreeMesh, Model,
-    ModelError, SegmentKind, Sketch, Transaction, Workplane,
+    Constraint, Curve, Document, Element, ElementId, ElementKind, FreeMesh, Model, ModelError,
+    SegmentKind, Sketch, Transaction, Workplane,
 };
 use eframe::egui::{self, Color32, Pos2, Stroke};
 use glam::{DVec2, DVec3};
@@ -351,6 +352,11 @@ pub struct SketchDraft {
     pub arc_end: Option<DVec2>,
     /// A circle's radius, once its second click is in.
     radius: Option<f64>,
+    /// How an arc is drawn: through a point, about a centre (`arc_end` is
+    /// then the centre) or on from the side before.
+    way: Way,
+    /// How far an arc about a centre has been turned, radians.
+    turn: f64,
 }
 
 pub enum Click {
@@ -369,14 +375,75 @@ impl SketchDraft {
             shape: Shape::Line,
             arc_end: None,
             radius: None,
+            way: Way::Arc,
+            turn: 0.0,
         }
+    }
+
+    /// Draw the next side this way (an outline tool's choice).
+    pub fn draw_way(&mut self, way: Way) {
+        let shape = if way == Way::Line {
+            Shape::Line
+        } else {
+            Shape::Arc
+        };
+        if self.shape != shape || (shape == Shape::Arc && self.way != way) {
+            self.arc_end = None;
+            self.turn = 0.0;
+            self.shape = shape;
+            if shape == Shape::Arc {
+                self.way = way;
+            }
+        }
+    }
+
+    /// Follow the pointer round an arc's centre.
+    pub fn track(&mut self, p: DVec2) {
+        if let (Way::ArcCentre, Some(c), Some(a)) = (self.way, self.arc_end, self.points.last()) {
+            self.turn = drawways::turned(self.turn, c, *a, p);
+        }
+    }
+
+    /// The way the last side left its end.
+    fn dir(&self) -> Option<DVec2> {
+        let n = self.points.len();
+        (n >= 2).then(|| {
+            let k = match self.kinds.get(n - 2) {
+                Some(SegmentKind::Arc { bulge }) => *bulge,
+                _ => 0.0,
+            };
+            creabim_core::drawpath::end_direction(self.points[n - 2], self.points[n - 1], k)
+        })
+    }
+
+    /// The points clicked made into the whole shape `way`; false when they
+    /// make none.
+    pub fn whole(&mut self, way: Way) -> bool {
+        let Some(path) = way
+            .shape(&self.points, creabim_core::drawpath::TOLERANCE)
+            .filter(|p| p.closed)
+        else {
+            return false;
+        };
+        self.kinds = path
+            .pieces()
+            .iter()
+            .map(|(_, _, k)| match k.abs() < 1e-9 {
+                true => SegmentKind::Line,
+                false => SegmentKind::Arc { bulge: *k },
+            })
+            .collect();
+        self.points = path.points;
+        true
     }
 
     /// Whether a click on the first point would close the outline.
     fn closes_at_first(&self) -> bool {
         match self.shape {
             Shape::Line => self.points.len() >= 3,
-            Shape::Arc => self.points.len() >= 2 && self.arc_end.is_none(),
+            Shape::Arc => {
+                self.points.len() >= 2 && (self.arc_end.is_none() || self.way == Way::ArcCentre)
+            }
             Shape::Circle | Shape::Rectangle => false,
         }
     }
@@ -424,33 +491,30 @@ impl SketchDraft {
                 self.radius = Some(r);
                 Some(Click::Closed)
             }
-            Shape::Arc => match self.arc_end {
-                None => {
-                    if last.distance(p) < 1e-6 {
-                        return None;
+            Shape::Arc => {
+                match drawways::side(self.way, last, self.dir(), self.arc_end, self.turn, p) {
+                    Side::Nothing => None,
+                    Side::Held(q) => {
+                        self.arc_end = Some(q);
+                        self.turn = 0.0;
+                        Some(Click::Added)
                     }
-                    self.arc_end = Some(p);
-                    Some(Click::Added)
+                    Side::Done(end, bulge) => {
+                        self.arc_end = None;
+                        self.turn = 0.0;
+                        self.kinds.push(if bulge == 0.0 {
+                            SegmentKind::Line
+                        } else {
+                            SegmentKind::Arc { bulge }
+                        });
+                        if self.points.len() >= 2 && end.distance(first) < 1e-6 {
+                            return Some(Click::Closed);
+                        }
+                        self.points.push(end);
+                        Some(Click::Added)
+                    }
                 }
-                Some(end) => {
-                    let bulge = bulge_through(last, end, p);
-                    if bulge.abs() > 50.0 {
-                        // too near an end to say which way the arc runs
-                        return None;
-                    }
-                    self.arc_end = None;
-                    self.kinds.push(if bulge.abs() < 1e-6 {
-                        SegmentKind::Line
-                    } else {
-                        SegmentKind::Arc { bulge }
-                    });
-                    if self.points.len() >= 2 && end.distance(first) < 1e-9 {
-                        return Some(Click::Closed);
-                    }
-                    self.points.push(end);
-                    Some(Click::Added)
-                }
-            },
+            }
             Shape::Line => {
                 if self.points.len() >= 3 && p.distance(first) < 1e-9 {
                     self.kinds.push(SegmentKind::Line);
@@ -794,28 +858,28 @@ impl SketchDraft {
             }
         }
         let last = *self.points.last().unwrap_or(&DVec2::ZERO);
+        // an arc, drawn as an outline's sides are
+        if let (Shape::Arc, Some(h)) = (self.shape, hover) {
+            let g = drawways::side_ghost(self.way, last, self.dir(), self.arc_end, self.turn, h);
+            drawways::draw_ghost(painter, &at, &g, None, h);
+        }
         // what the next click would add, and its size
-        let ghost = hover.map(|h| match (self.shape, self.arc_end) {
-            (Shape::Circle, _) if self.points.len() == 1 => {
-                let r = h.distance(self.points[0]);
-                let c = Curve::Arc {
-                    center: self.points[0],
-                    radius: r,
-                    start: 0.0,
-                    sweep: std::f64::consts::TAU,
-                };
-                (c, format!("R {}", crate::units::len(r)))
-            }
-            (Shape::Arc, Some(end)) => {
-                let c = Curve::arc(last, end, bulge_through(last, end, h).clamp(-50.0, 50.0));
-                let r = match c {
-                    Curve::Arc { radius, .. } => format!("R {}", crate::units::len(radius)),
-                    Curve::Line(..) => crate::units::len(last.distance(end)),
-                };
-                (c, r)
-            }
-            _ => (Curve::Line(last, h), crate::units::len(h.distance(last))),
-        });
+        let ghost =
+            hover
+                .filter(|_| self.shape != Shape::Arc)
+                .map(|h| match (self.shape, self.arc_end) {
+                    (Shape::Circle, _) if self.points.len() == 1 => {
+                        let r = h.distance(self.points[0]);
+                        let c = Curve::Arc {
+                            center: self.points[0],
+                            radius: r,
+                            start: 0.0,
+                            sweep: std::f64::consts::TAU,
+                        };
+                        (c, format!("R {}", crate::units::len(r)))
+                    }
+                    _ => (Curve::Line(last, h), crate::units::len(h.distance(last))),
+                });
         // a rectangle shows whole, with its two sides
         let boxed = self.shape == Shape::Rectangle && self.points.len() == 1;
         let ghost = match (boxed, hover) {

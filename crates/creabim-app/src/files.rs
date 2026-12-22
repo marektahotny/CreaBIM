@@ -186,6 +186,9 @@ pub struct Settings {
     pub temp_dims_off: bool,
     /// What temporary dimensions measure walls from (core faces by default).
     pub temp_ref: creabim_core::walls::WallRef,
+    /// How the palette of the ways of drawing stands.
+    #[serde(default)]
+    pub ways_palette: crate::drawways::PaletteLook,
     /// Thin lines on screen (TL): every pen one pixel wide.
     pub thin_lines: bool,
     /// The kinds of element the 3D view leaves out (grids, annotation,
@@ -282,6 +285,7 @@ impl Default for Settings {
             ifc_body: "modelled".into(),
             temp_dims_off: false,
             temp_ref: Default::default(),
+            ways_palette: Default::default(),
             thin_lines: false,
             hidden_3d: vec![],
             xray: false,
