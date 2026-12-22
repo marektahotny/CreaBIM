@@ -1,7 +1,7 @@
 use crate::TriMesh;
 use creabim_core::walls::TopProfile;
 use creabim_core::{Opening, Wall, WallEnds};
-use glam::{DVec2, DVec3};
+use glam::DVec3;
 
 /// Rectangles in wall-local coordinates: `u` along the wall, `v` up from its base.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -129,8 +129,14 @@ pub fn wall_layer_mesh_v(
         .collect();
 
     let mut us = vec![0.0, len];
-    // a curved wall bends at even steps round its arc (MU40)
-    us.extend(wall.bends());
+    // a curved wall bends at even steps round its arc (MU40), clear of the
+    // reveals of its openings, which are parallel to one another
+    let edges: Vec<(f64, f64)> = cuts
+        .iter()
+        .chain(niches.iter().map(|n| &n.0))
+        .map(|c| (c.u0, c.u1))
+        .collect();
+    us.extend(ends.bends(wall, &edges));
     let mut vs = vec![0.0, h];
     for c in cuts.iter().chain(niches.iter().map(|n| &n.0)) {
         us.extend([c.u0, c.u1]);
@@ -174,24 +180,14 @@ pub fn wall_layer_mesh_v(
     };
 
     let d = wall.direction();
-    let n2 = DVec2::new(-d.y, d.x);
+    let n2 = d.perp();
     let z0 = base_z + wall.base_offset;
     // an attached top comes down no lower than the heads of openings
     let floor = vs[vs.len().saturating_sub(2)].max(0.0) + 0.01;
     let p = |u: f64, v: f64, w: f64| -> DVec3 {
         // the end grid lines and gap sides follow the joins; a curved
-        // wall is laid round its arc, its ends square
-        let xy = if wall.is_arc() {
-            // its ends as its joins put them, along its tangent there
-            if u <= 1e-9 || u >= len - 1e-9 {
-                wall.place_end(u > 1e-9, ends.place_layer(wall, u, w, core, ext), w)
-            } else {
-                wall.place(u, w)
-            }
-        } else {
-            let u = ends.place_layer(wall, u, w, core, ext);
-            wall.start + d * u + n2 * w
-        };
+        // wall is laid round its arc
+        let xy = ends.lay(wall, u, w, core, ext, &edges);
         let z = match top {
             // a base standing on a sloped slab follows its top (George
             // 2026-12-10); off the slab it stays at its own height
@@ -298,6 +294,7 @@ mod tests {
     use super::*;
     use creabim_core::walls::TopFace;
     use creabim_core::{ElementId, Gap, OpeningKind};
+    use glam::DVec2;
 
     fn wall() -> Wall {
         Wall::new(
@@ -343,6 +340,7 @@ mod tests {
                 lo: [2.0, 2.0],
                 hi: [2.3, 2.3],
                 core: [0.0; 2],
+                at: 0.0,
             }],
             ..Default::default()
         };

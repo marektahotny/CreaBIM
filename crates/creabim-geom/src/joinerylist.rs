@@ -98,13 +98,10 @@ pub fn leads_outside(model: &Model, id: ElementId) -> Option<bool> {
     let ElementKind::Wall(w) = &model.get(o.host)?.kind else {
         return None;
     };
-    let along = w.end - w.start;
-    let len = along.length();
-    if len < 1e-6 {
+    if w.length() < 1e-6 {
         return None;
     }
-    let dir = along / len;
-    let at = w.start + dir * (o.offset + o.width / 2.0);
+    let (at, dir) = w.opening_mid(o);
     // past the wall's faces wherever its line runs in it
     let d = w.thickness + 0.25;
     let rooms: Vec<Vec<DVec2>> = model

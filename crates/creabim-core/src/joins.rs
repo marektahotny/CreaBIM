@@ -407,6 +407,9 @@ pub struct WallEnds {
     pub core_line: [Option<(f64, f64)>; 2],
     /// Where walls crossing this one run through it, along it in order.
     pub gaps: Vec<Gap>,
+    /// A curved wall: how far from its start and its end, round the arc,
+    /// the join lies whose tangent `start` and `end` were worked out on.
+    pub arc: [f64; 2],
 }
 
 /// Where another wall runs through a wall: the wall stops at `lo` and
@@ -419,6 +422,9 @@ pub struct Gap {
     pub lo: [f64; 2],
     pub hi: [f64; 2],
     pub core: [f64; 2],
+    /// In a curved wall: where along it the two cross. `lo`, `hi` and
+    /// `core` are measured along the tangent there.
+    pub at: f64,
 }
 
 impl Gap {
@@ -485,6 +491,89 @@ impl WallEnds {
             }
         }
         u
+    }
+
+    /// The point `u` along and `s` across `wall` in the plan, where its
+    /// joins put it, straight or curved; at an edge of one of `cuts` (the
+    /// openings in it, `u0`–`u1`) on the opening's reveal, which on a
+    /// curved wall is parallel to the reveal opposite.
+    #[allow(clippy::too_many_arguments)]
+    pub fn lay(
+        &self,
+        wall: &Wall,
+        u: f64,
+        s: f64,
+        core: bool,
+        ext: [f64; 2],
+        cuts: &[(f64, f64)],
+    ) -> DVec2 {
+        let to = self.place_layer(wall, u, s, core, ext);
+        if !wall.is_arc() {
+            let d = wall.direction();
+            return wall.start + d * to + d.perp() * s;
+        }
+        let len = wall.length();
+        for (end, at) in [
+            (u <= 1e-9, self.arc[0]),
+            (u >= len - 1e-9, len - self.arc[1]),
+        ] {
+            if end {
+                return wall.place(at, s) + wall.tangent_at(at) * (to - at);
+            }
+        }
+        for &(u0, u1) in cuts {
+            let half = (u1 - u0) / 2.0;
+            if (u - u0).abs() < 1e-9 {
+                return wall.beside_opening(u0, u1, -half, s);
+            }
+            if (u - u1).abs() < 1e-9 {
+                return wall.beside_opening(u0, u1, half, s);
+            }
+        }
+        for g in &self.gaps {
+            if (u - g.lo_mid()).abs() < 1e-9 || (u - g.hi_mid()).abs() < 1e-9 {
+                return wall.beside_opening(g.at, g.at, to - g.at, s);
+            }
+        }
+        wall.place(to, s)
+    }
+
+    /// Where a curved wall bends ([`Wall::bends`]), less the bends its
+    /// joins, its gaps and the reveals of `cuts` leave no room for.
+    pub fn bends(&self, wall: &Wall, cuts: &[(f64, f64)]) -> Vec<f64> {
+        let crate::sketch::Curve::Arc { radius, .. } = wall.curve() else {
+            return vec![];
+        };
+        const CLEAR: f64 = 0.005;
+        let t = wall.thickness / 2.0;
+        let lo = self.start_u(1.0).max(self.start_u(-1.0)) + CLEAR;
+        let hi = self.end_u(wall, 1.0).min(self.end_u(wall, -1.0)) - CLEAR;
+        // how far off its edge a reveal reaches at either face
+        let slant = |u0: f64, u1: f64| {
+            let half = (u1 - u0) / 2.0;
+            [radius - t, radius + t]
+                .into_iter()
+                .map(|r| {
+                    let k = if r > 1e-6 { half / r } else { 1.0 };
+                    (k.min(1.0).asin() * radius - half).abs()
+                })
+                .fold(0.0, f64::max)
+                + CLEAR
+        };
+        let mut out = wall.bends();
+        out.retain(|u| {
+            *u > lo
+                && *u < hi
+                && !self
+                    .gaps
+                    .iter()
+                    .any(|g| *u > g.lo[0].min(g.lo[1]) - CLEAR && *u < g.hi[0].max(g.hi[1]) + CLEAR)
+                && !cuts.iter().any(|&(u0, u1)| {
+                    let e = slant(u0, u1);
+                    (*u - u0).abs() < e || (*u - u1).abs() < e
+                })
+        });
+        out
     }
 
     /// The stretches of the wall between its gaps, as centreline `u`
@@ -887,95 +976,313 @@ pub fn plain_joins(walls: &[(ElementId, Wall)]) -> HashMap<ElementId, WallEnds> 
 /// in as a short straight wall along its tangent there, the stand-ins join
 /// as straight walls do (mitres, butts, laps), and the curved wall takes
 /// its start from one and its end from the other, applied along those
-/// tangents (see [`Wall::place_end`]).
+/// tangents (see [`WallEnds::lay`]). Where the join lies back along the
+/// arc from its end, the stand-in is moved to it, so the faces meet as
+/// the arc runs there and not as it ran at its end.
 fn joins_among(walls: &[Joinable], rules: &[JoinRule]) -> HashMap<ElementId, WallEnds> {
-    if !walls.iter().any(|j| j.wall.is_arc()) {
-        return joins_straight(walls, rules);
-    }
-    // (arc, start stand-in, end stand-in, stand-in length)
-    let mut arcs: Vec<(ElementId, ElementId, ElementId, f64)> = vec![];
-    let mut owned: Vec<StandIn> = vec![];
-    for j in walls.iter().filter(|j| j.wall.is_arc()) {
-        let w = j.wall;
-        let len = w.length();
-        // long enough to read a corner by, short enough not to cross
-        // walls the arc itself doesn't
-        let l = (len / 3.0).min(w.thickness * 2.0 + 0.3).max(1e-3);
-        let (t0, t1) = (w.tangent_at(0.0), w.tangent_at(len));
-        let (s, e) = (ElementId::new(), ElementId::new());
-        let mut a = w.clone();
-        a.bulge = 0.0;
-        a.end = w.start + t0 * l;
-        a.disallow_join = [w.disallow_join[0], true];
-        let mut b = w.clone();
-        b.bulge = 0.0;
-        b.start = w.end - t1 * l;
-        b.disallow_join = [true, w.disallow_join[1]];
-        owned.push((s, a, j.core));
-        owned.push((e, b, j.core));
-        arcs.push((j.id, s, e, l));
-    }
-    let mut all: Vec<Joinable> = walls
+    let round: Vec<Joinable> = walls
         .iter()
-        .filter(|j| !j.wall.is_arc())
+        .filter(|j| j.wall.is_arc())
         .map(|j| Joinable {
             id: j.id,
             wall: j.wall,
             core: j.core,
         })
         .collect();
-    all.extend(owned.iter().map(|(id, w, core)| Joinable {
-        id: *id,
-        wall: w,
-        core: *core,
-    }));
-    // a rule set for an arc holds for its stand-ins
-    let mut rules2: Vec<JoinRule> = rules.to_vec();
-    for r in rules {
-        for (arc, s, e, _) in &arcs {
-            for proxy in [*s, *e] {
-                let mut r2 = *r;
-                if r2.a == *arc {
-                    r2.a = proxy;
-                } else if r2.b == *arc {
-                    r2.b = proxy;
-                } else {
-                    continue;
+    if round.is_empty() {
+        return joins_straight(walls, rules, &[]);
+    }
+    // an end drawn onto another wall's end joins it right there
+    let drawn_together = |j: &Joinable, p: DVec2| {
+        walls.iter().any(|o| {
+            o.id != j.id
+                && o.wall.level == j.wall.level
+                && (o.wall.start.distance(p) < TOL || o.wall.end.distance(p) < TOL)
+        })
+    };
+    let ids: Vec<(ElementId, ElementId)> = round
+        .iter()
+        .map(|_| (ElementId::new(), ElementId::new()))
+        .collect();
+    // how far back from the arc's start and end its joins lie
+    let mut back = vec![[0.0f64; 2]; round.len()];
+    let mut out = HashMap::new();
+    for pass in 0..4 {
+        let mut owned: Vec<StandIn> = vec![];
+        let mut lens = vec![];
+        for ((j, (s, e)), m) in round.iter().zip(&ids).zip(&back) {
+            let w = j.wall;
+            let len = w.length();
+            // long enough to read a corner by, short enough not to cross
+            // walls the arc itself doesn't
+            let l = (len / 3.0).min(w.thickness * 2.0 + 0.3).max(1e-3);
+            let (u0, u1) = (m[0], len - m[1]);
+            let mut a = w.clone();
+            a.bulge = 0.0;
+            a.start = w.place(u0, 0.0);
+            a.end = a.start + w.tangent_at(u0) * l;
+            a.disallow_join = [w.disallow_join[0], true];
+            let mut b = w.clone();
+            b.bulge = 0.0;
+            b.end = w.place(u1, 0.0);
+            b.start = b.end - w.tangent_at(u1) * l;
+            b.disallow_join = [true, w.disallow_join[1]];
+            owned.push((*s, a, j.core));
+            owned.push((*e, b, j.core));
+            lens.push((len, l));
+        }
+        let mut all: Vec<Joinable> = walls
+            .iter()
+            .filter(|j| !j.wall.is_arc())
+            .map(|j| Joinable {
+                id: j.id,
+                wall: j.wall,
+                core: j.core,
+            })
+            .collect();
+        all.extend(owned.iter().map(|(id, w, core)| Joinable {
+            id: *id,
+            wall: w,
+            core: *core,
+        }));
+        // a rule set for an arc holds for its stand-ins
+        let mut rules2: Vec<JoinRule> = rules.to_vec();
+        for r in rules {
+            for (arc, (s, e)) in round.iter().zip(&ids) {
+                for proxy in [*s, *e] {
+                    let mut r2 = *r;
+                    if r2.a == arc.id {
+                        r2.a = proxy;
+                    } else if r2.b == arc.id {
+                        r2.b = proxy;
+                    } else {
+                        continue;
+                    }
+                    rules2.push(r2);
                 }
-                rules2.push(r2);
+            }
+        }
+        out = joins_straight(&all, &rules2, &round);
+        let mut moved = false;
+        let mut next = back.clone();
+        for (i, (j, (s, e))) in round.iter().zip(&ids).enumerate() {
+            let a = out.remove(s).unwrap_or_default();
+            let b = out.remove(e).unwrap_or_default();
+            let (len, l) = lens[i];
+            let m = back[i];
+            for (k, (ext, p)) in [(a.start, j.wall.start), (b.end, j.wall.end)]
+                .into_iter()
+                .enumerate()
+            {
+                let to = (m[k] - (ext[0] + ext[1]) / 2.0).clamp(0.0, len / 3.0);
+                if (to - m[k]).abs() > 1e-4 && !drawn_together(j, p) {
+                    next[i][k] = to;
+                    moved = true;
+                }
+            }
+            out.insert(
+                j.id,
+                WallEnds {
+                    start: a.start.map(|x| x - m[0]),
+                    end: b.end.map(|x| x - m[1]),
+                    core: [a.core[0], b.core[1]],
+                    // each stand-in measures along itself: the first from
+                    // the join, the second from `l` before it
+                    core_line: [
+                        a.core_line[0].map(|(u, k)| (u + m[0], k)),
+                        b.core_line[1].map(|(u, k)| (u - l + len - m[1], k)),
+                    ],
+                    gaps: vec![],
+                    arc: m,
+                },
+            );
+        }
+        if !moved || pass == 3 {
+            break;
+        }
+        back = next;
+    }
+    for (id, g) in round_gaps(walls) {
+        if let Some(ends) = out.get_mut(&id) {
+            ends.gaps.push(g);
+        }
+    }
+    for j in walls {
+        if let Some(ends) = out.get_mut(&j.id) {
+            merge_gaps(&mut ends.gaps);
+        }
+    }
+    out
+}
+
+/// Where curved wall `a` and wall `o` cross, both running on past the
+/// other: along each of them.
+fn round_crossings(a: &Wall, o: &Wall) -> Vec<(f64, f64)> {
+    let (len, olen) = (a.length(), o.length());
+    let reach = (a.thickness + o.thickness) / 2.0 + a.thickness.max(o.thickness) / 2.0;
+    let off = |u: f64| o.local(a.place(u, 0.0)).1;
+    let mut us = vec![0.0];
+    us.extend(a.bends());
+    us.push(len);
+    let mut out = vec![];
+    for k in us.windows(2) {
+        let (mut lo, mut hi) = (k[0], k[1]);
+        let from = off(lo);
+        if from * off(hi) > 0.0 || from == 0.0 {
+            continue;
+        }
+        for _ in 0..50 {
+            let mid = (lo + hi) / 2.0;
+            if off(mid) * from > 0.0 {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        let u = (lo + hi) / 2.0;
+        let v = o.local(a.place(u, 0.0)).0;
+        if u > reach && u < len - reach && v > reach && v < olen - reach {
+            out.push((u, v));
+        }
+    }
+    out
+}
+
+/// The gaps walls crossing a curved one leave, in whichever of the two
+/// gives way (the thinner, or as thick the one drawn later).
+fn round_gaps(walls: &[Joinable]) -> Vec<(ElementId, Gap)> {
+    let mut out = vec![];
+    for (i, a) in walls.iter().enumerate().filter(|(_, a)| a.wall.is_arc()) {
+        for (k, o) in walls.iter().enumerate() {
+            // two curved walls once only
+            if i == k || o.wall.level != a.wall.level || (o.wall.is_arc() && k < i) {
+                continue;
+            }
+            if o.wall.curtain.is_some() || a.wall.curtain.is_some() {
+                continue;
+            }
+            let arc_yields = o.wall.thickness > a.wall.thickness + 1e-9
+                || ((o.wall.thickness - a.wall.thickness).abs() <= 1e-9 && k < i);
+            for (u, v) in round_crossings(a.wall, o.wall) {
+                let ((me, at), (by, by_at)) = if arc_yields {
+                    ((a, u), (o, v))
+                } else {
+                    ((o, v), (a, u))
+                };
+                let l = 20.0 * (me.wall.thickness + by.wall.thickness);
+                // both straight along their tangents at the crossing
+                let flat = |j: &Joinable, u: f64| {
+                    let mut w = j.wall.clone();
+                    let (c, t) = (w.place(u, 0.0), w.tangent_at(u));
+                    w.bulge = 0.0;
+                    w.start = c - t * l;
+                    w.end = c + t * l;
+                    w
+                };
+                let (mw, bw) = (flat(me, at), flat(by, by_at));
+                let one = Joinable {
+                    id: me.id,
+                    wall: &mw,
+                    core: me.core,
+                };
+                let two = Joinable {
+                    id: by.id,
+                    wall: &bw,
+                    core: by.core,
+                };
+                let Some(mut g) = crossing_gap(&one, &two) else {
+                    continue;
+                };
+                g.lo = g.lo.map(|x| at + x - l);
+                g.hi = g.hi.map(|x| at + x - l);
+                g.at = at;
+                out.push((me.id, g));
             }
         }
     }
-    let mut out = joins_straight(&all, &rules2);
-    for (arc, s, e, l) in arcs {
-        let a = out.remove(&s).unwrap_or_default();
-        let b = out.remove(&e).unwrap_or_default();
-        let len = walls
-            .iter()
-            .find(|j| j.id == arc)
-            .map_or(0.0, |j| j.wall.length());
-        out.insert(
-            arc,
-            WallEnds {
-                start: a.start,
-                end: b.end,
-                core: [a.core[0], b.core[1]],
-                // the end stand-in measures from l before the arc's end
-                core_line: [
-                    a.core_line[0],
-                    b.core_line[1].map(|(u, k)| (u - l + len, k)),
-                ],
-                gaps: vec![],
-            },
-        );
-    }
     out
+}
+
+/// [`tee`] onto a curved wall: `o` stands in as a straight wall along its
+/// face where `me` runs into it. From outside, along the chord between
+/// where the faces of `me` meet the arc, from inside along its tangent, so
+/// `me` never falls short of the round face.
+fn tee_round(p: DVec2, d_in: DVec2, me: &Joinable, o: &Joinable) -> Option<((f64, f64, f64), f64)> {
+    let ow = o.wall;
+    let (u, _) = ow.local(p);
+    if u <= TOL || u >= ow.length() - TOL || d_in.perp_dot(ow.tangent_at(u)).abs() < 0.05 {
+        return None;
+    }
+    let crate::sketch::Curve::Arc { center, radius, .. } = ow.curve() else {
+        return None;
+    };
+    let (t, to) = (me.wall.thickness / 2.0, ow.thickness / 2.0);
+    // from outside the arc, or from within it
+    let convex = (-d_in).dot(p - center) > 0.0;
+    let r = if convex { radius + to } else { radius - to };
+    // where the line `s` across this wall meets that face, nearest `p`
+    let hit = |s: f64| {
+        let q = p + d_in.perp() * s;
+        let b = (q - center).dot(d_in);
+        let c = (q - center).length_squared() - r * r;
+        let root = (b * b - c).max(0.0).sqrt();
+        (b * b >= c).then(|| q + d_in * if convex { -b - root } else { -b + root })
+    };
+    let mid = hit(0.0)?;
+    let along = ow.tangent_at(ow.local(mid).0);
+    let (on, dir) = if convex {
+        let (a, b) = (hit(t)?, hit(-t)?);
+        let d = (b - a).normalize_or_zero();
+        ((a + b) / 2.0, if d.dot(along) < 0.0 { -d } else { d })
+    } else {
+        (mid, along)
+    };
+    let n = dir.perp();
+    let out = if (-d_in).dot(n) > 0.0 { n } else { -n };
+    // a little into the face, whose flats lie just inside the true arc
+    let c = on - out * (to + 0.002);
+    let l = 4.0 * (me.wall.thickness + ow.thickness);
+    let mut w = ow.clone();
+    w.bulge = 0.0;
+    w.start = c - dir * l;
+    w.end = c + dir * l;
+    tee(
+        p,
+        d_in,
+        me,
+        &Joinable {
+            id: o.id,
+            wall: &w,
+            core: o.core,
+        },
+    )
 }
 
 /// A curved wall's end standing in as a straight wall: id, wall, core.
 type StandIn = (ElementId, Wall, Option<(f64, f64)>);
 
-fn joins_straight(walls: &[Joinable], rules: &[JoinRule]) -> HashMap<ElementId, WallEnds> {
+/// Put `gaps` in order along their wall; those that overlap (walls
+/// crossing side by side) become one.
+fn merge_gaps(gaps: &mut Vec<Gap>) {
+    gaps.sort_by(|a, b| a.lo_mid().total_cmp(&b.lo_mid()));
+    gaps.dedup_by(|b, a| {
+        if b.lo_mid() <= a.hi_mid() {
+            a.hi = [a.hi[0].max(b.hi[0]), a.hi[1].max(b.hi[1])];
+            a.core[1] = b.core[1];
+            true
+        } else {
+            false
+        }
+    });
+}
+
+/// The join of straight walls. `round` are the curved walls: a wall
+/// ending on the middle of one stops at its face as at a straight wall's.
+fn joins_straight(
+    walls: &[Joinable],
+    rules: &[JoinRule],
+    round: &[Joinable],
+) -> HashMap<ElementId, WallEnds> {
     let mut out = HashMap::new();
     for (i, me) in walls.iter().enumerate() {
         let w = me.wall;
@@ -991,17 +1298,7 @@ fn joins_straight(walls: &[Joinable], rules: &[JoinRule]) -> HashMap<ElementId, 
                 ends.gaps.extend(crossing_gap(me, o));
             }
         }
-        ends.gaps.sort_by(|a, b| a.lo_mid().total_cmp(&b.lo_mid()));
-        // gaps that overlap (walls crossing side by side) become one
-        ends.gaps.dedup_by(|b, a| {
-            if b.lo_mid() <= a.hi_mid() {
-                a.hi = [a.hi[0].max(b.hi[0]), a.hi[1].max(b.hi[1])];
-                a.core[1] = b.core[1];
-                true
-            } else {
-                false
-            }
-        });
+        merge_gaps(&mut ends.gaps);
         let mut lapped = [None; 2];
         for at_end in [false, true] {
             if w.disallow_join[usize::from(at_end)] {
@@ -1091,6 +1388,12 @@ fn joins_straight(walls: &[Joinable], rules: &[JoinRule]) -> HashMap<ElementId, 
                     .iter()
                     .filter(|o| o.id != me.id && o.wall.level == w.level)
                     .filter_map(|o| tee(p, d_in, me, o))
+                    .chain(
+                        round
+                            .iter()
+                            .filter(|o| o.wall.level == w.level)
+                            .filter_map(|o| tee_round(p, d_in, me, o)),
+                    )
                     .min_by(|a, b| a.1.total_cmp(&b.1))
                     .map(|(e, _)| e),
                 // three or more ends drawn to one point; ends only near
@@ -1429,7 +1732,12 @@ fn crossing_gap(me: &Joinable, o: &Joinable) -> Option<Gap> {
         }
         _ => [0.0; 2],
     };
-    Some(Gap { lo, hi, core })
+    Some(Gap {
+        lo,
+        hi,
+        core,
+        at: 0.0,
+    })
 }
 
 // ---------------------------------------------------------------- following
@@ -2582,7 +2890,7 @@ mod tests {
         for side in [1.0, -1.0] {
             let t = 0.1 * side;
             let straight_end = s.place(js.end_u(&s, side), t);
-            let arc_start = a.place_end(false, ja.start_u(side), t);
+            let arc_start = ja.lay(&a, 0.0, t, false, [0.0; 2], &[]);
             assert!(
                 straight_end.distance(arc_start) < 1e-6,
                 "side {side}: {straight_end} vs {arc_start}"
@@ -3148,5 +3456,102 @@ mod stepped {
             vec![(4775, -3000), (4775, -100), (5225, -3000), (5225, -100)],
             "{f:?}"
         );
+    }
+
+    /// A quarter round (0, 0) at 3 m, 0.4 thick, and the straight walls.
+    fn round_and(walls: &[(DVec2, DVec2)]) -> (Wall, Vec<Wall>, HashMap<ElementId, WallEnds>) {
+        let level = ElementId::new();
+        let mut arc = Wall::new(level, DVec2::new(3.0, 0.0), DVec2::new(0.0, 3.0), 0.4, 3.0);
+        arc.bulge = (std::f64::consts::FRAC_PI_8).tan();
+        let mut all = vec![(ElementId::new(), arc.clone())];
+        let straight: Vec<Wall> = walls
+            .iter()
+            .map(|(a, b)| Wall::new(level, *a, *b, 0.4, 3.0))
+            .collect();
+        all.extend(straight.iter().map(|w| (ElementId::new(), w.clone())));
+        let joins = plain_joins(&all);
+        // by place in the list, the arc first
+        let ids: HashMap<ElementId, WallEnds> = joins;
+        let named = all
+            .iter()
+            .enumerate()
+            .map(|(i, (id, _))| (ElementId::from_u128(i as u128), ids[id].clone()))
+            .collect();
+        (arc, straight, named)
+    }
+
+    fn corner(e: &WallEnds, w: &Wall, u: f64, side: f64) -> DVec2 {
+        e.lay(w, u, side * w.thickness / 2.0, false, [0.0; 2], &[])
+    }
+
+    #[test]
+    fn a_wall_nearly_in_line_with_an_arc_meets_it_face_to_face() {
+        // drawn a little past the arc's end and beside its line, 10° off it
+        let d = DVec2::from_angle(-100f64.to_radians());
+        let end = DVec2::new(3.04, 0.15);
+        let (arc, w, j) = round_and(&[(end + d * 3.0, end)]);
+        let (ja, jw) = (&j[&ElementId::from_u128(0)], &j[&ElementId::from_u128(1)]);
+        for side in [1.0, -1.0] {
+            let (a, b) = (
+                corner(ja, &arc, 0.0, side),
+                corner(jw, &w[0], w[0].length(), side),
+            );
+            assert!(a.distance(b) < 1e-3, "{a} {b}");
+        }
+        // the bends the join cut off are gone
+        let first = ja.bends(&arc, &[])[0];
+        assert!(first > ja.start_u(1.0).max(ja.start_u(-1.0)));
+    }
+
+    #[test]
+    fn a_wall_ending_on_an_arc_stops_at_its_round_face() {
+        let d = DVec2::from_angle(0.8);
+        let (_, w, j) = round_and(&[(d * 6.0, d * 3.05), (d * 0.5, d * 2.95)]);
+        for (i, r) in [(1, 3.2), (2, 2.8)] {
+            let e = &j[&ElementId::from_u128(i)];
+            let wall = &w[i as usize - 1];
+            for side in [1.0, -1.0] {
+                let far = corner(e, wall, wall.length(), side).length();
+                // at the face or a hair (the round's rise over it) inside
+                assert!((far - r).abs() < 0.012, "{i}: {far}");
+                let inside = if i == 1 { r - far } else { far - r };
+                assert!(inside > 0.0, "{i}: {far}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_wall_crossed_by_an_arc_leaves_a_gap_in_one_of_them() {
+        let d = DVec2::from_angle(0.8);
+        let (arc, _, j) = round_and(&[(d * 1.0, d * 5.0)]);
+        let (ja, jw) = (&j[&ElementId::from_u128(0)], &j[&ElementId::from_u128(1)]);
+        // the arc was drawn first: it runs through
+        assert!(ja.gaps.is_empty());
+        let [g] = jw.gaps.as_slice() else {
+            panic!("{jw:?}")
+        };
+        assert!((g.lo_mid() - 1.8).abs() < 1e-3 && (g.hi_mid() - 2.2).abs() < 1e-3);
+        assert!((arc.length() - 3.0 * std::f64::consts::FRAC_PI_2).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_opening_in_an_arc_has_parallel_reveals_as_far_apart_as_it_is_wide() {
+        let (arc, _, j) = round_and(&[]);
+        let e = &j[&ElementId::from_u128(0)];
+        let cut = (1.5, 2.7);
+        let at = |u: f64, s: f64| e.lay(&arc, u, s, false, [0.0; 2], &[cut]);
+        let (a, b) = (
+            at(cut.0, 0.2) - at(cut.0, -0.2),
+            at(cut.1, 0.2) - at(cut.1, -0.2),
+        );
+        assert!(a.normalize().perp_dot(b.normalize()).abs() < 1e-9);
+        for s in [0.2, 0.0, -0.2] {
+            assert!((at(cut.0, s).distance(at(cut.1, s)) - 1.2).abs() < 1e-9);
+        }
+        // the window stands between them
+        let (o, d) = arc.opening_frame(cut.0, cut.1);
+        assert!((o + d * cut.0).distance(at(cut.0, 0.0)) < 1e-9);
+        let (u, s) = arc.local(arc.place(2.0, 0.13));
+        assert!((u - 2.0).abs() < 1e-9 && (s - 0.13).abs() < 1e-9);
     }
 }

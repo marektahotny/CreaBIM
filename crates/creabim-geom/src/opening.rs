@@ -623,12 +623,9 @@ pub fn door_hand(o: &Opening, wall: &Wall) -> &'static str {
 /// standing on a level at `level_z`.
 pub fn to_model(o: &Opening, wall: &Wall, level_z: f64) -> Option<impl Fn(DVec3) -> DVec3> {
     let c = Cut::of(o, wall)?;
-    // square to the wall at the opening's middle: on a curved wall the
-    // door or window stands on the arc, along its tangent there
-    let um = (c.u0 + c.u1) / 2.0;
-    let d = wall.tangent_at(um);
+    // on a curved wall straight between the jambs
+    let (start, d) = wall.opening_frame(c.u0, c.u1);
     let n = DVec2::new(-d.y, d.x);
-    let start = wall.place(um, 0.0) - d * um;
     let z0 = level_z + wall.base_offset + c.v0;
     Some(move |p: DVec3| (start + d * (c.u0 + p.x) + n * p.y).extend(z0 + p.z))
 }
@@ -949,11 +946,16 @@ mod tests {
         };
         let o = opening(OpeningKind::Window, OpeningFrame::default());
         let at = to_model(&o, &w, 0.0).unwrap();
-        // the window's middle, on the wall's centreline
-        let mid = at(DVec3::new(o.width / 2.0, 0.0, 0.0)).truncate();
         let c = DVec2::new(2.5, 0.0);
-        assert!((mid.distance(c) - 2.5).abs() < 0.01, "{mid}");
-        assert!(w.along(mid).1 < 0.01);
+        // the window is flat: its jambs are on the wall's centreline, as
+        // far apart as it is wide, its middle half way between them
+        let on = |x: f64| at(DVec3::new(x, 0.0, 0.0)).truncate();
+        let (a, mid, b) = (on(0.0), on(o.width / 2.0), on(o.width));
+        for jamb in [a, b] {
+            assert!((jamb.distance(c) - 2.5).abs() < 1e-6, "{jamb}");
+        }
+        assert!((a.distance(b) - o.width).abs() < 1e-6);
+        assert!(mid.distance((a + b) / 2.0) < 1e-9);
         // square to the wall there: across it points at the centre
         let across = at(DVec3::new(o.width / 2.0, 1.0, 0.0)).truncate() - mid;
         assert!(across.normalize().perp_dot((c - mid).normalize()).abs() < 1e-6);

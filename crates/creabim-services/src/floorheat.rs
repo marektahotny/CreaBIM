@@ -2229,8 +2229,7 @@ fn doorways(model: &Model, level: ElementId, outline: &[glam::DVec2]) -> Vec<Doo
         if w.level != level {
             continue;
         }
-        let along = (w.end - w.start).normalize_or_zero();
-        let mid = w.start + along * (o.offset + o.width / 2.0);
+        let (mid, along) = w.opening_mid(o);
         let n = glam::DVec2::new(-along.y, along.x) * (w.thickness / 2.0 + 0.15);
         if polygon::contains(outline, mid + n) || polygon::contains(outline, mid - n) {
             out.push(Doorway {
