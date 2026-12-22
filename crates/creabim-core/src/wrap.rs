@@ -5,8 +5,8 @@
 //! The boards are elements of their own (columns round a column, beams
 //! along a beam), in the insulation's and the render's materials, so
 //! plans, sections, 3D and the take-off show and count them as any other.
-//! [`settle`] keeps them to their element after every edit; they are
-//! never edited by hand.
+//! [`settle`] keeps them to their element after every edit; one detached
+//! ([`crate::detach`]) is left as it is, edited by hand.
 //!
 //! A column's sides, in its own axes (its width along x, its depth along
 //! y): 0 front (−y), 1 right (+x), 2 back (+y), 3 left (−x). A column put
@@ -173,6 +173,18 @@ pub struct WrapPiece {
     pub side: u8,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub plaster: bool,
+    /// Detached (see [`crate::detach`]): placed and sized by hand, it no
+    /// longer follows its element and stays when that is deleted. Still
+    /// insulation or render, never a column or beam that carries.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own: bool,
+}
+
+impl WrapPiece {
+    /// The element the board goes with: none once detached.
+    pub fn follows(&self) -> Option<ElementId> {
+        (!self.own).then_some(self.host)
+    }
 }
 
 /// The materials a wrap usually takes, with their λ (W/(m·K), STN 73
@@ -305,6 +317,7 @@ pub fn column_boards(id: ElementId, c: &Column) -> Vec<Column> {
                 host: id,
                 side,
                 plaster,
+                own: false,
             });
             b
         })
@@ -339,6 +352,7 @@ pub fn beam_boards(id: ElementId, b: &Beam) -> Vec<Beam> {
                 host: id,
                 side,
                 plaster,
+                own: false,
             });
             p
         })
@@ -361,9 +375,13 @@ pub fn settle(model: &Model) -> Transaction {
     let mut out = Transaction::new("Wrap");
     let mut have: HashMap<ElementId, Vec<&Element>> = HashMap::new();
     let mut hosts = vec![];
+    // sides whose board is detached: no other is made in its place
+    let mut own: Vec<(ElementId, u8, bool)> = vec![];
     for e in model.iter() {
-        if let Some(p) = piece_of(e) {
-            have.entry(p.host).or_default().push(e);
+        match piece_of(e) {
+            Some(p) if p.own => own.push((p.host, p.side, p.plaster)),
+            Some(p) => have.entry(p.host).or_default().push(e),
+            None => {}
         }
         match &e.kind {
             ElementKind::Column(c) if c.wrap.is_some() => hosts.push(e),
@@ -399,6 +417,9 @@ pub fn settle(model: &Model) -> Transaction {
                 _ => None,
             };
             let k = key(&kind);
+            if k.is_some_and(|(side, plaster)| own.contains(&(h.id, side, plaster))) {
+                continue;
+            }
             let name = if h_formwork {
                 "Debnenie vencov VELOX"
             } else if k.is_some_and(|k| k.1) {

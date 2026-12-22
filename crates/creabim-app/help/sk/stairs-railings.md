@@ -18,6 +18,6 @@ V pôdoryse sa schodisko kreslí so stupňami pod rezom, lomovou čiarou, stupň
 - Zvoľte nástroj **Zábradlie** a kliknite dovnútra schodiska: dostane zábradlie po oboch stranách, sledujúce ramená aj podestu. Alebo použite *Pridať zábradlia* vo *Vlastnostiach* schodiska.
 - Alebo kliknite na body trasy a dokončite opätovným kliknutím na posledný bod.
 
-Zábradlia na schodisku mu patria: posúvajú sa s ním a odstránia sa s ním.
+Zábradlia na schodisku mu patria: posúvajú sa s ním a odstránia sa s ním. Tlačidlo *Odpútať* dá zábradliu [vlastnú trasu](edit#detach).
 
 **Horné madlo** zábradlia vo *Vlastnostiach* môže prevziať profil z [knižnice](profiles), napríklad predvoľbu *Madlo* alebo vlastný.

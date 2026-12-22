@@ -1,0 +1,215 @@
+//! Detaching elements from what shapes them, and following it again
+//! ([`creabim_core::detach`]): the rows in Properties, and the model
+//! check's list of what is edited by hand.
+
+use super::CreaBimApp;
+use crate::sheet::{self, Col};
+use creabim_core::detach::{self, Bond};
+use creabim_core::{Element, ElementId, ElementKind, Model};
+use eframe::egui::{self, Vec2};
+
+/// What the element at the other end of a bond is called.
+fn followed(model: &Model, id: ElementId) -> String {
+    model
+        .get(id)
+        .map_or_else(|| crate::i18n::tr("deleted"), |e| e.name.clone())
+}
+
+/// What an element follows, said in Properties.
+fn follows_text(b: Bond) -> &'static str {
+    match b {
+        Bond::Stair => "Follows the stair {}: its path is the stair's side.",
+        Bond::Wall => "Follows the wall {}: its path runs along the wall.",
+        Bond::Member => "Follows {}: it is insulation or render round it.",
+        Bond::Dormer => "Its walls and roof follow the main roof {} and the sizes below.",
+    }
+}
+
+/// A button asked to detach these elements, or to follow again.
+type Asked = Option<(bool, Vec<ElementId>)>;
+
+impl CreaBimApp {
+    /// The bond of element `id` in Properties: what it follows with
+    /// *Detach*, or that it is detached with *Follow again*.
+    pub(super) fn bond_rows(&mut self, ui: &mut egui::Ui, e: &Element) {
+        let model = self.doc.model();
+        let mut asked: Asked = None;
+        // a dormer's wall or roof: the whole dormer, its parts are one
+        // shape
+        let owner = creabim_core::dormer::owner_of(model, e.id);
+        let on = owner.and_then(|o| model.get(o)).unwrap_or(e);
+        if let Some((b, of)) = detach::bond(on) {
+            if owner.is_none() {
+                crate::props::note(
+                    ui,
+                    crate::i18n::t(follows_text(b)).replace("{}", &followed(model, of)),
+                );
+            }
+            if detach_button(ui, if owner.is_some() { "Dormer" } else { "Link" }) {
+                asked = Some((false, vec![on.id]));
+            }
+        } else if let Some((_, of)) = detach::detached(on) {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                crate::i18n::t("Detached: edited by hand. It no longer follows {}.")
+                    .replace("{}", &followed(model, of)),
+            );
+            if rejoin_button(ui, if owner.is_some() { "Dormer" } else { "Link" }) {
+                asked = Some((true, vec![on.id]));
+            }
+        }
+        // the boards round a column or beam, all at once
+        let wrapped = match &e.kind {
+            ElementKind::Column(c) => c.piece.is_none(),
+            ElementKind::Beam(b) => b.piece.is_none(),
+            _ => false,
+        };
+        if wrapped {
+            let kept = detach::boards(model, e.id, false);
+            let own = detach::boards(model, e.id, true);
+            if !kept.is_empty() && detach_button(ui, "Insulation") {
+                asked = Some((false, kept));
+            }
+            if !own.is_empty() {
+                crate::props::note(
+                    ui,
+                    crate::i18n::t("Detached boards round it, edited by hand: {}.")
+                        .replace("{}", &own.len().to_string()),
+                );
+                if rejoin_button(ui, "Insulation") {
+                    asked = Some((true, own));
+                }
+            }
+        }
+        if let Some((back, ids)) = asked {
+            self.bond_change(back, &ids);
+        }
+    }
+
+    /// Detach `ids`, or have them follow again (`back`): one undo step.
+    fn bond_change(&mut self, back: bool, ids: &[ElementId]) {
+        let model = self.doc.model();
+        let tx = if back {
+            detach::rejoin(model, ids)
+        } else {
+            detach::detach(model, ids)
+        };
+        match tx {
+            Ok(tx) => {
+                let r = self.doc.commit(tx);
+                self.report(
+                    r,
+                    if back {
+                        "It follows its element again."
+                    } else {
+                        "Detached: it stays where it is and is edited by hand."
+                    },
+                );
+            }
+            Err(why) => self.status = crate::i18n::tr(&why),
+        }
+    }
+
+    /// The model check's list of elements edited by hand, while open.
+    pub(super) fn detached_window(&mut self, ctx: &egui::Context) {
+        if !self.detached_list {
+            return;
+        }
+        let t = crate::i18n::tr;
+        let mut open = true;
+        let mut show: Option<ElementId> = None;
+        let mut again: Option<ElementId> = None;
+        let area = self.mat.area.unwrap_or_else(|| ctx.content_rect());
+        let model = self.doc.model();
+        let found = self.memo.get("detached", model, (), || {
+            creabim_core::checks::hand_edited(model)
+        });
+        super::shell::window(t("Elements edited by hand"))
+            .id(egui::Id::new("check.detached"))
+            .open(&mut open)
+            .default_pos(area.center() - Vec2::new(360.0, 200.0))
+            .default_size(crate::app::shell::at_least(Vec2::new(720.0, 360.0)))
+            .constrain_to(area)
+            .show(ctx, |ui| {
+                if found.is_empty() {
+                    ui.weak(t(
+                        "Every element follows what it was made from: none is detached.",
+                    ));
+                    return;
+                }
+                let cols = [
+                    Col::text("Element"),
+                    Col::text("Level"),
+                    Col::text("Detached from"),
+                    Col::text("Link"),
+                ];
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    sheet::show(
+                        ui,
+                        "check.detached.rows",
+                        &cols,
+                        found.len(),
+                        |row, n| {
+                            let h = &found[n];
+                            let e = model.get(h.id);
+                            row.cell(|ui| {
+                                let name = e.map_or("?", |e| e.name.as_str());
+                                if ui.link(name).clicked() {
+                                    show = Some(h.id);
+                                }
+                            });
+                            let level = e
+                                .and_then(|e| creabim_core::members::level_of(&e.kind))
+                                .and_then(|l| model.get(l))
+                                .map_or(String::new(), |l| crate::i18n::tr(&l.name));
+                            row.text(level);
+                            row.text(followed(model, h.from));
+                            row.cell(|ui| {
+                                if ui.small_button(t("Follow again")).clicked() {
+                                    again = Some(h.id);
+                                }
+                            });
+                        },
+                        None,
+                    );
+                    ui.add_space(4.0);
+                    ui.weak(t(
+                        "These elements stay as they were set by hand when the element they were made from changes. Click a name to show it.",
+                    ));
+                });
+            });
+        if let Some(id) = show {
+            self.selection.only(id);
+            self.frame_selection();
+        }
+        if let Some(id) = again {
+            self.bond_change(true, &[id]);
+        }
+        if !open {
+            self.memo.forget("detached");
+        }
+        self.detached_list = open;
+    }
+}
+
+fn detach_button(ui: &mut egui::Ui, label: &str) -> bool {
+    crate::props::action(
+        ui,
+        label,
+        "Detach element",
+        "It stays exactly where it is, with the same sizes, and is then edited by its grips and here like any other element. A change of what it was made from no longer changes it.",
+        true,
+    )
+    .clicked()
+}
+
+fn rejoin_button(ui: &mut egui::Ui, label: &str) -> bool {
+    crate::props::action(
+        ui,
+        label,
+        "Follow again",
+        "Shaped again by what it was made from: changes made by hand to its position and size are lost (Ctrl+Z brings them back)",
+        true,
+    )
+    .clicked()
+}

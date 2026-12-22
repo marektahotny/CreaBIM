@@ -2677,7 +2677,6 @@ pub fn properties(ui: &mut egui::Ui, model: &Model, kind: &mut ElementKind) -> &
                 ) {
                     label = "Railing side";
                 }
-                weak(ui, "Follows its stair.".into());
             }
             weak(
                 ui,

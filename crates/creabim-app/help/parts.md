@@ -29,7 +29,7 @@ A **sweep** carries a section profile along a path.
 3. Set the profile's sizes in the tool options.
 4. Click a wall to run the profile along it. A coping goes along the wall's top and a plinth along its base. Or click the points of a path anywhere, then click the last point again to finish.
 
-A sweep placed on a wall **follows the wall**. When the wall moves, gets longer or changes height, the sweep goes with it. When the wall is deleted, the sweep goes too. In *Properties* you can switch between the wall's top and base, lift the sweep off that edge, and run it past either end of the wall.
+A sweep placed on a wall **follows the wall**. When the wall moves, gets longer or changes height, the sweep goes with it. When the wall is deleted, the sweep goes too. In *Properties* you can switch between the wall's top and base, lift the sweep off that edge, and run it past either end of the wall. *Detach element* gives it a [path of its own](edit#detach).
 
 **Steps as one element**: pick *Steps* and click two points. The path runs along the nosings, and the flight climbs to the left of the direction you clicked. Use *Mirror profile* in *Properties* to make it climb the other way.
 

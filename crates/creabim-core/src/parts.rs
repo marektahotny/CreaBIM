@@ -45,6 +45,10 @@ pub struct Part {
     /// from the system and type picked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chimney: Option<crate::chimney::Chimney>,
+    /// A sweep detached from its wall ([`crate::detach`]): the path along
+    /// the wall it had, to follow it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<Path>,
 }
 
 fn is_false(v: &bool) -> bool {
@@ -152,6 +156,7 @@ impl Part {
             ifc_class: proxy(),
             profile: None,
             chimney: None,
+            was: None,
         }
     }
 
@@ -165,6 +170,7 @@ impl Part {
             ifc_class: proxy(),
             profile: None,
             chimney: None,
+            was: None,
         }
     }
 

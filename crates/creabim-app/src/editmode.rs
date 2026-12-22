@@ -90,6 +90,14 @@ pub fn rings(model: &Model, e: &Element) -> Vec<RingInfo> {
             out.extend(holes(&r.holes, z));
             out
         }
+        // a detached dormer: its opening in the main roof
+        ElementKind::Dormer(d) if d.own.is_some() => vec![RingInfo {
+            ring: Ring::Outline,
+            corners: creabim_core::dormer::own_corners(model, d),
+            closed: true,
+            normal: DVec3::Z,
+            reshapes: true,
+        }],
         ElementKind::Railing(r) if r.stair.is_none() => {
             let z = elevation(model, Some(r.level));
             vec![RingInfo {
@@ -350,6 +358,7 @@ pub fn ring_mut(kind: &mut ElementKind, ring: Ring) -> Option<&mut Vec<DVec2>> {
         (ElementKind::Shaft(s), Ring::Outline) => Some(&mut s.boundary),
         (ElementKind::Roof(r), Ring::Outline) => Some(&mut r.boundary),
         (ElementKind::Roof(r), Ring::Hole(k)) => r.holes.get_mut(k),
+        (ElementKind::Dormer(d), Ring::Outline) => d.own.as_mut(),
         (ElementKind::Sketch(sk), Ring::Outline) => Some(&mut sk.points),
         (ElementKind::Detail(d), Ring::Outline) => Some(&mut d.points),
         (ElementKind::Part(p), ring) => match (&mut p.form, ring) {
@@ -755,6 +764,7 @@ fn shape_problem(e: &Element, disc: bool) -> Option<String> {
         }
         ElementKind::Roof(r) => (r.boundary.clone(), true, r.holes.clone()),
         ElementKind::Shaft(s) => (s.boundary.clone(), true, vec![]),
+        ElementKind::Dormer(d) => (d.own.clone()?, true, vec![]),
         ElementKind::Railing(r) if r.stair.is_none() => {
             (r.path.iter().map(|p| p.truncate()).collect(), false, vec![])
         }
@@ -1626,5 +1636,56 @@ mod tests {
             let id = by(doc.model(), name);
             assert!(rings(doc.model(), doc.model().get(id).unwrap()).is_empty());
         }
+    }
+
+    #[test]
+    fn a_detached_dormers_opening_is_reshaped_by_its_corners() {
+        use creabim_core::dormer::{Dormer, DormerKind};
+        let mut doc = creabim_core::Document::from_model(creabim_core::sample::typed_house());
+        let level = first(doc.model(), |k| matches!(k, ElementKind::Level(_)));
+        let square = [DVec2::ZERO, DVec2::X, DVec2::ONE, DVec2::Y].map(|p| p * 8.0);
+        let r = creabim_core::Roof::new(level, square.to_vec(), creabim_core::RoofShape::Gable);
+        let e = Element::new("Strecha", ElementKind::Roof(r));
+        let roof = e.id;
+        doc.commit(creabim_core::Transaction::new("r").insert(e))
+            .unwrap();
+        let hole = vec![DVec2::ZERO, DVec2::X, DVec2::ONE];
+        let mut d = Dormer {
+            level,
+            roof,
+            kind: DormerKind::Gable,
+            at: DVec2::new(4.0, 1.5),
+            width: 2.0,
+            eave: 2.0,
+            pitch: 40.0,
+            overhang: 0.3,
+            rise: 0.0,
+            side_pitch: 0.0,
+            valley_mm: 0.0,
+            junction_mm: 0.0,
+            parts: Default::default(),
+            own: Some(hole.clone()),
+        };
+        let e = Element::new("Vikier", ElementKind::Dormer(d.clone()));
+        let id = e.id;
+        doc.commit(creabim_core::Transaction::new("d").insert(e))
+            .unwrap();
+        let e = doc.model().get(id).unwrap();
+        let at = |e: &Element| -> Vec<DVec2> {
+            rings(doc.model(), e)[0]
+                .corners
+                .iter()
+                .map(|p| p.truncate())
+                .collect()
+        };
+        assert_eq!(at(e), hole);
+        let mut moved = e.clone();
+        ring_mut(&mut moved.kind, Ring::Outline).unwrap()[2] = DVec2::new(1.5, 2.0);
+        assert_eq!(at(&moved)[2], DVec2::new(1.5, 2.0));
+        assert!(shape_problem(&moved, false).is_none());
+        // following its roof, its shape is its sizes'
+        d.own = None;
+        let e = Element::new("Vikier", ElementKind::Dormer(d));
+        assert!(rings(doc.model(), &e).is_empty());
     }
 }

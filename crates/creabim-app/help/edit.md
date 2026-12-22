@@ -12,6 +12,18 @@ Every change can be undone: `Ctrl+Z` undoes, `Ctrl+Y` (or `Ctrl+Shift+Z`) redoes
 
 `Shift+D` (duplicate) copies and starts moving the copy in one go. In Move, `Ctrl` leaves a copy behind at each click.
 
+## Detach an element from what made it {#detach}
+
+A railing along a stair, a profile swept along a wall, the insulation and render round a column or beam and a dormer are shaped by the element they were made from. To shape one yourself, select it and press *Detach element* in *Properties*.
+
+- It stays exactly where it is, with the same sizes. From then on you edit it by its grips and in *Properties*, like any other element, and a change of the stair, wall, column or main roof no longer changes it.
+- It keeps its level, so it moves with its storey.
+- *Properties* says that it is detached. *Follow again* restores the link; changes made by hand to its position and size are then lost.
+- A **dormer** becomes ordinary walls and a roof, so its cheeks need not be alike. The dormer itself keeps the opening in the main roof: drag its corners to change it. A cheek still ends on the main roof, as any wall attached to a roof; take the roof off in the wall's *Properties* to give it a base of its own.
+- On a column or beam, *Detach element* beside *Insulation* detaches all its boards at once.
+
+*Manage › Model checks › Elements edited by hand* lists every detached element. Click a name to show it, or make it follow again from there.
+
 ## Split
 
 **Split** cuts an element in two along a line you choose, where [Divide](divide) cuts it into even parts.

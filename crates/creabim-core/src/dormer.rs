@@ -164,6 +164,11 @@ pub struct Dormer {
     pub junction_mm: f64,
     #[serde(default)]
     pub parts: DormerParts,
+    /// Detached ([`crate::detach`]): the opening in the main roof, in
+    /// plan, edited by its corners. The walls and the roof are ordinary
+    /// elements and nothing here shapes them any more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own: Option<Vec<DVec2>>,
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -203,6 +208,11 @@ impl Dormer {
         if !self.at.is_finite() {
             return Err("a dormer needs a place".into());
         }
+        if let Some(h) = &self.own {
+            if h.len() < 3 || h.iter().any(|p| !p.is_finite()) {
+                return Err("a dormer's opening needs three corners".into());
+            }
+        }
         if !(0.3..=20.0).contains(&self.width) {
             return Err("a dormer's width is out of range".into());
         }
@@ -226,6 +236,18 @@ pub struct Slope {
 }
 
 impl Slope {
+    /// A line in plan carried up onto the slope: its length there, and
+    /// how much it rises to the metre.
+    pub fn along(&self, a: DVec2, b: DVec2) -> (f64, f64) {
+        let u = b - a;
+        let l = u.length();
+        if l < 1e-9 {
+            return (0.0, 0.0);
+        }
+        let rise = self.g.dot(u / l);
+        (l * (1.0 + rise * rise).sqrt(), rise.abs())
+    }
+
     pub fn top_at(&self, p: DVec2) -> f64 {
         self.top + self.g.dot(p)
     }
@@ -542,10 +564,27 @@ pub fn roof_holes(model: &Model, roof: ElementId) -> Vec<Vec<DVec2>> {
             ElementKind::Dormer(d) if d.roof == roof => Some(d),
             _ => None,
         })
-        .filter_map(|d| {
-            let (wall, template) = part_sizes(model, d)?;
-            layout(model, d, wall, &template).ok().map(|l| l.hole)
-        })
+        .filter_map(|d| hole(model, d))
+        .collect()
+}
+
+/// The opening dormer `d` cuts in its main roof, in plan.
+pub fn hole(model: &Model, d: &Dormer) -> Option<Vec<DVec2>> {
+    if let Some(h) = &d.own {
+        return Some(h.clone());
+    }
+    let (wall, template) = part_sizes(model, d)?;
+    layout(model, d, wall, &template).ok().map(|l| l.hole)
+}
+
+/// The corners of a detached dormer's opening, on the main roof's top.
+pub fn own_corners(model: &Model, d: &Dormer) -> Vec<glam::DVec3> {
+    let level_z = crate::members::elevation(model, d.level);
+    let s = slope_under(model, d.roof, d.at);
+    d.own
+        .iter()
+        .flatten()
+        .map(|p| p.extend(s.map_or(level_z + d.eave, |s| s.top_at(*p))))
         .collect()
 }
 
@@ -605,18 +644,12 @@ pub struct DormerFlashing {
 }
 
 pub fn flashing(model: &Model, d: &Dormer) -> Option<DormerFlashing> {
+    if d.own.is_some() {
+        return own_flashing(model, d);
+    }
     let (wall, template) = part_sizes(model, d)?;
     let lay = layout(model, d, wall, &template).ok()?;
-    // a line in plan, carried up onto the main roof's slope
-    let along = |a: DVec2, b: DVec2| {
-        let u = b - a;
-        let l = u.length();
-        if l < 1e-9 {
-            return (0.0, 0.0);
-        }
-        let rise = lay.slope.g.dot(u / l);
-        (l * (1.0 + rise * rise).sqrt(), rise.abs())
-    };
+    let along = |a: DVec2, b: DVec2| lay.slope.along(a, b);
     let mut out = DormerFlashing {
         abutment: d.width,
         ..Default::default()
@@ -624,18 +657,46 @@ pub fn flashing(model: &Model, d: &Dormer) -> Option<DormerFlashing> {
     for (a, b) in [lay.left, lay.right].into_iter().flatten() {
         out.abutment += along(a, b).0;
     }
-    let r = &lay.roof;
-    let n = r.boundary.len();
-    for &i in &r.butts {
-        let (a, b) = (r.boundary[i], r.boundary[(i + 1) % n]);
-        let (l, rise) = along(a, b);
-        if rise < 1e-3 {
-            out.junction += l;
-        } else {
-            out.valley += l;
+    out.butts(&lay.roof, &lay.slope);
+    Some(out)
+}
+
+/// A detached dormer's flashings, measured on its walls and roof as they
+/// are now.
+fn own_flashing(model: &Model, d: &Dormer) -> Option<DormerFlashing> {
+    let slope = slope_under(model, d.roof, d.at)?;
+    let mut out = DormerFlashing::default();
+    // the front's axis ends on the cheeks' axes, its face runs on to
+    // their outer faces
+    for cheek in [d.parts.left, d.parts.right].into_iter().flatten() {
+        if let Some(ElementKind::Wall(w)) = model.get(cheek).map(|e| &e.kind) {
+            out.abutment += w.thickness / 2.0;
+        }
+    }
+    for id in d.parts.ids() {
+        match model.get(id).map(|e| &e.kind) {
+            Some(ElementKind::Wall(w)) => out.abutment += slope.along(w.start, w.end).0,
+            Some(ElementKind::Roof(r)) => out.butts(r, &slope),
+            _ => {}
         }
     }
     Some(out)
+}
+
+impl DormerFlashing {
+    /// Adds where its roof `r` meets the main roof's slope `s`: a level
+    /// line is a junction, a rising one a valley.
+    fn butts(&mut self, r: &Roof, s: &Slope) {
+        let n = r.boundary.len();
+        for &i in r.butts.iter().filter(|i| **i < n) {
+            let (l, rise) = s.along(r.boundary[i], r.boundary[(i + 1) % n]);
+            if rise < 1e-3 {
+                self.junction += l;
+            } else {
+                self.valley += l;
+            }
+        }
+    }
 }
 
 /// The elements of dormer `id` as they should be: each part, new or
@@ -647,6 +708,10 @@ fn rebuild(model: &Model, id: ElementId, claimed: &[ElementId]) -> Vec<crate::Op
     let ElementKind::Dormer(d) = &e.kind else {
         return vec![];
     };
+    // detached: its walls and roof are edited by hand
+    if d.own.is_some() {
+        return vec![];
+    }
     let mut d = d.clone();
     // parts that are gone, or another dormer's (a copied dormer), are made
     // anew
@@ -808,7 +873,8 @@ pub fn settle(model: &Model, tx: &Transaction) -> Transaction {
         match &e.kind {
             ElementKind::Dormer(d) => {
                 if removed {
-                    if model.get(e.id).is_none() {
+                    // a detached one leaves its walls and roof
+                    if d.own.is_none() && model.get(e.id).is_none() {
                         for p in d.parts.ids() {
                             if let Some(pe) = model.get(p) {
                                 out.ops.push(crate::Op::Remove(pe.clone()));
@@ -858,6 +924,12 @@ pub fn settle(model: &Model, tx: &Transaction) -> Transaction {
 /// middle of its eave (up and down: the eave's height). Each with the
 /// way it moves in plan, none for anywhere.
 pub fn grips(model: &Model, d: &Dormer) -> Vec<(glam::DVec3, Option<DVec2>)> {
+    if d.own.is_some() {
+        return own_corners(model, d)
+            .into_iter()
+            .map(|p| (p, None))
+            .collect();
+    }
     let level_z = crate::members::elevation(model, d.level);
     let Some(s) = slope_under(model, d.roof, d.at) else {
         return vec![(d.at.extend(level_z + d.eave), None)];
@@ -889,6 +961,10 @@ pub fn drag(
     by: glam::DVec3,
     step: f64,
 ) -> Result<(), String> {
+    if let Some(h) = &mut d.own {
+        *h.get_mut(i).ok_or("this handle doesn't fit this element")? = now;
+        return Ok(());
+    }
     let round = |v: f64| {
         if step > 0.0 {
             (v / step).round() * step
@@ -916,6 +992,9 @@ pub fn drag(
 
 /// What is wrong with dormer `d` as laid out, for its properties.
 pub fn check(model: &Model, d: &Dormer) -> Vec<String> {
+    if d.own.is_some() {
+        return vec![];
+    }
     let Some((wall, template)) = part_sizes(model, d) else {
         return vec!["The dormer's roof is gone".into()];
     };
@@ -1004,6 +1083,7 @@ mod tests {
             valley_mm: 0.0,
             junction_mm: 0.0,
             parts: Default::default(),
+            own: None,
         }
     }
 
@@ -1309,5 +1389,90 @@ mod tests {
         let eaves = tri.roof.eave_outline();
         let widest = eaves.iter().map(|p| (p.x - 5.0).abs()).fold(0.0, f64::max);
         assert!(widest < 1.0 + 0.3 + 1e-6, "{widest}");
+    }
+
+    /// Detached (George 2026-12-21): the same drawing, flashings and
+    /// opening, then cheeks of their own, not alike; it can follow again.
+    #[test]
+    fn a_detached_dormer_keeps_what_is_drawn_and_takes_uneven_cheeks() {
+        for kind in DormerKind::ALL {
+            let (mut doc, lid, rid) = model();
+            let e = Element::new("Vikier", ElementKind::Dormer(dormer(lid, rid, kind)));
+            let did = e.id;
+            doc.commit(Transaction::new("dormer").insert(e)).unwrap();
+            let get = |doc: &Document| match &doc.model().get(did).unwrap().kind {
+                ElementKind::Dormer(d) => d.clone(),
+                _ => unreachable!(),
+            };
+            let parts = |doc: &Document| -> Vec<Element> {
+                let ids = get(doc).parts.ids();
+                ids.iter()
+                    .filter_map(|p| doc.model().get(*p).cloned())
+                    .collect()
+            };
+            let (was, made) = (get(&doc), parts(&doc));
+            let hole = roof_holes(doc.model(), rid);
+            let f = flashing(doc.model(), &was).unwrap();
+            let tx = crate::detach::detach(doc.model(), &[did]).unwrap();
+            doc.commit(tx).unwrap();
+            assert_eq!(parts(&doc), made);
+            assert_eq!(roof_holes(doc.model(), rid), hole);
+            let g = flashing(doc.model(), &get(&doc)).unwrap();
+            for (a, b) in [
+                (f.abutment, g.abutment),
+                (f.valley, g.valley),
+                (f.junction, g.junction),
+            ] {
+                assert!((a - b).abs() < 1e-6, "{kind:?}: {a} {b}");
+            }
+            // the main roof moves on its own; nothing is made again
+            doc.edit(rid, "steeper", |e| {
+                if let ElementKind::Roof(r) = &mut e.kind {
+                    r.pitch = 42.0;
+                }
+            })
+            .unwrap();
+            assert_eq!(parts(&doc), made);
+            assert_eq!(roof_holes(doc.model(), rid), hole);
+            if let Some(left) = was.parts.left {
+                doc.edit(left, "own cheek", |e| {
+                    if let ElementKind::Wall(w) = &mut e.kind {
+                        w.start.x -= 0.4;
+                        w.end.x -= 0.7;
+                    }
+                })
+                .unwrap();
+                let now = parts(&doc);
+                assert_ne!(now[1], made[1]);
+                assert_eq!(now[2], made[2]);
+                // a corner of the opening goes after it
+                doc.edit(did, "opening", |e| {
+                    if let ElementKind::Dormer(d) = &mut e.kind {
+                        d.own.as_mut().unwrap()[0].x -= 0.4;
+                    }
+                })
+                .unwrap();
+                assert_ne!(roof_holes(doc.model(), rid), hole);
+            }
+            let tx = crate::detach::rejoin(doc.model(), &[did]).unwrap();
+            doc.commit(tx).unwrap();
+            assert_eq!(get(&doc), was);
+            doc.edit(rid, "as before", |e| {
+                if let ElementKind::Roof(r) = &mut e.kind {
+                    r.pitch = 40.0;
+                }
+            })
+            .unwrap();
+            assert_eq!(parts(&doc), made);
+            // detached again, the walls and the roof outlive it
+            let tx = crate::detach::detach(doc.model(), &[did]).unwrap();
+            doc.commit(tx).unwrap();
+            let tx = Transaction::new("delete").remove_cascade(doc.model(), did);
+            doc.commit(tx).unwrap();
+            for p in &made {
+                assert!(doc.model().get(p.id).is_some());
+            }
+            assert!(roof_holes(doc.model(), rid).is_empty());
+        }
     }
 }

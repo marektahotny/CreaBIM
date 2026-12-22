@@ -64,6 +64,8 @@ mod condensui;
 mod coolingui;
 #[path = "cropui.rs"]
 mod cropui;
+#[path = "detachui.rs"]
+mod detachui;
 #[path = "disciplines.rs"]
 mod disciplines;
 #[path = "displayui.rs"]
@@ -539,6 +541,8 @@ pub struct CreaBimApp {
     rail_check: Option<railcheckui::RailCheck>,
     /// The chimney height check window is open.
     chimney_check: bool,
+    /// The list of elements edited by hand is open.
+    detached_list: bool,
     fire_check: Option<firecheckui::FireCheck>,
     /// What the check and calculation windows found, kept until the model
     /// or their settings change instead of worked out every frame.
@@ -896,6 +900,7 @@ impl CreaBimApp {
             route_check: None,
             rail_check: None,
             chimney_check: false,
+            detached_list: false,
             fire_check: None,
             memo: memo::Memo::default(),
             norm_tables: None,
@@ -10876,10 +10881,16 @@ crate::props::row(ui, "File names", |ui| {
         };
         // a dormer's wall or roof: its shape is the dormer's
         if let Some(owner) = creabim_core::dormer::owner_of(self.doc.model(), id) {
-            crate::props::note(
-                ui,
-                crate::i18n::t("Part of a dormer: its shape follows the dormer; its build-up and material are its own."),
+            let own = matches!(
+                self.doc.model().get(owner).map(|o| &o.kind),
+                Some(ElementKind::Dormer(d)) if d.own.is_some()
             );
+            if !own {
+                crate::props::note(
+                    ui,
+                    crate::i18n::t("Part of a dormer: its shape follows the dormer; its build-up and material are its own."),
+                );
+            }
             if crate::props::action(
                 ui,
                 "Dormer",
@@ -10892,6 +10903,7 @@ crate::props::row(ui, "File names", |ui| {
                 self.selection.only(owner);
             }
         }
+        self.bond_rows(ui, &e);
         if self.prop_header(ui, "element", section, true, None) {
             match &mut edited.kind {
                 ElementKind::Level(l) => {
@@ -16123,6 +16135,7 @@ impl eframe::App for CreaBimApp {
             route_check_window,
             rail_check_window,
             chimney_check_window,
+            detached_window,
             fire_check_window,
             norm_tables_window,
             library_window,

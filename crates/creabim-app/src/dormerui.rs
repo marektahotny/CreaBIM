@@ -125,6 +125,7 @@ pub fn click(
         valley_mm: 0.0,
         junction_mm: 0.0,
         parts: Default::default(),
+        own: None,
     };
     if let Some(why) = dormer::check(model, &d).into_iter().next() {
         state.status = Some(why);
@@ -245,11 +246,128 @@ pub fn action(d: &mut DormerDraft, head: &str, arg: &str) -> bool {
     true
 }
 
-/// A dormer's Properties: kind, width, eave, pitch, overhang, and what it
-/// came to (its depth, the opening in the main roof, the build-ups of its
-/// parts), checked. Returns the undo label of what changed, empty when
-/// nothing did.
+/// A dormer's Properties: its shape (none once detached), the sheet of its
+/// valleys and what it came to (its depth, the opening in the main roof,
+/// the build-ups of its parts), checked. Returns the undo label of what
+/// changed, empty when nothing did.
 pub fn fields(ui: &mut egui::Ui, model: &Model, d: &mut Dormer) -> &'static str {
+    let t = crate::i18n::t;
+    let own = d.own.is_some();
+    let mut label = if own { "" } else { shape_fields(ui, model, d) };
+    let slope = dormer::slope_under(model, d.roof, d.at);
+    // the sheet of its valleys and a level junction: the developed
+    // width typed by the designer, counted in the sheet-metal table and
+    // the take-off
+    if let Some(f) = dormer::flashing(model, d) {
+        for (len, v, text, tip) in [
+            (
+                f.valley,
+                &mut d.valley_mm,
+                "Valley developed width",
+                "The developed width of its valleys' sheet (r. š.), mm: it counts in the table of sheet-metal items and in the take-off",
+            ),
+            (
+                f.junction,
+                &mut d.junction_mm,
+                "Junction developed width",
+                "The developed width of the sheet where its roof joins the main roof level (r. š.), mm",
+            ),
+        ] {
+            if len < 1e-6 {
+                continue;
+            }
+            if crate::props::row(ui, text, |ui| {
+                crate::props::fill(
+                    ui,
+                    egui::DragValue::new(v)
+                        .range(0.0..=2000.0)
+                        .speed(5.0)
+                        .max_decimals(0)
+                        .suffix(" mm"),
+                )
+                .on_hover_text(t(tip))
+                .changed()
+            }) {
+                label = "Dormer flashing";
+            }
+        }
+    }
+    // what it came to
+    let mut lines = vec![];
+    if let Some(s) = slope {
+        lines.push(format!(
+            "{}: {}°",
+            t("Main roof pitch"),
+            crate::i18n::num(s.pitch(), 1)
+        ));
+    }
+    let wall = [d.parts.front, d.parts.left, d.parts.right]
+        .into_iter()
+        .flatten()
+        .find_map(|id| match model.get(id).map(|e| &e.kind) {
+            Some(ElementKind::Wall(w)) => Some(w.clone()),
+            _ => None,
+        });
+    let roof = match d.parts.roof.and_then(|id| model.get(id)).map(|e| &e.kind) {
+        Some(ElementKind::Roof(r)) => Some(r.clone()),
+        _ => None,
+    };
+    if let (Some(w), Some(r)) = (&wall, &roof) {
+        if let Some(lay) = dormer::layout(model, d, w.thickness, r)
+            .ok()
+            .filter(|_| !own)
+        {
+            lines.push(format!(
+                "{}: {} m",
+                t("Reaches back"),
+                crate::i18n::num(lay.depth(d.at), 2)
+            ));
+        }
+        if let Some(hole) = dormer::hole(model, d) {
+            let area = creabim_core::polygon::signed_area2(&hole).abs() / 2.0;
+            lines.push(format!(
+                "{}: {} m² {}",
+                t("Opening in the main roof"),
+                crate::i18n::num(area, 2),
+                t("in plan")
+            ));
+            lines.push(format!(
+                "{}: {} m²",
+                t("Its roof's area"),
+                crate::i18n::num(r.slope_area(), 2)
+            ));
+        }
+    }
+    let name_of = |id: Option<ElementId>| {
+        id.and_then(|id| model.get(id))
+            .map(|e| e.name.clone())
+            .unwrap_or_else(|| t("none").to_string())
+    };
+    if let Some(w) = &wall {
+        lines.push(format!("{}: {}", t("Walls"), name_of(w.assembly)));
+    }
+    if let Some(r) = &roof {
+        lines.push(format!("{}: {}", t("Roof"), name_of(r.assembly)));
+    }
+    for l in lines {
+        crate::props::note(ui, l);
+    }
+    crate::props::note(
+        ui,
+        t(if own {
+            "Its walls and roof are ordinary elements now: select one to edit it. This dormer keeps the opening in the main roof: drag its corners to change it."
+        } else {
+            "Its walls and roof are elements of their own: select one to change its build-up. Their shape follows the dormer."
+        }),
+    );
+    for m in dormer::check(model, d) {
+        ui.colored_label(ui.visuals().warn_fg_color, format!("⚠ {}", t(&m)));
+    }
+    label
+}
+
+/// Its kind, width, eave, pitch and overhang.
+fn shape_fields(ui: &mut egui::Ui, model: &Model, d: &mut Dormer) -> &'static str {
     let mut label = "";
     let t = crate::i18n::t;
     crate::props::Combo::new("Dormer")
@@ -375,105 +493,6 @@ pub fn fields(ui: &mut egui::Ui, model: &Model, d: &mut Dormer) -> &'static str 
         "How far its roof runs past the front and the cheeks",
     ) {
         label = "Dormer overhang";
-    }
-    // the sheet of its valleys and a level junction: the developed
-    // width typed by the designer, counted in the sheet-metal table and
-    // the take-off
-    if let Some(f) = dormer::flashing(model, d) {
-        for (len, v, text, tip) in [
-            (
-                f.valley,
-                &mut d.valley_mm,
-                "Valley developed width",
-                "The developed width of its valleys' sheet (r. š.), mm: it counts in the table of sheet-metal items and in the take-off",
-            ),
-            (
-                f.junction,
-                &mut d.junction_mm,
-                "Junction developed width",
-                "The developed width of the sheet where its roof joins the main roof level (r. š.), mm",
-            ),
-        ] {
-            if len < 1e-6 {
-                continue;
-            }
-            if crate::props::row(ui, text, |ui| {
-                crate::props::fill(
-                    ui,
-                    egui::DragValue::new(v)
-                        .range(0.0..=2000.0)
-                        .speed(5.0)
-                        .max_decimals(0)
-                        .suffix(" mm"),
-                )
-                .on_hover_text(t(tip))
-                .changed()
-            }) {
-                label = "Dormer flashing";
-            }
-        }
-    }
-    // what it came to
-    let mut lines = vec![];
-    if let Some(s) = slope {
-        lines.push(format!(
-            "{}: {}°",
-            t("Main roof pitch"),
-            crate::i18n::num(s.pitch(), 1)
-        ));
-    }
-    let wall = [d.parts.front, d.parts.left, d.parts.right]
-        .into_iter()
-        .flatten()
-        .find_map(|id| match model.get(id).map(|e| &e.kind) {
-            Some(ElementKind::Wall(w)) => Some(w.clone()),
-            _ => None,
-        });
-    let roof = match d.parts.roof.and_then(|id| model.get(id)).map(|e| &e.kind) {
-        Some(ElementKind::Roof(r)) => Some(r.clone()),
-        _ => None,
-    };
-    if let (Some(w), Some(r)) = (&wall, &roof) {
-        if let Ok(lay) = dormer::layout(model, d, w.thickness, r) {
-            lines.push(format!(
-                "{}: {} m",
-                t("Reaches back"),
-                crate::i18n::num(lay.depth(d.at), 2)
-            ));
-            let area = creabim_core::polygon::signed_area2(&lay.hole).abs() / 2.0;
-            lines.push(format!(
-                "{}: {} m² {}",
-                t("Opening in the main roof"),
-                crate::i18n::num(area, 2),
-                t("in plan")
-            ));
-            lines.push(format!(
-                "{}: {} m²",
-                t("Its roof's area"),
-                crate::i18n::num(r.slope_area(), 2)
-            ));
-        }
-    }
-    let name_of = |id: Option<ElementId>| {
-        id.and_then(|id| model.get(id))
-            .map(|e| e.name.clone())
-            .unwrap_or_else(|| t("none").to_string())
-    };
-    if let Some(w) = &wall {
-        lines.push(format!("{}: {}", t("Walls"), name_of(w.assembly)));
-    }
-    if let Some(r) = &roof {
-        lines.push(format!("{}: {}", t("Roof"), name_of(r.assembly)));
-    }
-    for l in lines {
-        crate::props::note(ui, l);
-    }
-    crate::props::note(
-        ui,
-        t("Its walls and roof are elements of their own: select one to change its build-up. Their shape follows the dormer."),
-    );
-    for m in dormer::check(model, d) {
-        ui.colored_label(ui.visuals().warn_fg_color, format!("⚠ {}", t(&m)));
     }
     label
 }

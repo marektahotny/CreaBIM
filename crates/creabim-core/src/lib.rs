@@ -18,6 +18,7 @@ pub mod constraint;
 pub mod cropbox;
 pub mod csg;
 pub mod curtain;
+pub mod detach;
 pub mod detail;
 pub mod display;
 pub mod divide;

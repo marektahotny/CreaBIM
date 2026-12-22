@@ -1942,6 +1942,11 @@ pub struct Railing {
     /// none: [`SIDE_DROP`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub side_drop: Option<f64>,
+    /// Detached from its stair ([`crate::detach`]): the side of the stair
+    /// it ran along. Its path is its own; it still looks out to the side
+    /// it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<StairSide>,
 }
 
 /// A railing's metal (George 2026-11-24: stainless or aluminium).
@@ -2267,6 +2272,7 @@ impl Railing {
             wall: None,
             side_gap: None,
             side_drop: None,
+            was: None,
         }
     }
 
@@ -2299,7 +2305,7 @@ impl Railing {
                 if let Some(wr) = self.wall {
                     return side(wr.left, d);
                 }
-                if let Some(st) = self.stair {
+                if let Some(st) = self.stair.or(self.was) {
                     return side(st.left, d);
                 }
                 let mid = (w[0] + w[1]) / 2.0;
@@ -2378,7 +2384,7 @@ impl Railing {
         let path = self.path_in(model);
         if let Some(w) = self.wall {
             // drawn along the wall's face; a stair's already clear of it
-            if self.stair.is_some() {
+            if self.stair.or(self.was).is_some() {
                 return path;
             }
             let out = self.outward(model, &path);
@@ -2778,6 +2784,13 @@ pub fn transform(model: &Model, kind: &mut ElementKind, t: &Xform) -> Option<()>
             }
         }
         ElementKind::Railing(r) => {
+            // a mirror turns the side a detached one looks out to
+            if let Some(w) = &mut r.was {
+                let o = t.point2(DVec2::ZERO);
+                if (t.point2(DVec2::X) - o).perp_dot(t.point2(DVec2::Y) - o) < 0.0 {
+                    w.left = !w.left;
+                }
+            }
             if r.stair.is_some() {
                 // a railing on a stair goes where the stair goes
                 return if matches!(t, Xform::Move(_)) {

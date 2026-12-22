@@ -18,6 +18,6 @@ In plan, a stair is drawn with its risers below the cut, a break line, the tread
 - Pick the **Railing** tool and click inside a stair: it gets a railing on both sides, following the flights and the landing. Or use *Add railings* in the stair's *Properties*.
 - Or click the points of a path and click the last point again to finish.
 
-Railings on a stair belong to it: they move with it and are deleted with it.
+Railings on a stair belong to it: they move with it and are deleted with it. *Detach element* gives one a [path of its own](edit#detach).
 
 A railing's **Top rail** in *Properties* can take a profile from the [library](profiles), such as the *Handrail* preset or one of your own.

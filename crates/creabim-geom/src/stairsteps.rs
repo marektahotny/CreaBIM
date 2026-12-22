@@ -426,7 +426,7 @@ pub fn stair_clearance(model: &creabim_core::Model, s: &Stair) -> (Option<f64>, 
     let rails: std::collections::HashSet<_> = model
         .iter()
         .filter(|e| match &e.kind {
-            ElementKind::Railing(r) => r.stair.is_some_and(|st| skip.contains(&st.stair)),
+            ElementKind::Railing(r) => r.stair.or(r.was).is_some_and(|st| skip.contains(&st.stair)),
             _ => false,
         })
         .map(|e| e.id)

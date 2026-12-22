@@ -949,6 +949,11 @@ fn main() -> ExitCode {
             for line in creabim_core::checks::layer_report(&m, &layers) {
                 println!("{line}");
             }
+            // detached by the designer: listed, not a fault
+            let hand = creabim_core::checks::hand_edited(&m);
+            for line in creabim_core::checks::hand_report(&m, &hand) {
+                println!("{line}");
+            }
             match (clashes.len(), layers.len()) {
                 (0, 0) => {
                     println!("no objects in doorways or door swings, no layer gaps or overlaps at joins");

@@ -1507,6 +1507,7 @@ fn outline_grips(e: &Element) -> usize {
     match &e.kind {
         ElementKind::Roof(r) => r.boundary.len(),
         ElementKind::Railing(r) if r.stair.is_none() => r.path.len(),
+        ElementKind::Dormer(d) => d.own.as_ref().map_or(0, |h| h.len()),
         _ => 0,
     }
 }
