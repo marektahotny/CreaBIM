@@ -108,6 +108,15 @@ fn layer_items(
                 level.elevation,
                 plain,
             );
+            // what stands in a leaning wall leans with it
+            let lean = top.as_ref().and_then(|t| t.lean);
+            let z0 = level.elevation + w.base_offset;
+            let leaned = |m: &mut TriMesh| {
+                if let Some(l) = &lean {
+                    crate::wall::lean_mesh(m, w, l, z0);
+                }
+            };
+            linings.iter_mut().for_each(|i| leaned(&mut i.mesh));
             let own = crate::freeform::wall_layers(model, e, w, a, &openings);
             let mut parts: Vec<(assembly::Band, TriMesh)> = if let Some(own) = own {
                 own
@@ -146,13 +155,15 @@ fn layer_items(
                             b.s1,
                         ));
                     }
+                    leaned(&mut m);
                     (*b, m)
                 })
                 .filter(|(_, m)| !m.is_empty())
                 .collect();
             parts.extend(fillers);
             // each layer's reveals are part of its solid: one solid a layer
-            for (b, m) in reveal_wrap_parts(w, a, &framed, level.elevation) {
+            for (b, mut m) in reveal_wrap_parts(w, a, &framed, level.elevation) {
+                leaned(&mut m);
                 if let Some((_, mesh)) = parts.iter_mut().find(|(p, _)| p.index == b.index) {
                     mesh.append(&m);
                 }
@@ -182,6 +193,7 @@ fn layer_items(
                             [p(0), p(1), p(2), p(3), p(4), p(5), p(6), p(7)],
                         );
                     }
+                    leaned(&mut cutter);
                     // a layer wholly in one box (a storey over 22.5 m) is
                     // all wool: the boolean gives nothing when no faces meet
                     let inside = |p: &[f32; 3]| {
@@ -411,6 +423,9 @@ fn plinth_parts(
                 &mut m,
                 [pt(0), pt(1), pt(2), pt(3), pt(4), pt(5), pt(6), pt(7)],
             );
+        }
+        if let Some(l) = top.and_then(|t| t.lean) {
+            crate::wall::lean_mesh(&mut m, w, &l, base);
         }
         m
     };
@@ -789,7 +804,10 @@ fn build_scene_unjoined(
                 // solid of its own (sections slice each solid on its own)
                 let t = w.thickness / 2.0;
                 for o in &owned {
-                    let fill = crate::opening::round_fillers(o, w, level.elevation, -t, t);
+                    let mut fill = crate::opening::round_fillers(o, w, level.elevation, -t, t);
+                    if let Some(l) = top.as_ref().and_then(|t| t.lean) {
+                        crate::wall::lean_mesh(&mut fill, w, &l, level.elevation + w.base_offset);
+                    }
                     if !fill.is_empty() {
                         out.push(SceneItem {
                             id: e.id,
@@ -907,6 +925,7 @@ fn build_scene_unjoined(
                 let Some(level) = model.level(w.level) else {
                     continue;
                 };
+                let first = out.len();
                 out.extend(opening_items(model, e, o, w, level.elevation));
                 // a bare hole has nothing in it: a see-through box shows
                 // it in 3D and lets it be clicked (MU18)
@@ -927,6 +946,13 @@ fn build_scene_unjoined(
                             layer: None,
                             finish: None,
                         });
+                    }
+                }
+                // in a leaning wall it leans too
+                if let Some(l) = creabim_core::wallshape::lean(model, w) {
+                    let z0 = level.elevation + w.base_offset;
+                    for i in &mut out[first..] {
+                        crate::wall::lean_mesh(&mut i.mesh, w, &l, z0);
                     }
                 }
                 continue;

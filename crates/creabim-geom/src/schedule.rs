@@ -658,6 +658,9 @@ pub fn schedule_by(model: &Model, category: ScheduleCategory, by_type: bool) -> 
                     thick = creabim_core::freeform::thickness(e).unwrap_or(thick);
                     high +=
                         creabim_core::freeform::measure(&e.kind, &f.body).height - f.start.height;
+                } else if w.shape.is_some() {
+                    a *= creabim_core::freeform::factors(model, e).0;
+                    thick *= creabim_core::wallshape::thickness_factor(w);
                 }
                 total_area += a;
                 total_length += w.length();

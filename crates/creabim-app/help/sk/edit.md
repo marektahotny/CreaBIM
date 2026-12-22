@@ -31,6 +31,17 @@ Niektoré prvky si ponechajú časť väzby na to, na čom visia:
 
 *Správa › Kontroly modelu › Ručne upravené prvky* vypíše všetky odpútané prvky. Kliknutím na názov sa prvok ukáže a dá sa odtiaľ znova naviazať.
 
+## Vytvarovať stenu, strechu alebo schodisko bodmi {#own-shape}
+
+Skúste to skôr než voľný tvar: prvok si nechá rozmery, vrstvy, napojenia aj výpočty a ručne upravíte len tvar, ktorý potrebujete.
+
+- **Stena**: *Vlastný obrys vrchu* a *Vlastný obrys spodku* vo *Vlastnostiach* dajú rovnej stene body pozdĺž vrchu alebo spodku: štít, šikmina, zalomenie, stupne. Ťahajte ich v reze, pohľade alebo v 3D, alebo zadajte ich polohu pozdĺž steny a výšku. *Sklon steny* nakloní celú stenu, *Vnútorné líce* len toto líce, takže sa stena smerom hore zužuje alebo rozširuje. Mení sa hrúbka jadra, ostatné vrstvy si hrúbku držia.
+- **Strecha**: *Vlastné roviny* urobí z každej strešnej plochy samostatnú rovinu. Vyberte ju a nastavte spodnú hranu, sklon a smer, alebo ju rozdeľte a jednu polovicu zdvihnite. Stred roviny ťahajte hore a dole, rohy v pôdoryse. *Spojiť* posunie spoločné rohy tam, kde sa roviny naozaj pretínajú.
+- **Schodisko**: *Vlastné stupne* dá každému stupňu a podeste vlastný obrys; rohy ťahajte v pôdoryse alebo v 3D, pridávajte rohy, stupne deľte alebo odstraňujte. Výška schodiska sa naďalej delí rovnomerne.
+- **Schodisko z čiar**: prednú hranu každého stupňa nakreslite ako čiaru, čiary vyberte a v ponuke pravého tlačidla zvoľte *Schodisko z týchto čiar*. Podesty potom označte vo *Vlastnostiach*.
+
+Keď nastavenie vypnete, tvar sa znova určí podľa rozmerov prvku.
+
 ## Premeniť prvok na voľný tvar {#freeform}
 
 Čo sa nedá opísať rozmermi, napríklad štítová stena s lomeným vrchom, rovina strechy v inej výške alebo schodisko s nepravidelnou podestou, vytvarujete ručne. Vyberte stenu, dosku, strechu, schodisko, stĺp alebo nosník a vo *Vlastnostiach* stlačte *Premeniť na voľný tvar*. Dá sa to aj pre viac vybraných prvkov naraz.

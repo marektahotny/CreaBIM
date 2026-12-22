@@ -362,6 +362,7 @@ impl Element {
                 if w.attach_top.contains(&self.id) || w.attach_base.contains(&self.id) {
                     return Err("a wall can't be attached to itself".into());
                 }
+                crate::wallshape::validate(w)?;
                 positive(w.length(), "wall length")
             }
             ElementKind::Slab(s) => {
@@ -1351,6 +1352,10 @@ pub struct Wall {
     /// openings, say), whatever the project's ETICS setting.
     #[serde(default, skip_serializing_if = "is_false")]
     pub no_fire_barriers: bool,
+    /// Its own outline in elevation and the lean of its faces, set by
+    /// hand; none for a wall level at its top and plumb.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<Box<crate::wallshape::WallShape>>,
     /// Its own plinth top, in steps along it, when its build-up has a
     /// plinth; empty takes it from the finished ground.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1517,6 +1522,7 @@ impl Wall {
             fire_partial: false,
             fire_partial_off: false,
             no_fire_barriers: false,
+            shape: None,
             plinth_steps: Vec::new(),
         }
     }

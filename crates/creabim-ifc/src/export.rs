@@ -391,6 +391,28 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
             }
         }
     }
+    // nor is a leaning wall, or one with a base of its own; one with only
+    // a top of its own is clipped by it, as one under a roof
+    for e in model.iter() {
+        let ElementKind::Wall(w) = &e.kind else {
+            continue;
+        };
+        let Some(level) = model.level(w.level) else {
+            continue;
+        };
+        let tessellated = w
+            .shape
+            .as_deref()
+            .is_some_and(|s| s.leans() || !s.base.is_empty());
+        if e.free.is_some() || !tessellated || cut_meshes.contains_key(&e.id) {
+            continue;
+        }
+        let ends = joins_now.get(&e.id).cloned().unwrap_or_default();
+        let top = creabim_core::walls::wall_profile(model, w);
+        // its openings are cut by their own
+        let m = creabim_geom::wall::wall_mesh(w, level.elevation, &[], &ends, top.as_ref());
+        cut_meshes.insert(e.id, m);
+    }
     // a sloped slab (šikmá doska) is no upright extrusion: its own solid,
     // tessellated, unless it is written so already
     for e in model.iter() {
@@ -541,12 +563,22 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
                 let top = creabim_core::walls::top_profile(model, wall);
                 let z0 = elevation(Some(wall.level)) + wall.base_offset;
                 let depth = top.as_ref().map_or(wall.height, |tp| {
+                    // and on both sides of where it bends or steps: a peak
+                    // between two steps counts too
                     let steps = 16;
+                    let bends = [t, -t].into_iter().flat_map(|s| {
+                        let (a, b) = (wall.start + n * s, wall.end + n * s);
+                        tp.breaks(a, b)
+                            .into_iter()
+                            .flat_map(|x| [x - 1e-6, x + 1e-6])
+                            .map(move |x| a.lerp(b, x))
+                    });
                     (0..=steps)
                         .flat_map(|i| {
                             let p = wall.start.lerp(wall.end, i as f64 / steps as f64);
                             [p + n * t, p - n * t]
                         })
+                        .chain(bends)
                         .filter_map(|p| tp.z_at(p))
                         .map(|z| z - z0)
                         .fold(wall.height, f64::max)
@@ -943,7 +975,30 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
         };
         // on the wall's centreline, wherever its axis is
         let loc = wall_axes.get(&o.host).copied().unwrap_or(0.0);
-        let (pl, shape) = opening_body(&mut c, wall_pl, loc, wall, o);
+        let (pl, mut shape) = opening_body(&mut c, wall_pl, loc, wall, o);
+        // in a leaning wall it leans with it, and what fills it
+        let leaned = creabim_core::wallshape::lean(model, wall).map(|l| {
+            let z0 = elevation(Some(wall.level)) + wall.base_offset;
+            let (dir, start) = (wall.direction(), wall.start);
+            let to_local = move |p: DVec3| {
+                let q = p.truncate() - start;
+                DVec3::new(q.dot(dir) - o.offset, q.dot(dir.perp()), p.z - z0 - o.sill)
+            };
+            (l, z0, to_local)
+        });
+        if let Some((l, z0, to_local)) = &leaned {
+            // a little past the wall's faces, as the plumb one
+            let mut thicker = wall.clone();
+            if !o.is_niche() {
+                thicker.thickness += 0.1;
+            }
+            let level = z0 - wall.base_offset;
+            if let Some(mut m) = creabim_geom::opening::cut_box_mesh(o, &thicker, level) {
+                creabim_geom::wall::lean_mesh(&mut m, wall, l, *z0);
+                let body = tessellate(&mut c, &m, to_local);
+                shape = c.shape("Tessellation", &[body]);
+            }
+        }
         // a bare hole is the opening itself, under its own id
         // a niche too: an opening into the wall's face (RECESS)
         let hole = matches!(o.kind, OpeningKind::Hole | OpeningKind::Niche);
@@ -1006,7 +1061,25 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
         if parts.is_empty() {
             continue;
         }
-        let fill_shape = c.shape("SweptSolid", &parts);
+        let fill_shape = match &leaned {
+            Some((.., to_local)) => {
+                let only = std::collections::HashSet::from([e.id]);
+                let mut m = creabim_geom::mesh::TriMesh::default();
+                for i in creabim_geom::scene::build_scene_of(model, Some(&only)) {
+                    m.append(&i.mesh);
+                }
+                let body = tessellate(&mut c, &m, |p| {
+                    let q = to_local(p) - start;
+                    if turned {
+                        DVec3::new(width - q.x, -q.y, q.z)
+                    } else {
+                        q
+                    }
+                });
+                c.shape("Tessellation", &[body])
+            }
+            None => c.shape("SweptSolid", &parts),
+        };
         // hinged on the left seen along its y axis (the way it swings)
         let hinge_left = !o.flip_hand != turned;
         let (class, tail) = match o.kind {
@@ -1546,10 +1619,24 @@ fn layers_differ(e: &Element, joins: &HashMap<ElementId, creabim_core::WallEnds>
     }
 }
 
-/// A wall or slab turned into a free form: its definition and its own body
+/// A wall with a shape of its own, or a wall or slab turned into a free
+/// form: its definition and its own body
 /// with its calculation data, so CreaBIM reads it back as it was.
 fn own_form(c: &mut Ctx, e: &Element, r: Ref) {
-    let Some(f) = e.free.as_deref() else { return };
+    let Some(f) = e.free.as_deref() else {
+        // a wall's own outline and lean, so it isn't read back as a plain
+        // one or a mesh
+        if matches!(&e.kind, ElementKind::Wall(w) if w.shape.is_some()) {
+            if let Ok(kind) = serde_json::to_string(&e.kind) {
+                let props = [
+                    ("Definition", Prop::Text(kind)),
+                    ("OwnShape", Prop::Bool(true)),
+                ];
+                c.pset_on(&[r], crate::import::MEMBER_PSET, &props);
+            }
+        }
+        return;
+    };
     if let (Ok(kind), Ok(own)) = (serde_json::to_string(&e.kind), serde_json::to_string(f)) {
         let props = [
             ("Definition", Prop::Text(kind)),

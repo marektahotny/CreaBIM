@@ -200,6 +200,10 @@ pub fn with_body(model: &Model, e: &Element, world: &EditMesh) -> Element {
         _ => None,
     };
     let mut out = e.clone();
+    // a wall's own outline and lean are the body's now
+    if let ElementKind::Wall(w) = &mut out.kind {
+        w.shape = None;
+    }
     out.free = Some(Box::new(FreeBody {
         body,
         start,
@@ -331,7 +335,27 @@ pub fn quantity(model: &Model, e: &Element) -> Option<Quantity> {
 
 /// How many times its original area and volume free form `e` has, for
 /// calculations measuring the element their own way; 1 and 1 for others.
+///
+/// A wall with an outline of its own or leaning faces likewise, against
+/// its length times its height.
 pub fn factors(model: &Model, e: &Element) -> (f64, f64) {
+    if let (ElementKind::Wall(w), None) = (&e.kind, &e.free) {
+        if w.shape.is_some() {
+            let k = crate::wallshape::area_factor(w);
+            let (open, niches) = openings(model, e);
+            let gross = w.length() * w.height;
+            let (was, now) = (gross - open, gross * k - open);
+            if was < 1e-6 {
+                return (1.0, 1.0);
+            }
+            let t = w.thickness;
+            let solid = now.max(0.0) * t * crate::wallshape::thickness_factor(w) - niches;
+            return (
+                (now / was).max(0.0),
+                (solid / (was * t - niches).max(1e-9)).max(0.0),
+            );
+        }
+    }
     let (Some(f), Some(q)) = (e.free.as_deref(), quantity(model, e)) else {
         return (1.0, 1.0);
     };
@@ -354,7 +378,7 @@ pub fn factors(model: &Model, e: &Element) -> (f64, f64) {
 /// body's volume, a column's or beam's against the section it has now.
 pub fn weight_factor(model: &Model, e: &Element) -> f64 {
     if e.free.is_none() {
-        return 1.0;
+        return factors(model, e).1;
     }
     let sized = match &e.kind {
         ElementKind::Column(c) => c.profile.area() * c.height_in(model),

@@ -180,6 +180,8 @@ mod roofcheckui;
 mod routecheckui;
 #[path = "selectsimilar.rs"]
 mod selectsimilar;
+#[path = "shapeui.rs"]
+pub(crate) mod shapeui;
 #[path = "shell.rs"]
 pub(crate) mod shell;
 #[path = "sitesymbolsui.rs"]

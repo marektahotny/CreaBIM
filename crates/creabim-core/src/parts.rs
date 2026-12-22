@@ -517,6 +517,14 @@ pub fn element_bounds(model: &Model, e: &Element) -> Option<(DVec3, DVec3)> {
         ElementKind::Wall(w) => {
             let t = DVec2::splat(w.thickness);
             let base = z0(w.level) + w.base_offset;
+            // a leaning wall reaches out as far as it leans
+            let out = w.shape.as_ref().map_or(0.0, |s| {
+                s.lean
+                    .iter()
+                    .map(|a| a.to_radians().tan().abs() * w.height)
+                    .fold(0.0, f64::max)
+            });
+            let t = t + DVec2::splat(out);
             let top = if w.attach_top.is_empty() {
                 w.height
             } else {

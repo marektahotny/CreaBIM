@@ -2101,6 +2101,10 @@ pub fn plan_view_with(
                 let n = DVec2::new(-d.y, d.x);
                 let t = w.thickness / 2.0;
                 let ends = joins.get(&e.id).cloned().unwrap_or_default();
+                let cut_v = cut_height + rise - w.base_offset;
+                // where a leaning wall is at the cut
+                let lean = creabim_core::wallshape::lean(model, w);
+                let lay = |s: f64| lean.map_or(s, |l| l.at(s, cut_v));
                 // wall-local point; the wall's own ends and the sides of the
                 // gaps crossing walls leave follow its joins
                 // a curved wall is laid round its arc, its ends square
@@ -2113,19 +2117,21 @@ pub fn plan_view_with(
                             w.place(u, s)
                         }
                     } else {
-                        w.start + d * ends.place(w, u, s, false) + n * s
+                        w.start + d * ends.place(w, u, s, false) + n * lay(s)
                     }
                 };
-                let cut_v = cut_height + rise - w.base_offset;
                 let top_v = wall_top_height(model, w);
                 let asm_of = creabim_core::assembly_of(model, e).map(|x| x.1);
                 if own_span.is_some_and(|(lo, hi)| cut_z <= lo || cut_z >= hi) {
                     items.extend(crate::freeform::below_cut(model, e, cut_z, &[]));
                     continue;
                 }
+                let shaped = own_span.is_none() && crate::freeform::cuts_shape(w, cut_v);
                 if own_span.is_none() && (cut_v <= 0.0 || cut_v >= top_v) {
                     // wall entirely below or above the cut: show its outline in projection
-                    if cut_v >= top_v {
+                    if cut_v >= top_v && shaped {
+                        items.extend(crate::freeform::shaped_cut(model, e, w, &joins, cut_z).1);
+                    } else if cut_v >= top_v {
                         items.push(PlanItem::Polygon {
                             id: e.id,
                             pen: Pen::Projection,
@@ -2315,11 +2321,18 @@ pub fn plan_view_with(
                 }
                 gaps.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
                 // a free wall: its body as cut, less the same openings
-                let free_cut = own_span.map(|_| crate::freeform::wall_cut(model, e, w, cut_z));
-                if let Some(cut) = &free_cut {
+                let mut free_cut = own_span.map(|_| crate::freeform::wall_cut(model, e, w, cut_z));
+                if free_cut.is_some() {
                     let whole: Vec<Vec<DVec2>> = crate::freeform::uncut(model, e)
                         .map_or(vec![], |m| crate::slice::slice(&m, cut_z));
                     items.extend(crate::freeform::below_cut(model, e, cut_z, &whole));
+                } else if shaped {
+                    // likewise one with an outline or a lean of its own
+                    let (cut, under) = crate::freeform::shaped_cut(model, e, w, &joins, cut_z);
+                    items.extend(under);
+                    free_cut = Some(cut);
+                }
+                if let Some(cut) = &free_cut {
                     let far = t + 5.0;
                     let taken: Vec<[DVec2; 4]> = gaps
                         .iter()
@@ -2335,10 +2348,10 @@ pub fn plan_view_with(
                         }))
                         .map(|(u0, u1, s0, s1)| {
                             [
-                                w.place(u0, s0),
-                                w.place(u1, s0),
-                                w.place(u1, s1),
-                                w.place(u0, s1),
+                                w.place(u0, lay(s0)),
+                                w.place(u1, lay(s0)),
+                                w.place(u1, lay(s1)),
+                                w.place(u0, lay(s1)),
                             ]
                         })
                         .collect();
@@ -2437,7 +2450,7 @@ pub fn plan_view_with(
                                     points: l
                                         .shape()
                                         .into_iter()
-                                        .map(|(x, s)| w.place(edge + into * x, s))
+                                        .map(|(x, s)| w.place(edge + into * x, lay(s)))
                                         .collect(),
                                     layer: Some(crate::scene::LayerPart::of(band)),
                                 });

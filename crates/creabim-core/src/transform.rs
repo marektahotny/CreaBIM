@@ -242,6 +242,14 @@ pub fn transformed(model: &Model, e: &Element, t: &Xform) -> Option<Element> {
                     if factor.x * factor.y < 0.0 {
                         w.flip = !w.flip;
                     }
+                    if let Some(s) = w.shape.as_deref_mut() {
+                        if factor.x * factor.y < 0.0 {
+                            s.mirror();
+                        }
+                        for p in s.top.iter_mut().chain(&mut s.base) {
+                            p.y *= factor.z;
+                        }
+                    }
                     let level = elevation(Some(w.level));
                     let base = level + w.base_offset;
                     w.base_offset = center.z + (base - center.z) * factor.z - level;

@@ -185,6 +185,58 @@ fn soffit_solid(m: &mut TriMesh, poly: &[DVec2], top: f64, bottom: &[f64]) {
     }
 }
 
+/// As [`soffit_solid`], the underside running through `bottom[i]` but no
+/// lower than the floor (0), creased where it meets it.
+fn footed_solid(m: &mut TriMesh, poly: &[DVec2], top: f64, bottom: &[f64]) {
+    let n = poly.len();
+    if !(bottom.iter().any(|z| *z < -1e-9) && bottom.iter().any(|z| *z > 1e-9)) {
+        let flat: Vec<f64> = bottom.iter().map(|z| z.max(0.0)).collect();
+        return soffit_solid(m, poly, top, &flat);
+    }
+    // the outline with a corner wherever the underside meets the floor
+    let mut ring: Vec<(DVec2, f64)> = vec![];
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let (a, b) = (bottom[i], bottom[j]);
+        ring.push((poly[i], a));
+        if (a < -1e-9 && b > 1e-9) || (a > 1e-9 && b < -1e-9) {
+            ring.push((poly[i].lerp(poly[j], a / (a - b)), 0.0));
+        }
+    }
+    let pts: Vec<DVec2> = ring.iter().map(|r| r.0).collect();
+    let up: Vec<DVec3> = pts.iter().map(|p| p.extend(top)).collect();
+    let down: Vec<DVec3> = ring.iter().map(|(p, z)| p.extend(z.max(0.0))).collect();
+    m.add_polygon(&up, &triangulate(&pts), DVec3::Z);
+    for over in [false, true] {
+        let part: Vec<usize> = (0..ring.len())
+            .filter(|i| {
+                if over {
+                    ring[*i].1 >= -1e-9
+                } else {
+                    ring[*i].1 <= 1e-9
+                }
+            })
+            .collect();
+        if part.len() < 3 {
+            continue;
+        }
+        let flat: Vec<DVec2> = part.iter().map(|i| pts[*i]).collect();
+        for t in triangulate(&flat) {
+            let c = t.map(|i| down[part[i]]);
+            let nrm = (c[1] - c[0]).cross(c[2] - c[0]);
+            let nrm = if nrm.z > 0.0 { -nrm } else { nrm };
+            m.add_polygon(&c, &[[0, 1, 2]], nrm);
+        }
+    }
+    let ccw = crate::triangulate::signed_area2(&pts) > 0.0;
+    for i in 0..pts.len() {
+        let j = (i + 1) % pts.len();
+        let e = (pts[j] - pts[i]).normalize_or_zero();
+        let out = if ccw { -e.perp() } else { e.perp() };
+        m.add_quad([down[i], down[j], up[j], up[i]], out.extend(0.0));
+    }
+}
+
 /// How far `p` lies from the line through `l`.
 fn off_line(p: DVec2, l: [DVec2; 2]) -> f64 {
     let d = (l[1] - l[0]).normalize_or_zero();
@@ -298,10 +350,27 @@ pub fn step_stair_parts(s: &Stair, base: f64, rise: f64) -> StairParts {
                 .map(|q| {
                     let (a, b) = (off_line(*q, front), off_line(*q, back));
                     let t = a / (a + b).max(1e-9);
-                    ((k - 1) as f64 * r - wc + t * r).max(0.0)
+                    let z = (k - 1) as f64 * r - wc + t * r;
+                    if s.drawn.is_some() {
+                        z
+                    } else {
+                        z.max(0.0)
+                    }
                 })
                 .collect();
-            soffit_solid(&mut carrier, &cast, z - tt, &bottom);
+            // a drawn landing is a level slab, as thick as the waist
+            let landing = s
+                .drawn
+                .as_ref()
+                .is_some_and(|d| d.treads.get(k - 1).is_some_and(|t| t.landing));
+            if landing {
+                let flat = vec![(z - s.waist).max(0.0); cast.len()];
+                soffit_solid(&mut carrier, &cast, z - tt, &flat);
+            } else if s.drawn.is_some() {
+                footed_solid(&mut carrier, &cast, z - tt, &bottom);
+            } else {
+                soffit_solid(&mut carrier, &cast, z - tt, &bottom);
+            }
         }
         if tt > 0.0 {
             treads.append(&slab_mesh(poly, z, tt));
@@ -366,7 +435,9 @@ pub fn stair_clearance(model: &creabim_core::Model, s: &Stair) -> (Option<f64>, 
     // the walking line in plan with the pitch line's height over it, and
     // which of its points are nosings
     let mut path: Vec<(DVec2, f64, bool)> = Vec::new();
-    if s.by_steps() {
+    if let Some(own) = s.drawn_pitch(rise) {
+        path = own;
+    } else if s.by_steps() {
         let sp = s.step_plan(rise);
         let walk: Vec<DVec2> = sp.walk.clone();
         let mut acc = 0.0;
