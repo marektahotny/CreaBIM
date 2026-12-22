@@ -268,12 +268,8 @@ fn soffit_boards(model: &Model, faces: &[Vec<DVec2>], items: &mut Vec<PlanItem>)
         } else {
             (structure.iter().map(|l| l.to).fold(0.0, f64::max), true)
         };
-        let out = s.inset(&p, |_| p.total - outer);
-        let inn = if core {
-            s.inset(&p, |k| p.core_depth[k])
-        } else {
-            s.inset(&p, |k| p.depth[k])
-        };
+        let out = p.inset(|_| p.total - outer);
+        let inn = p.inner(core);
         let mut lines: Vec<(DVec2, DVec2)> = vec![];
         for path in [&out, &inn] {
             lines.extend(path.windows(2).map(|w| (w[0], w[1])));

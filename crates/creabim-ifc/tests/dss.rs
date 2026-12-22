@@ -27,6 +27,7 @@ fn elements_systems_and_the_building_are_classified() {
             mark: None,
             marks: Vec::new(),
             turn45: None,
+            fits: vec![],
         }),
     );
     doc.commit(Transaction::new("pipe").insert(pipe)).unwrap();

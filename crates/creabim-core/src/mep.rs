@@ -392,6 +392,62 @@ pub fn is_ufh(e: &crate::Element) -> bool {
     e.source.as_ref().is_some_and(|s| s.file == UFH_SOURCE)
 }
 
+/// What kind of fitting stands where pipes meet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FittingKind {
+    Elbow,
+    Tee,
+    /// A tee in drainage, at 45° or 87°.
+    Branch,
+    Cross,
+    Reducer,
+    /// From one material to another.
+    Transition,
+    /// Closing a drain pipe's free upper end (George 2026-12-09).
+    Plug,
+}
+
+impl FittingKind {
+    /// Its name in Slovak, as schedules name it.
+    pub fn label(self) -> &'static str {
+        match self {
+            FittingKind::Elbow => "Koleno",
+            FittingKind::Tee => "T-kus",
+            FittingKind::Branch => "Odbočka",
+            FittingKind::Cross => "Kríž",
+            FittingKind::Reducer => "Redukcia",
+            FittingKind::Transition => "Prechod",
+            FittingKind::Plug => "Zátka",
+        }
+    }
+}
+
+/// A fitting chosen by hand.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OwnFitting {
+    pub kind: FittingKind,
+    /// What a schedule calls it.
+    pub label: String,
+    /// Its maker's code, if it is a maker's.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub code: String,
+    /// Its sizes, mm, largest first.
+    pub d: Vec<f64>,
+    /// An elbow's or a branch's angle, degrees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle: Option<f64>,
+}
+
+/// The fittings chosen by hand where a pipe's end meets others, in place
+/// of those found from how the pipes run.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OwnJoint {
+    /// At the pipe's end, else at its start.
+    pub end: bool,
+    pub parts: Vec<OwnFitting>,
+}
+
 /// A straight pipe or duct segment.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Pipe {
@@ -436,6 +492,9 @@ pub struct Pipe {
     /// (George 2026-12-10: "2×45° daj na výber ... aj vo zvislom smere").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn45: Option<bool>,
+    /// The fittings chosen by hand at its ends (George 2026-12-21).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fits: Vec<OwnJoint>,
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -1370,6 +1429,7 @@ mod tests {
             mark: None,
             marks: Vec::new(),
             turn45: None,
+            fits: vec![],
         }
     }
 

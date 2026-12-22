@@ -848,6 +848,7 @@ mod tests {
             mark: None,
             marks: vec![],
             turn45: None,
+            fits: vec![],
         };
         assert!((duct_area(&p) - 0.08).abs() < 1e-9);
         p.height_mm = None;

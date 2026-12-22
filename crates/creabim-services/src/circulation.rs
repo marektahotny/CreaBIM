@@ -570,6 +570,7 @@ mod tests {
                     mark: None,
                     marks: Vec::new(),
                     turn45: None,
+                    fits: vec![],
                 }),
             )
         };
@@ -665,6 +666,7 @@ mod tests {
             mark: None,
             marks: vec![],
             turn45: None,
+            fits: vec![],
         };
         // λ at 40 °C = (32,8 + 5,2) / 1000; q = π·40 / (ln(60/20)/(2λ) + 1/(10·0,06))
         let l = 0.038;

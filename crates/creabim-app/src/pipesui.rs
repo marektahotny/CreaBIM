@@ -941,6 +941,7 @@ mod tests {
             mark: None,
             marks: Vec::new(),
             turn45: None,
+            fits: vec![],
         }
     }
 
@@ -1292,6 +1293,7 @@ impl PipeDraft {
             mark: None,
             marks: Vec::new(),
             turn45: None,
+            fits: vec![],
         };
         if let Some(t) = self.pipe_type() {
             p.height_mm = self.rect_h();
@@ -2087,6 +2089,9 @@ pub fn halves(
     if let (ElementKind::Pipe(a), ElementKind::Pipe(b)) = (&mut first.kind, &mut second.kind) {
         a.end = at;
         b.start = at;
+        // fittings chosen by hand stay at the ends they are at
+        a.fits.retain(|f| !f.end);
+        b.fits.retain(|f| f.end);
     }
     let second_id = second.id;
     let mut valves = vec![];

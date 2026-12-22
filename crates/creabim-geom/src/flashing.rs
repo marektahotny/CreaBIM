@@ -74,6 +74,11 @@ pub fn mesh(model: &Model, id: ElementId, f: &Flashing) -> TriMesh {
                 .truncate()
                 .normalize_or(DVec2::X)
                 .perp();
+            let across = if d.route.is_some() {
+                clear_of(&path, across)
+            } else {
+                across
+            };
             let profile = downpipe_outline(d.profile, d.size_mm / 1000.0, DVec2::ZERO);
             let mut m = crate::parts::sweep_mesh_on(&profile, &path, false, across.extend(0.0));
             neck_into_gutter(model, d, t, path[0], &mut m);
@@ -97,6 +102,23 @@ pub fn mesh(model: &Model, id: ElementId, f: &Flashing) -> TriMesh {
             crate::parts::sweep_mesh_on(&ring, &path, false, DVec3::X)
         }
     }
+}
+
+/// `across`, or a direction in plan further from every leg of `path`:
+/// swept on its side, no leg may run straight up its frame.
+fn clear_of(path: &[DVec3], across: DVec2) -> DVec2 {
+    let near = |n: DVec2| {
+        path.windows(2)
+            .map(|w| (w[1] - w[0]).normalize_or_zero().truncate().dot(n).abs())
+            .fold(0.0, f64::max)
+    };
+    if near(across) < 0.3 {
+        return across;
+    }
+    (0..12)
+        .map(|k| DVec2::from_angle(PI * f64::from(k) / 12.0))
+        .min_by(|a, b| near(*a).total_cmp(&near(*b)))
+        .unwrap_or(across)
 }
 
 /// The top of a downpipe's neck shaped to the gutter's underside, half
@@ -348,6 +370,10 @@ pub fn plan_items(model: &Model, e: &Element, f: &Flashing, z: f64) -> Vec<PlanI
                 return out;
             };
             let size = d.size_mm / 1000.0;
+            if d.route.is_some() {
+                own_way(&mut out, e.id, d, &path, z);
+                return out;
+            }
             if top.z <= z {
                 // seen from above: the outlet, and where it runs down the
                 // facade under the eaves
@@ -511,6 +537,65 @@ pub fn plan_items(model: &Model, e: &Element, f: &Flashing, z: f64) -> Vec<PlanI
         }
     }
     out
+}
+
+/// A downpipe going its own way, cut at height `z`: heavy where the cut
+/// goes through it, each offset under the cut from side to side. From
+/// above (a roof plan) what is under the outlet is under the roof, dashed.
+fn own_way(
+    out: &mut Vec<PlanItem>,
+    id: ElementId,
+    d: &creabim_core::flashing::Downpipe,
+    path: &[DVec3],
+    z: f64,
+) {
+    let size = d.size_mm / 1000.0;
+    let (top, foot) = (path[0], path[path.len() - 1]);
+    let above = top.z <= z;
+    let pen = if above { Pen::Hidden } else { Pen::Projection };
+    if above {
+        let at = downpipe_outline(d.profile, size, top.truncate());
+        ring(out, id, Pen::Projection, &at);
+    } else if foot.z < z {
+        if let Some(at) = at_height(path, z) {
+            ring(out, id, Pen::Cut, &downpipe_outline(d.profile, size, at));
+        }
+    }
+    for w in path.windows(2) {
+        // the part of it under the cut
+        if w[1].z >= z - 1e-9 {
+            continue;
+        }
+        let f = ((w[0].z - z) / (w[0].z - w[1].z).max(1e-9)).clamp(0.0, 1.0);
+        let (a, b) = (w[0].lerp(w[1], f).truncate(), w[1].truncate());
+        if a.distance(b) < 1e-3 {
+            continue;
+        }
+        let n = (b - a).normalize().perp() * size / 2.0;
+        for side in [n, -n] {
+            out.push(PlanItem::Line {
+                id,
+                pen,
+                a: a + side,
+                b: b + side,
+            });
+        }
+        out.push(PlanItem::Polygon {
+            id,
+            pen,
+            points: downpipe_outline(d.profile, size, b),
+        });
+    }
+}
+
+/// Where a path running down is at height `z`, in plan.
+pub fn at_height(path: &[DVec3], z: f64) -> Option<DVec2> {
+    path.windows(2)
+        .find(|w| w[1].z <= z && z <= w[0].z)
+        .map(|w| {
+            let f = (w[0].z - z) / (w[0].z - w[1].z).max(1e-9);
+            w[0].lerp(w[1], f).truncate()
+        })
 }
 
 fn ring(out: &mut Vec<PlanItem>, id: ElementId, pen: Pen, pts: &[DVec2]) {

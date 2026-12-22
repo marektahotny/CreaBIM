@@ -1034,9 +1034,12 @@ impl CreaBimApp {
                 Item::new("check.layers", "Check layer joins")
                     .icon("layers")
                     .hint("List and select the walls with a layer held back from a join (a gap) or run on into the wall it meets (an overlap)"),
+                Item::new("check.downpipes", "Check downpipes")
+                    .icon("downpipe")
+                    .hint("List and select the downpipes that run through the building: a storey under them juts out"),
                 Item::new("check.detached", "Elements edited by hand")
                     .icon("unlink")
-                    .hint("List the elements detached from what they were made from (a railing from its stair, a profile from its wall, insulation from its column, a dormer from its roof); from here each can follow it again"),
+                    .hint("List the elements detached from what they were made from (a railing from its stair, a profile from its wall, insulation from its column, a dormer from its roof, a downpipe from its facade); from here each can follow it again"),
                 Item::Separator,
                 Item::new("cleanup.stacked", "Copies on originals")
                     .icon("stacked-copies")
@@ -2917,6 +2920,13 @@ impl CreaBimApp {
                 self.status = msg;
             }
             "check.detached" => self.detached_list = true,
+            "check.downpipes" => {
+                let (ids, msg) = crate::roomtool::check_downpipes(self.doc.model());
+                if !ids.is_empty() {
+                    self.selection.extend(ids, false);
+                }
+                self.status = msg;
+            }
             "check.layers" => {
                 let (ids, msg) = crate::roomtool::check_layers(self.doc.model());
                 if !ids.is_empty() {

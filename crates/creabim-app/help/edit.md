@@ -22,6 +22,13 @@ A railing along a stair, a profile swept along a wall, the insulation and render
 - A **dormer** becomes ordinary walls and a roof, so its cheeks need not be alike. The dormer itself keeps the opening in the main roof: drag its corners to change it. A cheek still ends on the main roof, as any wall attached to a roof; take the roof off in the wall's *Properties* to give it a base of its own.
 - On a column or beam, *Detach element* beside *Insulation* detaches all its boards at once.
 
+Some elements keep part of their link to what they hang on:
+
+- A **downpipe** detached from its facade goes its own way down from its gutter. Drag its points in a section, an elevation or 3D, or set its offsets in *Properties*; *Add an offset* puts two more elbows in. *Onto a roof below* ends it over a terrace or a lower roof, whose gutter then counts its water too. *Manage › Model checks › Check downpipes* selects those that run through the building; *Properties* then offers to lead one round it or to end it on the roof below.
+- A **soffit** under an overhang keeps its outline and heights when the roof changes. Drag its corners, or press `Tab` to add and remove points.
+- A **roof truss** keeps its members as they are laid out. Drag their ends in a section, an elevation or 3D; a web's end goes onto the chord or node near it. *Properties* lists the members, takes their sizes, and adds and removes them. The support reactions and the weight are worked out from the members it has.
+- **Fittings** on a pipe are chosen at each of its ends: *Choose by hand* in *Properties*, then from the maker's list or typed. The schedules, the take-off and the plan have those.
+
 *Manage › Model checks › Elements edited by hand* lists every detached element. Click a name to show it, or make it follow again from there.
 
 ## Turn an element into a free form {#freeform}

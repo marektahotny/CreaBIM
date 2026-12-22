@@ -40,6 +40,12 @@ pub struct Foot {
     pub size_mm: f64,
     /// A rainwater pipe leads it on from its foot.
     pub led_away: bool,
+    /// Its water runs out on a terrace or a lower roof.
+    pub onto_roof: bool,
+    /// Its axis, top down, when it goes its own way; empty otherwise.
+    pub way: Vec<glam::DVec3>,
+    /// Its foot's height, absolute m.
+    pub foot_z: f64,
     /// Off the facade, away from the roof, in plan.
     pub out: DVec2,
     /// Along the facade, away from the middle of the downpipes (to the
@@ -54,6 +60,66 @@ impl Foot {
     pub fn text(&self) -> String {
         format!("{}-{}", self.mark, n(self.size_mm))
     }
+
+    /// It as a storey between `lo` and `hi` has it: standing where it
+    /// comes through the storey's floor, the offsets in the storey.
+    pub fn in_storey(&self, lo: f64, hi: f64) -> (Foot, Vec<(DVec2, DVec2)>) {
+        let at = crate::flashing::at_height(&self.way, lo.max(self.foot_z));
+        let steps = steps(&self.way, lo, hi);
+        let foot = at.unwrap_or(self.foot);
+        (
+            Foot {
+                foot,
+                ..self.clone()
+            },
+            steps,
+        )
+    }
+
+    /// It as the roof plan has it: standing where its first offset ends,
+    /// and the offsets under that.
+    pub fn from_above(&self) -> (Foot, Vec<(DVec2, DVec2)>) {
+        let mut steps = steps(&self.way, f64::MIN, f64::MAX);
+        if steps.is_empty() {
+            return (self.clone(), steps);
+        }
+        let foot = steps.remove(0).1;
+        (
+            Foot {
+                foot,
+                ..self.clone()
+            },
+            steps,
+        )
+    }
+}
+
+/// The offsets of a way down that start between two heights, in plan.
+fn steps(way: &[glam::DVec3], lo: f64, hi: f64) -> Vec<(DVec2, DVec2)> {
+    way.windows(2)
+        .filter(|w| w[0].z > lo && w[0].z <= hi)
+        .map(|w| (w[0].truncate(), w[1].truncate()))
+        .filter(|(a, b)| a.distance(*b) > 1e-3)
+        .collect()
+}
+
+/// Offsets drawn as the plan draws the pipe: the piece from circle to
+/// circle.
+pub fn step_items(f: &Foot, steps: &[(DVec2, DVec2)], rgb: [f32; 3]) -> Vec<PlanItem> {
+    let r = f.own_mm / 2000.0;
+    let mut out = vec![];
+    for (a, b) in steps {
+        let d = (*b - *a).normalize_or_zero() * r;
+        if a.distance(*b) > 2.0 * r {
+            out.push(curve(f.id, vec![*a + d, *b - d], rgb, 0.18));
+        }
+        for p in [a, b] {
+            if p.distance(f.foot) > 1e-6 {
+                out.push(curve(f.id, circle(*p, r), rgb, 0.18));
+            }
+        }
+    }
+    out
 }
 
 fn n(v: f64) -> String {
@@ -70,7 +136,7 @@ pub fn feet_places(model: &Model) -> Vec<(ElementId, DVec2)> {
         .iter()
         .filter_map(|e| match &e.kind {
             ElementKind::Flashing(f) => match &f.item {
-                FlashingItem::Downpipe(d) => {
+                FlashingItem::Downpipe(d) if !d.onto_roof => {
                     let path = creabim_core::flashing::downpipe_path(model, d);
                     path.last().map(|p| (e.id, p.truncate()))
                 }
@@ -140,7 +206,13 @@ pub fn feet(model: &Model) -> Vec<Foot> {
             .copied()
             .filter(|v| *v > 0.0)
             .reduce(f64::max)
-            .unwrap_or_else(|| size_without_pipe(d.profile, d.size_mm));
+            .unwrap_or_else(|| {
+                if d.onto_roof {
+                    d.size_mm
+                } else {
+                    size_without_pipe(d.profile, d.size_mm)
+                }
+            });
         let Some(mark) = crate::mep::stack_mark_at(model, SystemKind::Storm, foot) else {
             continue;
         };
@@ -153,6 +225,13 @@ pub fn feet(model: &Model) -> Vec<Foot> {
             profile: d.profile,
             size_mm,
             led_away,
+            onto_roof: d.onto_roof,
+            foot_z: last.z,
+            way: if d.route.is_some() {
+                path.clone()
+            } else {
+                vec![]
+            },
             out: creabim_core::flashing::downpipe_outward(model, d)
                 .and_then(|v| v.try_normalize())
                 .unwrap_or(DVec2::NEG_X),
@@ -200,7 +279,12 @@ pub fn role(
     if from_above {
         return Some(Role::Roof);
     }
-    let ground = creabim_core::chimneycheck::terrain_at(model, f.foot).unwrap_or(0.0);
+    // one ending on a terrace stands in the storey the terrace is by
+    let ground = if f.onto_roof {
+        f.foot_z
+    } else {
+        creabim_core::chimneycheck::terrain_at(model, f.foot).unwrap_or(0.0)
+    };
     let levels = storeys.levels();
     // the storey the ground at its foot lies in: the highest whose floor
     // (from the top of the one under it) is at or under the ground
@@ -222,6 +306,9 @@ pub fn role(
             up: true,
             down: true,
         });
+    }
+    if f.onto_roof {
+        return None;
     }
     // the level just under the storey it stands in
     let under = levels
@@ -345,7 +432,11 @@ pub fn storey_items(
     let end = f.foot + (home + moved(moves, f.id)) * mm;
     let (marks, w) = mark_texts(f, DVec2::ZERO, rgb, mm);
     let note = (!f.led_away).then(|| {
-        let t = creabim_core::words::tr("Discharge above the ground");
+        let t = creabim_core::words::tr(if f.onto_roof {
+            "Discharge onto the roof below"
+        } else {
+            "Discharge above the ground"
+        });
         two_lines(&t)
     });
     let wn = note.as_ref().map_or(0.0, |l| {
@@ -640,6 +731,7 @@ mod tests {
             mark: None,
             marks: Vec::new(),
             turn45: None,
+            fits: vec![],
         };
         creabim_core::Transaction::new("p")
             .insert(creabim_core::Element::new("D", ElementKind::Pipe(pipe)))

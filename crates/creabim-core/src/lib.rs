@@ -24,6 +24,7 @@ pub mod display;
 pub mod divide;
 pub mod document;
 pub mod dormer;
+pub mod downroute;
 pub mod drawingkinds;
 pub mod drywall;
 pub mod dss;

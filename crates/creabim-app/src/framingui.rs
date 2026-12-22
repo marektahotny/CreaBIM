@@ -660,6 +660,111 @@ fn hanger_rows(ui: &mut eframe::egui::Ui, f: &mut Framing, b: f64, h: f64) -> bo
     changed
 }
 
+/// A truss's sections as typed, b and h in m: the bottom chord's, the top
+/// chord's and the webs'.
+fn truss_sections(f: &Framing) -> Option<[(f64, f64); 3]> {
+    let t = f.truss.as_ref()?;
+    let of = |s: &str| framing::section(s).map(|s| (s.b, s.h));
+    let bottom = of(&f.section)?;
+    Some([
+        bottom,
+        of(&t.top).unwrap_or(bottom),
+        of(&t.web).unwrap_or((bottom.0, 0.1)),
+    ])
+}
+
+/// The members of a truss set by hand: one picked from the list, its
+/// section and ends typed, taken away, another added.
+fn truss_member_rows(ui: &mut eframe::egui::Ui, t: &mut creabim_core::truss::Truss) -> bool {
+    use eframe::egui::{DragValue, Id};
+    let tr = crate::i18n::tr;
+    let num = |v: f64| crate::i18n::num(v, 2);
+    let key = Id::new("truss.member");
+    let n = t.own.as_ref().map_or(0, |o| o.len());
+    let mut at = ui
+        .data(|d| d.get_temp::<usize>(key))
+        .unwrap_or(0)
+        .min(n.saturating_sub(1));
+    let mut changed = false;
+    crate::props::note(
+        ui,
+        crate::i18n::t("{} members set by hand: drag their ends in a section, an elevation or 3D, or type them here.")
+            .replace("{}", &n.to_string()),
+    );
+    let name = |i: usize, m: &creabim_core::truss::OwnMember| {
+        format!(
+            "{} {}: {} – {} m",
+            i + 1,
+            tr(if m.chord { "Chord" } else { "Web" }),
+            num(m.a.x.min(m.b.x)),
+            num(m.a.x.max(m.b.x))
+        )
+    };
+    let own = t.own.get_or_insert_with(Vec::new);
+    crate::props::Combo::new("Truss member")
+        .selected_text(own.get(at).map_or(String::new(), |m| name(at, m)))
+        .show_ui(ui, |ui| {
+            for (i, m) in own.iter().enumerate() {
+                if ui.selectable_label(i == at, name(i, m)).clicked() {
+                    at = i;
+                }
+            }
+        });
+    let mut gone = false;
+    if let Some(m) = own.get_mut(at) {
+        let mut typed =
+            |ui: &mut eframe::egui::Ui, label: &str, v: &mut f64, k: f64, unit: &str| {
+                let mut x = *v * k;
+                let (lo, places) = if k > 1.0 { (5.0, 0) } else { (-50.0, 3) };
+                let done = crate::props::row(ui, label, |ui| {
+                    crate::props::fill(
+                        ui,
+                        DragValue::new(&mut x)
+                            .range(lo..=1000.0)
+                            .max_decimals(places)
+                            .speed(if k > 1.0 { 1.0 } else { 0.01 })
+                            .suffix(unit),
+                    )
+                    .changed()
+                });
+                if done {
+                    *v = x / k;
+                }
+                changed |= done;
+            };
+        typed(ui, "Member width", &mut m.width, 1000.0, " mm");
+        typed(ui, "Member height", &mut m.height, 1000.0, " mm");
+        typed(ui, "Start: along", &mut m.a.x, 1.0, " m");
+        typed(ui, "Start: height", &mut m.a.y, 1.0, " m");
+        typed(ui, "End: along", &mut m.b.x, 1.0, " m");
+        typed(ui, "End: height", &mut m.b.y, 1.0, " m");
+        crate::props::row(ui, "Length", |ui| {
+            ui.label(format!("{} m", crate::i18n::num(m.length(), 3)))
+        });
+        gone = n > 1 && crate::props::action(ui, "", "Remove the member", "", true).clicked();
+    }
+    if gone {
+        own.remove(at);
+        at = at.min(own.len().saturating_sub(1));
+        changed = true;
+    }
+    if crate::props::action(
+        ui,
+        "",
+        "Add a member",
+        "A web upright in the widest gap; then drag its ends",
+        true,
+    )
+    .clicked()
+    {
+        t.add_member();
+        at = t.own.as_ref().map_or(0, |o| o.len().saturating_sub(1));
+        changed = true;
+    }
+    ui.data_mut(|d| d.insert_temp(key, at));
+    changed
+}
+
 pub fn properties(
     ui: &mut eframe::egui::Ui,
     f: &mut Framing,
@@ -669,6 +774,7 @@ pub fn properties(
     use creabim_core::framing::EndFix;
     let mut label = "";
     let tr = crate::i18n::tr;
+    let before = truss_sections(f);
     crate::props::Combo::new("Member")
         .selected_text(tr(f.role.label()))
         .show_ui(ui, |ui| {
@@ -852,6 +958,17 @@ pub fn properties(
         .changed()
         {
             label = "Roof truss";
+        }
+        let now = truss_sections(f);
+        if let Some(t) = f.truss.as_mut().filter(|t| t.own.is_some()) {
+            if let (Some(was), Some(now)) = (before, now) {
+                if was != now {
+                    t.resize(was, now);
+                }
+            }
+            if truss_member_rows(ui, t) {
+                label = "Truss members";
+            }
         }
     }
     // a joist hanger at each end that butts into a timber beam (George

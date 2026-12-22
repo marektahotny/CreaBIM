@@ -3,7 +3,9 @@
 //! ([`creabim_services::fittings`]), counted by system.
 
 use super::CreaBimApp;
-use creabim_services::fittings::{self, Fitting};
+use creabim_core::mep::{FittingKind, OwnFitting, OwnJoint};
+use creabim_core::{Element, ElementKind};
+use creabim_services::fittings::{self, Fitting, Joint};
 use eframe::egui::{self, Vec2};
 
 impl CreaBimApp {
@@ -308,4 +310,198 @@ impl CreaBimApp {
             self.fittings = None;
         }
     }
+
+    /// The fittings where the ends of pipe `e` meet others, in Properties:
+    /// those found from how the pipes run, or chosen by hand.
+    pub(super) fn pipe_fittings(&mut self, ui: &mut egui::Ui, e: &Element) {
+        let ElementKind::Pipe(_) = &e.kind else {
+            return;
+        };
+        if creabim_core::mep::is_ufh(e) {
+            return;
+        }
+        let model = self.doc.model();
+        type Ends = [Option<(Joint, Vec<OwnFitting>)>; 2];
+        let at: std::rc::Rc<Ends> = self.memo.get("pipe.fittings", model, e.id, || {
+            [false, true].map(|end| {
+                let j = fittings::joint(model, e.id, end)?;
+                Some((j, fittings::choices(model, e.id, end)))
+            })
+        });
+        if at.iter().all(|x| x.is_none()) {
+            return;
+        }
+        let hint = "say:The fittings are found from how the pipes run and what their maker has. Choose them by hand where the site takes others: the schedules, the take-off and the drawings' marks then have those.";
+        if !self.prop_header(ui, "pipefits", "Fittings at its ends", true, Some(hint)) {
+            return;
+        }
+        // (the joint kept with which pipe, at which end; what it has now)
+        let mut set: Option<(creabim_core::ElementId, bool, Option<Vec<OwnFitting>>)> = None;
+        for (end, x) in [false, true].into_iter().zip(at.iter()) {
+            let Some((j, choices)) = x else { continue };
+            crate::props::note(
+                ui,
+                crate::i18n::tr(if end { "At its end" } else { "At its start" }),
+            );
+            ui.push_id(("fits", end), |ui| {
+                let Some((on, side)) = j.own else {
+                    let names: Vec<&str> = j.parts.iter().map(|p| p.label.as_str()).collect();
+                    if names.is_empty() {
+                        ui.label(crate::i18n::tr("No fitting"));
+                    }
+                    for n in names {
+                        ui.label(n);
+                    }
+                    if crate::props::action(
+                        ui,
+                        "",
+                        "Choose by hand",
+                        "The fittings here no longer follow how the pipes run",
+                        true,
+                    )
+                    .clicked()
+                    {
+                        set = Some((e.id, end, Some(j.parts.clone())));
+                    }
+                    return;
+                };
+                let mut parts = j.parts.clone();
+                if fitting_rows(ui, &mut parts, choices) {
+                    set = Some((on, side, Some(parts)));
+                }
+                if crate::props::action(
+                    ui,
+                    "",
+                    "Follow again",
+                    "The fittings are found from how the pipes run again",
+                    true,
+                )
+                .clicked()
+                {
+                    set = Some((on, side, None));
+                }
+            });
+        }
+        let Some((on, side, parts)) = set else { return };
+        let r = self.doc.edit_merged(on, "Fittings chosen by hand", |e| {
+            if let ElementKind::Pipe(p) = &mut e.kind {
+                p.fits.retain(|f| f.end != side);
+                p.fits
+                    .extend(parts.map(|parts| OwnJoint { end: side, parts }));
+            }
+        });
+        self.report(r, crate::i18n::tr("Fittings chosen by hand"));
+    }
 }
+
+/// The fittings chosen by hand at one place: each from the makers' list or
+/// typed, taken away, another added; whether something changed.
+fn fitting_rows(ui: &mut egui::Ui, parts: &mut Vec<OwnFitting>, choices: &[OwnFitting]) -> bool {
+    let mut changed = false;
+    let mut gone = None;
+    for (k, p) in parts.iter_mut().enumerate() {
+        ui.push_id(k, |ui| {
+            let mut kind = p.kind;
+            crate::props::row(ui, "Kind", |ui| {
+                egui::ComboBox::from_id_salt("kind")
+                    .selected_text(crate::i18n::tr(kind.label()))
+                    .width(ui.available_width())
+                    .show_ui(ui, |ui| {
+                        for k in KINDS {
+                            ui.selectable_value(&mut kind, k, crate::i18n::tr(k.label()));
+                        }
+                    });
+            });
+            if kind != p.kind {
+                p.kind = kind;
+                // the maker's of that kind, else its bare name with sizes
+                match choices.iter().find(|c| c.kind == kind) {
+                    Some(c) => *p = c.clone(),
+                    None => {
+                        p.label = kind.label().to_string();
+                        p.code.clear();
+                    }
+                }
+                changed = true;
+            }
+            let of: Vec<&OwnFitting> = choices.iter().filter(|c| c.kind == p.kind).collect();
+            if !of.is_empty() {
+                crate::props::row(ui, "From the maker's list", |ui| {
+                    egui::ComboBox::from_id_salt("choice")
+                        .selected_text(if of.iter().any(|c| *c == p) {
+                            p.label.clone()
+                        } else {
+                            "–".to_string()
+                        })
+                        .width(ui.available_width())
+                        .show_ui(ui, |ui| {
+                            for c in of {
+                                let text = if c.code.is_empty() {
+                                    c.label.clone()
+                                } else {
+                                    format!("{} ({})", c.label, c.code)
+                                };
+                                if ui.selectable_label(c == p, text).clicked() && c != p {
+                                    *p = c.clone();
+                                    changed = true;
+                                }
+                            }
+                        });
+                });
+            }
+            changed |= crate::props::row(ui, "Name", |ui| {
+                crate::props::fill(ui, egui::TextEdit::singleline(&mut p.label)).changed()
+            });
+            changed |= crate::props::row(ui, "Code", |ui| {
+                crate::props::fill(ui, egui::TextEdit::singleline(&mut p.code)).changed()
+            });
+            if matches!(p.kind, FittingKind::Elbow | FittingKind::Branch) {
+                let mut a = p.angle.unwrap_or(90.0);
+                if crate::props::row(ui, "Angle", |ui| {
+                    crate::props::fill(
+                        ui,
+                        egui::DragValue::new(&mut a).range(1.0..=180.0).suffix("°"),
+                    )
+                    .changed()
+                }) {
+                    p.angle = Some(a);
+                    changed = true;
+                }
+            }
+            if crate::props::action(ui, "", "Remove the fitting", "", true).clicked() {
+                gone = Some(k);
+            }
+        });
+        ui.add_space(4.0);
+    }
+    if let Some(k) = gone {
+        parts.remove(k);
+        changed = true;
+    }
+    if crate::props::action(ui, "", "Add a fitting", "", true).clicked() {
+        let next = parts
+            .last()
+            .cloned()
+            .or_else(|| choices.first().cloned())
+            .unwrap_or(OwnFitting {
+                kind: FittingKind::Elbow,
+                label: FittingKind::Elbow.label().to_string(),
+                code: String::new(),
+                d: vec![],
+                angle: Some(90.0),
+            });
+        parts.push(next);
+        changed = true;
+    }
+    changed
+}
+
+const KINDS: [FittingKind; 7] = [
+    FittingKind::Elbow,
+    FittingKind::Tee,
+    FittingKind::Branch,
+    FittingKind::Cross,
+    FittingKind::Reducer,
+    FittingKind::Transition,
+    FittingKind::Plug,
+];

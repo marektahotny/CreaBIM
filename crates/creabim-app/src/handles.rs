@@ -120,6 +120,9 @@ pub enum HandleKind {
         i: usize,
         free: bool,
     },
+    /// Grip `i` of a downpipe's own way: across the plan, and up and down
+    /// in sections and elevations.
+    Bend(usize),
     /// An end of a section or elevation line.
     ViewEnd {
         end: bool,
@@ -236,6 +239,7 @@ impl HandleKind {
             HandleKind::WallEnd { .. }
                 | HandleKind::GridEnd { .. }
                 | HandleKind::Member { free: true, .. }
+                | HandleKind::Bend(_)
                 | HandleKind::ViewEnd { .. }
                 | HandleKind::ViewJog(_)
                 | HandleKind::CropMove
@@ -321,7 +325,7 @@ impl HandleKind {
             HandleKind::OpeningSill => "Sill: raise",
             HandleKind::GridEnd { .. } => "Grid end",
             HandleKind::Face(_) => "Face: push",
-            HandleKind::Member { .. } => "Point",
+            HandleKind::Member { .. } | HandleKind::Bend(_) => "Point",
             HandleKind::ViewEnd { .. } => "Line end",
             HandleKind::ViewDepth => "Depth",
             HandleKind::ViewJog(_) => "Jog",
@@ -1203,6 +1207,14 @@ fn handles_of(model: &Model, e: &Element, face: Option<usize>) -> Vec<Handle> {
                 creabim_core::members::GripMove::Along(d) => {
                     line(HandleKind::Member { i, free: false }, g.at, d.extend(0.0))
                 }
+                creabim_core::members::GripMove::Space => flat(HandleKind::Bend(i), g.at),
+                creabim_core::members::GripMove::Upright(d) => Handle {
+                    constraint: Constraint::Plane {
+                        point: g.at,
+                        normal: d.perp().extend(0.0),
+                    },
+                    ..flat(HandleKind::Bend(i), g.at)
+                },
             })
             .chain(member_extras(model, e))
             .collect(),
@@ -1520,6 +1532,7 @@ fn outline_grips(e: &Element) -> usize {
         ElementKind::Roof(r) => r.boundary.len(),
         ElementKind::Railing(r) if r.stair.is_none() => r.path.len(),
         ElementKind::Dormer(d) => d.own.as_ref().map_or(0, |h| h.len()),
+        ElementKind::Soffit(s) if s.own.is_some() => s.points(),
         _ => 0,
     }
 }
@@ -1538,7 +1551,10 @@ pub fn in_section(h: Handle, look: DVec3) -> Handle {
         // a body's corners and edges go up and down there too
         Constraint::Plane { point, .. }
             if look.z.abs() < 0.1
-                && matches!(h.kind, HandleKind::MeshVertex(_) | HandleKind::MeshEdge(..)) =>
+                && matches!(
+                    h.kind,
+                    HandleKind::MeshVertex(_) | HandleKind::MeshEdge(..) | HandleKind::Bend(_)
+                ) =>
         {
             Handle {
                 constraint: Constraint::Plane {
@@ -2263,7 +2279,7 @@ pub fn apply(
                 _ => return Err("this doesn't turn".into()),
             }
         }
-        (_, HandleKind::Member { i, .. }) => {
+        (_, HandleKind::Member { i, .. } | HandleKind::Bend(i)) => {
             creabim_core::members::drag_grip(model, first, i, grab, now, step)?
         }
         (

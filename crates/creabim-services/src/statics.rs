@@ -2705,10 +2705,11 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
         // drifted arrangements μ1|μ1, k·μ1|μ1 and μ1|k·μ1 (STN EN 1991-1-3,
         // 5.3.3; k = snow_drift), each support taking the worst
         let apex = truss::geometry(model, e).and_then(|g| {
+            let own = truss::of(e).is_some_and(|t| t.own.is_some());
             let tops: Vec<DVec2> = g
                 .members
                 .iter()
-                .skip(1)
+                .skip(usize::from(!own))
                 .filter(|m| m.chord)
                 .flat_map(|m| [m.a, m.b])
                 .collect();
@@ -5013,6 +5014,82 @@ pub(crate) mod tests {
         assert!(g.height > 2.0 && g.height < 3.0, "{}", g.height);
     }
 
+    /// A truss whose members are set by hand (George 2026-12-21): the same
+    /// at first, then its own, kept when the roof changes and when the
+    /// roof's trusses are laid out again; laid out again on asking.
+    #[test]
+    fn a_trusss_members_set_by_hand_stay_and_follow_the_roof_again() {
+        use creabim_core::{detach, Transaction};
+        let mut m = with_trusses(v05_house(false));
+        let id = m.iter().find(|e| truss::is_truss(e)).unwrap().id;
+        let laid = |m: &Model| truss::geometry(m, m.get(id).unwrap()).unwrap();
+        let weight = |m: &Model| truss::weight(m, m.get(id).unwrap(), Some(4.2)).unwrap();
+        let key = |m: &Model| truss::shape_key(m, m.get(id).unwrap());
+        let (before, w0, k0) = (laid(&m), weight(&m), key(&m));
+        detach::detach(&m, &[id]).unwrap().apply(&mut m).unwrap();
+        let own = laid(&m);
+        assert_eq!(own.members.len(), before.members.len());
+        for (a, b) in own.members.iter().zip(&before.members) {
+            assert!(a.a.distance(b.a) < 1e-9 && a.b.distance(b.b) < 1e-9);
+            assert!((a.width - b.width).abs() < 1e-9 && a.height == b.height);
+        }
+        assert!((weight(&m) - w0).abs() < 1e-9);
+        assert_eq!(creabim_core::checks::hand_edited(&m).len(), 1);
+
+        let edit = |m: &mut Model, f: &dyn Fn(&mut truss::Truss)| {
+            let was = m.get(id).unwrap().clone();
+            let mut e = was.clone();
+            if let ElementKind::Beam(b) = &mut e.kind {
+                f(b.framing.as_mut().unwrap().truss.as_mut().unwrap());
+            }
+            Transaction::new("t").replace(was, e).apply(m).unwrap();
+        };
+        // the same truss still, by its height and mark
+        assert!((own.height - before.height).abs() < 1e-6);
+        assert_eq!(key(&m), k0);
+        // a web added, its foot moved, another taken away
+        edit(&mut m, &|t| t.add_member());
+        assert_eq!(laid(&m).members.len(), before.members.len() + 1);
+        assert!(weight(&m) > w0);
+        assert!(key(&m) != k0);
+        edit(&mut m, &|t| {
+            let foot = t.own.as_ref().unwrap().last().unwrap().a;
+            let i = t.nodes().iter().position(|p| *p == foot).unwrap();
+            // a little off the chord's face: onto it
+            t.move_node(i, foot + DVec2::new(0.2, 0.02));
+            let now = t.own.as_ref().unwrap().last().unwrap().a;
+            assert!(now.distance(foot + DVec2::X * 0.2) < 1e-9, "{now}");
+            t.own.as_mut().unwrap().remove(4);
+        });
+        let set = laid(&m);
+
+        // the roof goes up: its members stay, the others' follow
+        let roof = m
+            .iter()
+            .find(|e| matches!(e.kind, ElementKind::Roof(_)))
+            .unwrap()
+            .clone();
+        let mut up = roof.clone();
+        if let ElementKind::Roof(r) = &mut up.kind {
+            r.base_offset += 0.2;
+        }
+        let (rid, n) = (roof.id, m.iter().filter(|e| truss::is_truss(e)).count());
+        Transaction::new("up")
+            .replace(roof, up)
+            .apply(&mut m)
+            .unwrap();
+        assert_eq!(laid(&m), set);
+        let (tx, _) = truss::place(&m, rid, &truss::LayoutSettings::default()).unwrap();
+        tx.apply(&mut m).unwrap();
+        assert_eq!(laid(&m), set);
+        assert_eq!(m.iter().filter(|e| truss::is_truss(e)).count(), n);
+
+        detach::rejoin(&m, &[id]).unwrap().apply(&mut m).unwrap();
+        let again = laid(&m);
+        assert_eq!(again.members.len(), before.members.len());
+        assert!((again.height - before.height - 0.2).abs() < 1e-6);
+    }
+
     /// The V05 house with its roof lowered by `by`, trusses laid out.
     fn v05_lowered(by: f64) -> Model {
         let mut m = v05_house(false);
@@ -5149,6 +5226,44 @@ pub(crate) mod tests {
             size.length > 2.0 * (12.0 + 8.5) && size.area > 0.0,
             "{size:?}"
         );
+        // detached it stays as it is, and so do the trusses; an edit of it
+        // leaves them too (George 2026-12-21)
+        {
+            let mut own = Document::from_model(doc.model().clone());
+            let kept = ends(own.model());
+            let tx = creabim_core::detach::detach(own.model(), &[sid]).unwrap();
+            own.commit(tx).unwrap();
+            let of = |d: &Document| {
+                let e = d.model().get(sid).unwrap();
+                creabim_core::soffit::of(e).unwrap().clone()
+            };
+            let mut free = of(&own);
+            let now = creabim_core::soffit::takeoff(own.model(), &free);
+            assert!((now.area - size.area).abs() < 1e-9 && now.length == size.length);
+            let q = free.place(own.model()).unwrap();
+            assert!((q.bottom - p.bottom).abs() < 1e-9 && q.closed);
+            assert_eq!(q.outward, p.outward);
+            let points = free.points();
+            let first = free.trace[0];
+            free.drag(0, glam::DVec3::new(-0.1, 0.0, 0.0));
+            assert_eq!(free.trace[0], first - DVec2::X * 0.1);
+            assert!(free.is_closed());
+            free.insert_point(0, (free.trace[0] + free.trace[1]) / 2.0);
+            assert_eq!(free.points(), points + 1);
+            free.remove_point(1);
+            free.remove_point(0);
+            assert!(free.is_closed() && free.points() == points - 1);
+            free.validate().unwrap();
+            let before = own.model().get(sid).unwrap().clone();
+            let mut after = before.clone();
+            after.kind = ElementKind::Soffit(free);
+            own.commit(Transaction::new("edit").replace(before, after))
+                .unwrap();
+            assert_eq!(ends(own.model()), kept);
+            let tx = creabim_core::detach::rejoin(own.model(), &[sid]).unwrap();
+            own.commit(tx).unwrap();
+            assert!(of(&own).own.is_none());
+        }
         // the same build-up again is the same assembly
         let (again, new) = s3_assembly(doc.model(), [25.0, 30.0, 5.0]);
         assert_eq!(again, asm);

@@ -21,6 +21,10 @@ fn follows_text(b: Bond) -> &'static str {
         Bond::Stair => "Follows the stair {}: its path is the stair's side.",
         Bond::Wall => "Follows the wall {}: its path runs along the wall.",
         Bond::Member => "Follows {}: it is insulation or render round it.",
+        Bond::Members => "Its members are laid out under the roof, between its supports.",
+        Bond::Run => "Its fittings follow how the pipes run.",
+        Bond::Overhang => "Follows the overhang of the roof {} and its trusses.",
+        Bond::Facade => "Turns from the gutter {} to the facade and runs straight down it.",
         Bond::Dormer => "Its walls and roof follow the main roof {} and the sizes below.",
     }
 }
@@ -48,11 +52,18 @@ impl CreaBimApp {
             if detach_button(ui, if owner.is_some() { "Dormer" } else { "Link" }) {
                 asked = Some((false, vec![on.id]));
             }
-        } else if let Some((_, of)) = detach::detached(on) {
+        } else if let Some((b, of)) = detach::detached(on) {
+            let said = match b {
+                Bond::Facade => {
+                    "Goes its own way from the gutter {}: drag its points or set its offsets below."
+                }
+                Bond::Run => "Fittings at its ends were chosen by hand.",
+                Bond::Members => "Its members were set by hand and no longer follow the roof.",
+                _ => "Detached: edited by hand. It no longer follows {}.",
+            };
             ui.colored_label(
                 ui.visuals().warn_fg_color,
-                crate::i18n::t("Detached: edited by hand. It no longer follows {}.")
-                    .replace("{}", &followed(model, of)),
+                crate::i18n::t(said).replace("{}", &followed(model, of)),
             );
             if rejoin_button(ui, if owner.is_some() { "Dormer" } else { "Link" }) {
                 asked = Some((true, vec![on.id]));
@@ -166,6 +177,16 @@ impl CreaBimApp {
                                 .map_or(String::new(), |l| crate::i18n::tr(&l.name));
                             row.text(level);
                             row.text(match h.from {
+                                _ if e.is_some_and(|e| {
+                                    creabim_core::downroute::downpipe(e).is_some()
+                                }) =>
+                                {
+                                    t("Own way down")
+                                }
+                                Some(from) if from == h.id => t(if e.is_some_and(creabim_core::truss::is_truss) {
+                                    "Truss members set by hand"
+                                } else {"Fittings chosen by hand"
+                                }),
                                 Some(from) => {
                                     crate::i18n::t("Detached from {}").replace("{}", &followed(model, from))
                                 }

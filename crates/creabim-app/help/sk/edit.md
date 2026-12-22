@@ -22,6 +22,13 @@ Zábradlie na schodisku, profil ťahaný po stene, zateplenie a omietku okolo st
 - Z **vikiera** ostanú bežné steny a strecha, takže jeho bočnice nemusia byť rovnaké. Samotný vikier drží otvor v hlavnej streche: zmeníte ho ťahaním jeho rohov. Bočnica stále končí na hlavnej streche ako každá stena pripojená na strechu; ak má mať vlastnú pätu, pripojenie zrušte vo *Vlastnostiach* steny.
 - Pri stĺpe alebo tráme odpúta tlačidlo *Odpútať* v riadku *Izolácia* všetky jeho dosky naraz.
 
+Niektoré prvky si ponechajú časť väzby na to, na čom visia:
+
+- **Dažďový zvod** odpútaný od fasády má vlastnú trasu od žľabu dole. Jeho body ťahajte v reze, pohľade alebo v 3D, alebo nastavte odskoky vo *Vlastnostiach*; *Pridať odskok* vloží ďalšie dve kolená. Voľba *Na strechu* ho ukončí nad terasou alebo nižšou strechou, ktorej žľab potom počíta aj s jeho vodou. *Správa › Kontroly modelu › Kontrola zvodov* vyberie zvody, ktoré prechádzajú budovou; vo *Vlastnostiach* potom môžete budovu obísť alebo zvod ukončiť na nižšej streche.
+- **Podhľad presahu** si pri zmene strechy ponechá obrys aj výšky. Ťahajte jeho rohy, alebo klávesom `Tab` pridávajte a odstraňujte body.
+- **Priehradový väzník** si ponechá prúty tak, ako sú rozložené. Ich konce ťahajte v reze, pohľade alebo v 3D; koniec prúta sa prichytí na blízku pásnicu alebo uzol. *Vlastnosti* prúty vypíšu, dajú sa tam zmeniť ich rozmery, pridať ďalšie a odstrániť. Reakcie aj hmotnosť sa počítajú z prútov, ktoré väzník má.
+- **Tvarovky** na potrubí sa volia na každom jeho konci: vo *Vlastnostiach* tlačidlom *Zvoliť ručne*, potom z ponuky výrobcu alebo napísaním. Výkazy, výmera aj pôdorys majú potom tie.
+
 *Správa › Kontroly modelu › Ručne upravené prvky* vypíše všetky odpútané prvky. Kliknutím na názov sa prvok ukáže a dá sa odtiaľ znova naviazať.
 
 ## Premeniť prvok na voľný tvar {#freeform}

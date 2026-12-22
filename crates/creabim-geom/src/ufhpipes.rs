@@ -274,6 +274,7 @@ fn lay_now(model: &Model) -> Vec<Element> {
                     mark: None,
                     marks: Vec::new(),
                     turn45: None,
+                    fits: vec![],
                 };
                 if pipe.validate().is_err() {
                     continue;
@@ -519,6 +520,7 @@ mod tests {
             mark: None,
             marks: vec![],
             turn45: None,
+            fits: vec![],
         };
         let laid = element(
             "t/1",

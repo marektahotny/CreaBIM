@@ -2,17 +2,21 @@
 //! again (George 2026-12-21).
 //!
 //! A railing along a stair, a profile swept along a wall, the insulation
-//! and render round a column or beam and a dormer's walls and roof are
-//! made and kept by the program. Detached, an element stays exactly where
+//! and render round a column or beam, a dormer's walls and roof, a
+//! soffit under an overhang and a downpipe's way down the facade are made and kept by the program. Detached, an element stays exactly where
 //! it is, with the same sizes, and is edited like any other by its grips
 //! and in Properties; a change of the stair, wall, column or main roof no
 //! longer reshapes it. It keeps its level, so it moves with its storey.
 //! What it followed is remembered, so it can follow it again.
 //!
 //! Each kind keeps its own mark: [`Railing::was`], [`Part::was`],
-//! [`WrapPiece::own`](crate::wrap::WrapPiece::own) and
-//! [`Dormer::own`](crate::dormer::Dormer::own).
+//! [`WrapPiece::own`](crate::wrap::WrapPiece::own),
+//! [`Dormer::own`](crate::dormer::Dormer::own),
+//! [`Truss::own`](crate::truss::Truss::own), [`Pipe::fits`](crate::mep::Pipe::fits),
+//! [`Soffit::own`](crate::soffit::Soffit::own) and
+//! [`Downpipe::route`](crate::flashing::Downpipe::route).
 
+use crate::flashing::FlashingItem;
 use crate::members::Railing;
 use crate::parts::{Form, Part, Path};
 use crate::{Element, ElementId, ElementKind, Model, Transaction};
@@ -29,6 +33,17 @@ pub enum Bond {
     Member,
     /// A dormer: the main roof and the dormer's own sizes.
     Dormer,
+    /// A downpipe: the facade under its gutter, which it hangs from still
+    /// once it goes its own way.
+    Facade,
+    /// A pipe whose fittings were chosen by hand: how the pipes run (the
+    /// element is the pipe itself).
+    Run,
+    /// A soffit: the roof's overhang and its trusses.
+    Overhang,
+    /// A roof truss: its members laid out under the roof (the element is
+    /// the truss itself).
+    Members,
 }
 
 /// What `e` follows, and the element it is.
@@ -37,6 +52,13 @@ pub fn bond(e: &Element) -> Option<(Bond, ElementId)> {
         ElementKind::Railing(r) => r.stair.map(|s| (Bond::Stair, s.stair)),
         ElementKind::Part(p) => p.host().map(|w| (Bond::Wall, w)),
         ElementKind::Dormer(d) if d.own.is_none() => Some((Bond::Dormer, d.roof)),
+        ElementKind::Soffit(s) if s.own.is_none() => Some((Bond::Overhang, s.roof)),
+        ElementKind::Flashing(_) => crate::downroute::downpipe(e)
+            .filter(|d| d.route.is_none())
+            .map(|d| (Bond::Facade, d.gutter)),
+        ElementKind::Beam(_) if crate::truss::is_truss(e) => crate::truss::of(e)
+            .filter(|t| t.own.is_none())
+            .map(|_| (Bond::Members, e.id)),
         _ => crate::wrap::piece_of(e)?
             .follows()
             .map(|h| (Bond::Member, h)),
@@ -52,6 +74,14 @@ pub fn detached(e: &Element) -> Option<(Bond, ElementId)> {
             _ => None,
         },
         ElementKind::Dormer(d) => d.own.as_ref().map(|_| (Bond::Dormer, d.roof)),
+        ElementKind::Soffit(s) => s.own.as_ref().map(|_| (Bond::Overhang, s.roof)),
+        ElementKind::Pipe(p) if !p.fits.is_empty() => Some((Bond::Run, e.id)),
+        ElementKind::Flashing(_) => crate::downroute::downpipe(e)
+            .filter(|d| d.route.is_some())
+            .map(|d| (Bond::Facade, d.gutter)),
+        ElementKind::Beam(_) if crate::truss::is_truss(e) => crate::truss::of(e)
+            .filter(|t| t.own.is_some())
+            .map(|_| (Bond::Members, e.id)),
         _ => {
             let p = crate::wrap::piece_of(e)?;
             p.own.then_some((Bond::Member, p.host))
@@ -129,8 +159,21 @@ fn freed(model: &Model, e: &Element) -> Result<ElementKind, String> {
             let hole = crate::dormer::hole(model, d).ok_or("The dormer has no shape to keep")?;
             d.own = Some(hole);
         }
+        ElementKind::Soffit(s) => s.free(model)?,
+        ElementKind::Flashing(f) => {
+            if let FlashingItem::Downpipe(d) = &mut f.item {
+                crate::downroute::free(model, d);
+            }
+        }
         ElementKind::Column(c) => c.piece.iter_mut().for_each(|p| p.own = true),
-        ElementKind::Beam(b) => b.piece.iter_mut().for_each(|p| p.own = true),
+        ElementKind::Beam(b) => match b.framing.as_mut().and_then(|f| f.truss.as_mut()) {
+            Some(t) if crate::truss::is_truss(e) => {
+                let own = crate::truss::own_members(model, e)
+                    .ok_or("The truss has no members to keep: there is no roof over it")?;
+                t.own = Some(own);
+            }
+            _ => b.piece.iter_mut().for_each(|p| p.own = true),
+        },
         _ => {}
     }
     Ok(kind)
@@ -148,6 +191,13 @@ fn bound(model: &Model, e: &Element) -> Result<ElementKind, String> {
                 return Err(why);
             }
         }
+        ElementKind::Soffit(s) => s.follow(model)?,
+        ElementKind::Pipe(p) => p.fits.clear(),
+        ElementKind::Flashing(f) => {
+            if let FlashingItem::Downpipe(d) = &mut f.item {
+                crate::downroute::follow(model, d);
+            }
+        }
         ElementKind::Column(c) => {
             if let Some(p) = &mut c.piece {
                 p.own = false;
@@ -155,6 +205,9 @@ fn bound(model: &Model, e: &Element) -> Result<ElementKind, String> {
             }
         }
         ElementKind::Beam(b) => {
+            if let Some(t) = b.framing.as_mut().and_then(|f| f.truss.as_mut()) {
+                t.own = None;
+            }
             if let Some(p) = &mut b.piece {
                 p.own = false;
                 wrapped(model, *p)?;

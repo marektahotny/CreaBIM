@@ -862,6 +862,9 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
                         props.push(("FreeForm", Prop::Text(own)));
                     }
                     c.pset_on(&[r], crate::import::MEMBER_PSET, &props);
+                    if let ElementKind::Pipe(p) = k {
+                        chosen_fittings(&mut c, p, r);
+                    }
                 }
                 if cut.is_none() || layers_mode || e.free.is_some() {
                     write_layer_parts(
@@ -1553,6 +1556,25 @@ fn own_form(c: &mut Ctx, e: &Element, r: Ref) {
             ("FreeForm", Prop::Text(own)),
         ];
         c.pset_on(&[r], crate::import::MEMBER_PSET, &props);
+    }
+}
+
+/// The fittings chosen by hand at pipe `p`'s ends, by name and code, so
+/// other tools read them too.
+fn chosen_fittings(c: &mut Ctx, p: &creabim_core::mep::Pipe, r: Ref) {
+    let mut props = vec![];
+    for f in &p.fits {
+        let end = if f.end { "End" } else { "Start" };
+        for (i, x) in f.parts.iter().enumerate() {
+            let text = [x.label.as_str(), x.code.as_str()].join(" ");
+            props.push((
+                format!("{end} {}", i + 1),
+                Prop::Text(text.trim().to_string()),
+            ));
+        }
+    }
+    if !props.is_empty() {
+        c.pset_on(&[r], "CreaBIM_Fittings", &props);
     }
 }
 

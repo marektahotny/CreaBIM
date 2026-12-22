@@ -913,6 +913,7 @@ mod tests {
             mark: None,
             marks: Vec::new(),
             turn45: None,
+            fits: vec![],
         };
         // fresh air in the room, bare; extract air far outside the house
         doc.commit(

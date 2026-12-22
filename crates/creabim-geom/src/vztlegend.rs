@@ -1057,6 +1057,7 @@ mod tests {
                 mark: None,
                 marks: Vec::new(),
                 turn45: None,
+                fits: vec![],
             }),
         );
         let mut inlet = creabim_core::mep::Valve::new(duct.id, 0.5, "vyustP");

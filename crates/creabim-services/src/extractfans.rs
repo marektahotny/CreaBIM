@@ -2350,7 +2350,46 @@ pub fn spiro_bill(model: &Model, system: &str) -> Vec<BillLine> {
             format!("dĺžka z modelu; cena: {SPIRO_SOURCE}"),
         );
     }
-    let on = vec![true; g.points.len()];
+    let mut on = vec![true; g.points.len()];
+    // where fittings were chosen by hand, those
+    let mut chosen: Vec<(String, f64)> = vec![];
+    for (p, f) in g
+        .segs
+        .iter()
+        .zip(&ours)
+        .filter(|x| *x.1)
+        .filter_map(|x| match &model.get(x.0.pipe)?.kind {
+            ElementKind::Pipe(p) => Some(p),
+            _ => None,
+        })
+        .flat_map(|p| p.fits.iter().map(move |f| (p, f)))
+    {
+        let (a, b) = crate::fittings::ends(model, p);
+        let at = if f.end { b } else { a };
+        let Some(i) = g.points.iter().position(|q| q.distance(at) < 0.005) else {
+            continue;
+        };
+        // a duct split along its run is more than one segment
+        if !std::mem::replace(&mut on[i], false) {
+            continue;
+        }
+        for x in &f.parts {
+            match chosen.iter_mut().find(|c| c.0 == x.label) {
+                Some(c) => c.1 += 1.0,
+                None => chosen.push((x.label.clone(), 1.0)),
+            }
+        }
+    }
+    for (name, n) in chosen {
+        add(
+            format!("vlastna-{name}"),
+            name,
+            "ks",
+            n,
+            None,
+            "zvolené ručne".into(),
+        );
+    }
     for f in fittings(&g, &on, &|k| ours[k]) {
         add(
             f.key,
@@ -2496,6 +2535,7 @@ pub fn propose(
                 mark: None,
                 marks: Vec::new(),
                 turn45: None,
+                fits: vec![],
             };
             let el = Element::new(
                 format!("{tag} – potrubie Ø{:.0}", fan.dn),
@@ -2702,6 +2742,7 @@ pub fn propose_central(
             mark: None,
             marks: Vec::new(),
             turn45: None,
+            fits: vec![],
         };
         let el = Element::new(format!("{tag} – potrubie Ø{d:.0}"), ElementKind::Pipe(p));
         let id = el.id;
@@ -2836,6 +2877,7 @@ fn design_duct(
         mark: None,
         marks: Vec::new(),
         turn45: None,
+        fits: vec![],
     };
     creabim_core::Element::new(format!("{tag} – potrubie Ø{d:.0}"), ElementKind::Pipe(p))
 }
@@ -3153,6 +3195,7 @@ mod tests {
             mark: None,
             marks: Vec::new(),
             turn45: None,
+            fits: vec![],
         }
     }
 
