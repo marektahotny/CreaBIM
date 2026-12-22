@@ -955,8 +955,7 @@ fn doors_of(model: &Model, room: ElementId) -> Vec<f64> {
         if w.level != r.level {
             continue;
         }
-        let along = (w.end - w.start).normalize_or_zero();
-        let mid = w.start + along * (o.offset + o.width / 2.0);
+        let (mid, along) = w.opening_mid(o);
         let d = w.thickness / 2.0 + 0.15;
         let n = along.perp();
         if creabim_core::polygon::contains(&shape.outline, mid + n * d)

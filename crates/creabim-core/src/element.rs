@@ -1490,6 +1490,10 @@ impl WallTop {
     }
 }
 
+/// The largest angle one flat face of a curved wall turns through: 3.75°,
+/// under 2 mm off the true arc at 3 m, so it reads round in a drawing.
+pub const WALL_ARC_STEP: f64 = std::f64::consts::PI / 48.0;
+
 impl Wall {
     /// A plain wall on `level` along the centreline `start` → `end`, its
     /// base on the level, its top unconnected.
@@ -1581,15 +1585,6 @@ impl Wall {
         (u, p.distance(self.place(u, 0.0)))
     }
 
-    /// A point of one of its ends as its joins put it: `u` along it (which
-    /// a join moved off the end, either way) and `w` across, on the line
-    /// along its tangent at that end, the line its joins were worked out
-    /// on. The same as [`Wall::place`] for a straight wall.
-    pub fn place_end(&self, at_end: bool, u: f64, w: f64) -> DVec2 {
-        let e = if at_end { self.length() } else { 0.0 };
-        self.place(e, w) + self.tangent_at(e) * (u - e)
-    }
-
     /// The way it runs at `u` along it.
     pub fn tangent_at(&self, u: f64) -> DVec2 {
         match self.curve() {
@@ -1606,12 +1601,89 @@ impl Wall {
         }
     }
 
+    /// Where `p` lies in the wall's own frame: how far along its centreline
+    /// and how far to its left, the other way round of [`Wall::place`].
+    /// Past an end of a curved wall `u` runs on round the arc.
+    pub fn local(&self, p: DVec2) -> (f64, f64) {
+        match self.curve() {
+            crate::sketch::Curve::Arc {
+                center,
+                radius,
+                start,
+                sweep,
+            } => {
+                let tau = std::f64::consts::TAU;
+                let v = p - center;
+                let rel = ((v.y.atan2(v.x) - start) * sweep.signum()).rem_euclid(tau);
+                // past the end, or before the start: whichever is nearer
+                let over = tau - sweep.abs();
+                let rel = if rel > sweep.abs() + over / 2.0 {
+                    rel - tau
+                } else {
+                    rel
+                };
+                (rel * radius, (radius - v.length()) * sweep.signum())
+            }
+            crate::sketch::Curve::Line(a, _) => {
+                let d = self.direction();
+                ((p - a).dot(d), (p - a).dot(d.perp()))
+            }
+        }
+    }
+
+    /// The straight frame of an opening from `u0` to `u1` along the wall:
+    /// a point `u` along and `s` across it is `origin + d * u + d.perp() * s`.
+    /// On a curved wall a door or window stands square to the wall at its
+    /// own middle, set back onto the chord between its jambs, where it is
+    /// fixed; in a straight one this is the wall's frame.
+    pub fn opening_frame(&self, u0: f64, u1: f64) -> (DVec2, DVec2) {
+        if !self.is_arc() {
+            return (self.start, self.direction());
+        }
+        let um = (u0 + u1) / 2.0;
+        let d = self.tangent_at(um);
+        // at the jambs, half the opening off its middle
+        let half = (u1 - u0) / 2.0;
+        (self.beside_opening(u0, u1, half, 0.0) - d * (um + half), d)
+    }
+
+    /// The middle of opening `o` on the wall's centreline, and the way the
+    /// wall runs there.
+    pub fn opening_mid(&self, o: &Opening) -> (DVec2, DVec2) {
+        let um = o.offset + o.width / 2.0;
+        (self.place(um, 0.0), self.tangent_at(um))
+    }
+
+    /// A point of a curved wall's own body `x` along the frame of the
+    /// opening `u0`–`u1` ([`Wall::opening_frame`], from the opening's
+    /// middle) and on the line `s` across the wall: the reveals of an
+    /// opening are parallel to one another, so the door or window fits
+    /// between them, while the wall's faces stay round.
+    pub fn beside_opening(&self, u0: f64, u1: f64, x: f64, s: f64) -> DVec2 {
+        let um = (u0 + u1) / 2.0;
+        let crate::sketch::Curve::Arc {
+            center,
+            radius,
+            sweep,
+            ..
+        } = self.curve()
+        else {
+            return self.place(um + x, s);
+        };
+        let r = radius - sweep.signum() * s;
+        if r <= x.abs() + 1e-6 {
+            return self.place(um + x, s);
+        }
+        let out = (self.place(um, 0.0) - center).normalize_or_zero();
+        center + out * (r * r - x * x).sqrt() + self.tangent_at(um) * x
+    }
+
     /// Where along it a curved wall bends: steps of at most
-    /// [`crate::sketch::ARC_STEP`], ends excluded; none for a straight one.
+    /// [`WALL_ARC_STEP`], ends excluded; none for a straight one.
     pub fn bends(&self) -> Vec<f64> {
         match self.curve() {
             crate::sketch::Curve::Arc { sweep, .. } => {
-                let n = ((sweep.abs() / crate::sketch::ARC_STEP - 1e-9).ceil() as usize).max(2);
+                let n = ((sweep.abs() / WALL_ARC_STEP - 1e-9).ceil() as usize).max(2);
                 let len = self.length();
                 (1..n).map(|i| len * i as f64 / n as f64).collect()
             }

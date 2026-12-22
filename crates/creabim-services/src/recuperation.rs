@@ -872,8 +872,7 @@ fn doors(model: &Model, level: ElementId, rooms: &[RoomGeo]) -> Vec<Door> {
         if w.level != level {
             continue;
         }
-        let along = (w.end - w.start).normalize_or_zero();
-        let mid = w.start + along * (o.offset + o.width / 2.0);
+        let (mid, along) = w.opening_mid(o);
         let n = along.perp();
         let d = w.thickness / 2.0 + 0.15;
         out.push(Door {
@@ -3523,8 +3522,7 @@ pub fn settle(model: &Model, tx: &Transaction) -> Transaction {
             let Some(ElementKind::Wall(w)) = model.get(o.host).map(|h| &h.kind) else {
                 return None;
             };
-            let along = (w.end - w.start).normalize_or_zero();
-            let mid = w.start + along * (o.offset + o.width / 2.0);
+            let (mid, _) = w.opening_mid(o);
             Some((
                 e,
                 w.level,

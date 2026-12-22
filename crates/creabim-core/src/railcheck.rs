@@ -403,9 +403,9 @@ fn window_depth(model: &Model, o: &crate::Opening) -> Option<(f64, f64)> {
     let Some(ElementKind::Wall(w)) = model.get(o.host).map(|e| &e.kind) else {
         return None;
     };
-    let len = w.length();
-    let dir = (w.end - w.start).try_normalize()?;
-    let mid = w.start + dir * (o.offset + o.width / 2.0).min(len);
+    let at = (o.offset + o.width / 2.0).min(w.length());
+    let dir = w.tangent_at(at).try_normalize()?;
+    let mid = w.place(at, 0.0);
     let out = if o.faces_left(w) {
         dir.perp()
     } else {
