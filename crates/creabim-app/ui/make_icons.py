@@ -5,7 +5,7 @@ names="""mouse-pointer-2 brick-wall door-open app-window layers layers-2 box sci
 # for the 3D view's buttons and the command palette
 names+="""zoom-in zoom-out rotate-3d""".split()
 # for the single view layout
-names+="""square""".split()
+names+="""square chevron-left""".split()
 # for the annotation tools
 names+="""drafting-compass radius diameter message-square-text arrow-up-right""".split()
 # for the building element tools
@@ -22,6 +22,24 @@ names+="""circle-help book-open keyboard rocket x arrow-right info""".split()
 names+="""chevrons-down-up chevrons-up-down""".split()
 # snap markers, drawn like the markers in the views (not from Lucide)
 CUSTOM={
+ # the ways of drawing walls and outlines (drawways.rs); the first five and
+ # the turned rectangle after Lapin BIM (MIT, (c) 2026 Ciuntuc BIM Studio)
+ "way-line": '<path d="M5 18 19 6" /><circle cx="5" cy="18" r="1.5" /><circle cx="19" cy="6" r="1.5" />',
+ "way-arc": '<path d="M4 17a9 9 0 0 1 16 0" /><circle cx="4" cy="17" r="1.4" /><circle cx="12" cy="12.1" r="1.4" /><circle cx="20" cy="17" r="1.4" />',
+ "way-arc-centre": '<path d="M19 12a7 7 0 1 1-7-7" /><path d="M12 12h7" /><circle cx="12" cy="12" r="1.4" />',
+ "way-arc-tangent": '<path d="M3 18h8" /><path d="M11 18a8 8 0 0 0 8-8" /><circle cx="11" cy="18" r="1.4" />',
+ "way-arc-two-tangents": '<path d="M4 3v17h17" /><path d="M4 12a8 8 0 0 0 8 8" /><circle cx="6.3" cy="17.7" r="1.4" />',
+ "way-rectangle": '<rect x="4" y="6.5" width="16" height="11" /><circle cx="4" cy="17.5" r="1.4" /><circle cx="20" cy="6.5" r="1.4" />',
+ "way-turned": '<path d="M3 14 13 6l4.5 5.5-10 8z" /><circle cx="3" cy="14" r="1.4" /><circle cx="13" cy="6" r="1.4" /><circle cx="17.5" cy="11.5" r="1.4" />',
+ "way-circle": '<circle cx="12" cy="12" r="8.5" /><path d="M12 12h8.5" stroke-dasharray="2 1.6" /><circle cx="12" cy="12" r="1.2" />',
+ "way-ellipse": '<ellipse cx="12" cy="12" rx="9.5" ry="5.5" /><circle cx="12" cy="12" r="1.2" />',
+ "way-curve": '<path d="M3 17c3-9 6-9 9-5s6 4 9-5" /><circle cx="3" cy="17" r="1.4" /><circle cx="12" cy="12" r="1.4" /><circle cx="21" cy="7" r="1.4" />',
+ "way-pick-line": '<path d="M3 14 15 3" stroke-dasharray="3 2" /><path d="m11 11 9 3.5-4 1.5-1.5 4z" />',
+ "way-pick-shape": '<path d="M3 15V4h13v5" stroke-dasharray="3 2" /><path d="M3 15h5" stroke-dasharray="3 2" /><path d="m11 11 9 3.5-4 1.5-1.5 4z" />',
+ "way-between": '<path d="M3 5h18M3 19h18" stroke-dasharray="3 2" /><path d="M3 9.5h18v5H3z" />',
+ "way-inside": '<path d="M3 3h18v18H3zM7 7h10v10H7z" /><path d="M12 9.5v5M9.5 12h5" />',
+ "way-parallel": '<path d="M5 19 15 5M10 19 20 5" />',
+ "way-square": '<path d="M4 19h16M12 19V5M12 15h4v4" />',
  # a riser placed by a click, its bottom and top asked (2026-12-09): the
  # pipe upright through two floor slabs
  "riser": '<path d="M10 1.5v21M14 1.5v21" /><path d="M1.5 6.5h6v3h-6zM16.5 6.5h6v3h-6zM1.5 14.5h6v3h-6zM16.5 14.5h6v3h-6z" />',

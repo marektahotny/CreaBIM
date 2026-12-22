@@ -1059,6 +1059,15 @@ impl CreaBimApp {
             "render3d" => self.render_items(),
             "viewstyle" => self.view_style_items(),
             "wall.location" => self.wall_location_items(),
+            "ways" => crate::drawways::choices(&self.plan)
+                .into_iter()
+                .map(|c| {
+                    Item::new(c.id, c.label)
+                        .icon(c.icon)
+                        .hint(c.hint)
+                        .checked(c.on)
+                })
+                .collect(),
             "fill.material" => self.fill_material_items(),
             "chimney.type" => crate::partstool::chimney_type_items(&self.plan),
             "tempdims.ref" => self.temp_ref_items(),
@@ -2983,7 +2992,12 @@ impl CreaBimApp {
                     crate::slabtool::pick(ctx, Some(*m), None);
                 }
             }
-            "slab.arc" => crate::slabtool::pick(ctx, None, Some(arg == "1")),
+            "slab.side" => {
+                if let Some(w) = index.and_then(|i| crate::drawways::Way::SIDES.get(i)) {
+                    crate::slabtool::pick(ctx, None, Some(*w));
+                }
+            }
+            "ways.palette" => self.plan.ways.hidden = !self.plan.ways.hidden,
             "sel.shape" => {
                 use crate::boxsel::Shape;
                 crate::boxsel::set_shape(match arg {
@@ -4060,37 +4074,21 @@ impl CreaBimApp {
                 "hint": "The type new elements are drawn as: they share its values, and follow it when it changes",
             }));
         }
+        // the ways of drawing: the one in use, all of them in its menu, and
+        // the palette of their icons shown or not
+        let ways = crate::drawways::choices(&self.plan);
+        if let Some(now) = ways.iter().find(|c| c.on) {
+            options.push(json!({
+                "kind": "menu", "key": "ways", "label": "Way of drawing", "value": now.label,
+                "hint": now.hint,
+            }));
+            options.push(json!({
+                "kind": "toggle", "id": "ways.palette", "label": "Ways palette",
+                "on": !self.plan.ways.hidden, "icon": "palette",
+                "hint": "The palette of the ways of drawing over the view",
+            }));
+        }
         if tool == Tool::Wall {
-            // straight, an arc, or a circle (MU40)
-            options.push(seg([
-                (
-                    "wall.shape:0",
-                    "Straight",
-                    "Click to start, click for each corner",
-                ),
-                (
-                    "wall.shape:1",
-                    "Arc",
-                    "Its start, its end, then a point it passes through",
-                ),
-                ("wall.shape:2", "Circle", "Its centre, then a point on it"),
-                (
-                    "wall.shape:3",
-                    "Rectangle",
-                    "Two opposite corners: four walls joined at the corners",
-                ),
-            ]
-            .iter()
-            .enumerate()
-            .map(|(i, (id, label, hint))| {
-                opt(
-                    id.to_string(),
-                    label,
-                    self.plan.wall_shape as usize == i,
-                    hint,
-                )
-            })
-            .collect()));
             options.push(json!({
                 "kind": "number", "key": "wall.thickness", "label": "Thickness",
                 "value": self.plan.wall_thickness, "unit": "m", "step": 0.01, "min": 0.05, "max": 1.0,
@@ -4106,40 +4104,6 @@ impl CreaBimApp {
                 "on": self.plan.wall_flip, "icon": "brick-wall",
                 "hint": "Which side of the line you draw the exterior face goes on (Space flips it while drawing)",
             }));
-        }
-        let redrawing = self.plan.outline.as_ref().is_some_and(|o| !o.is_wall());
-        if tool.draws_outline() || redrawing {
-            use crate::slabtool::SlabMode;
-            if tool.draws_outline() {
-                options.push(seg(SlabMode::ALL
-                    .iter()
-                    .enumerate()
-                    .map(|(i, m)| {
-                        opt(
-                            format!("slab.mode:{i}"),
-                            m.label(),
-                            self.plan.slab_mode == *m,
-                            m.hint(),
-                        )
-                    })
-                    .collect()));
-            }
-            if !tool.draws_outline() || self.plan.slab_mode == SlabMode::Polygon {
-                options.push(seg(vec![
-                    opt(
-                        "slab.arc:0".into(),
-                        "Line (L)",
-                        !self.plan.slab_arc,
-                        "Straight sides",
-                    ),
-                    opt(
-                        "slab.arc:1".into(),
-                        "Arc (A)",
-                        self.plan.slab_arc,
-                        "The next side is an arc: click its end, then a point on it",
-                    ),
-                ]));
-            }
         }
         if tool == Tool::Sketch {
             let now = crate::sketch::shape(ctx);

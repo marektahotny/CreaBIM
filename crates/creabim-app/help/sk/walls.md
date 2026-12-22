@@ -12,14 +12,25 @@ Podržaním `Shift` držíte steny v pravom uhle. Steny sa prichytávajú k roho
 
 ## Oblúkové steny, kruhy a obdĺžniky {#curved-walls-circles-and-rectangles}
 
-Lišta nástroja Stena má štyri tvary:
+S nástrojom Stena sa nad pohľadom otvorí paletka so **spôsobmi kreslenia**. Potiahnite ju, kam chcete, zbaľte ju na používaný spôsob alebo ju skryte: znova ju zobrazí *Paletka spôsobov* v možnostiach nástroja. To isté ponúka aj *Spôsob kreslenia* vedľa nej.
 
-| Tvar | Ako |
+| Spôsob | Ako |
 | --- | --- |
-| **Rovná** | Kliknutím začnite, kliknutím na každý roh |
-| **Oblúk** | Jej začiatok, koniec, potom bod, cez ktorý prechádza |
-| **Kruh** | Stred, potom bod na kružnici: dve polovičné steny uzatvárajúce okrúhlu miestnosť |
+| **Rovné** | Kliknutím začnite, kliknutím na každý roh |
+| **Oblúk tromi bodmi** | Začiatok, koniec, potom bod, cez ktorý prechádza |
+| **Oblúk zo stredu** | Stred, začiatok, potom koniec; znova na začiatok urobí celý kruh |
+| **Dotykový oblúk** | Plynulo pokračuje z predošlého úseku alebo z konca steny či nakreslenej čiary |
+| **Oblúk dotýkajúci sa dvoch čiar** | Dve rovné steny alebo čiary, potom bod, cez ktorý prechádza |
 | **Obdĺžnik** | Dva protiľahlé rohy: štyri steny napojené v rohoch |
+| **Natočený obdĺžnik** | Dva konce prvej strany, potom šírka |
+| **Kruh** | Stred, potom bod na kružnici: štyri steny uzatvárajúce okrúhlu miestnosť |
+| **Elipsa** | Stred, potom konce oboch polosí |
+| **Plynulá krivka** | Body, cez ktoré prechádza, potom `Enter`; znova prvý bod ju uzavrie |
+| **Po čiare** | Nakreslená čiara, oblúk alebo kruh, alebo čiara podkladu |
+| **Po celom tvare** | Nakreslený tvar alebo náčrt: steny po celom obvode |
+| **Medzi dvoma čiarami** | Dve rovnobežné čiary: stena pôjde stredom medzi nimi |
+
+Rovné úseky a oblúky sa dajú v jednom ťahu striedať: vyberte iný spôsob a pokračujte z posledného konca. `C` ťah uzavrie, `Enter`, `Esc` alebo pravé tlačidlo ho ukončí a `Backspace` vráti poslednú stenu. **∥** a **⊥** v paletke držia ďalší rovný úsek rovnobežne alebo kolmo na hranu, na ktorú kliknete. Dĺžky, uhly a polomery sa dajú zadať z klávesnice; `Tab` prejde na ďalšie pole.
 
 Počas kreslenia sa skutočný tvar steny zobrazuje ako náhľad v pôdorysoch aj v 3D, s dĺžkou oblúka, polomerom alebo šírkou × výškou pri ukazovateli.
 

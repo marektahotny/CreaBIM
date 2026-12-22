@@ -2226,9 +2226,8 @@ pub fn apply(
             // through the point dragged to, its ends where they are; a
             // point on the straight line between them straightens it
             let through = now.truncate();
-            w.bulge = crate::planview::bulge_through(w.start, through, w.end)
-                .filter(|k| k.abs() < 20.0)
-                .unwrap_or(0.0);
+            let k = creabim_core::bulge_through(w.start, w.end, through);
+            w.bulge = if k.abs() < 20.0 { k } else { 0.0 };
         }
         (ElementKind::Wall(w), HandleKind::WallSlide) => {
             let n = w.direction().perp();

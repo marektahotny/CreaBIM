@@ -22,6 +22,7 @@ mod detailtool;
 mod dormerui;
 mod drawdims;
 mod drawfont;
+mod drawways;
 mod editmode;
 mod files;
 mod fillpreview;

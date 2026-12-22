@@ -26,6 +26,7 @@ pub mod document;
 pub mod dormer;
 pub mod downroute;
 pub mod drawingkinds;
+pub mod drawpath;
 pub mod drywall;
 pub mod dss;
 pub mod earthworks;

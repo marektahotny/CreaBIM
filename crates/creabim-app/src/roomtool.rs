@@ -15,6 +15,16 @@ use eframe::egui;
 use glam::DVec2;
 
 /// What an outline drawn with the slab modes becomes, instead of a slab.
+/// Does the tool in hand draw an open line (an edge zone, a route) rather
+/// than an outline?
+pub fn draws_line(state: &PlanState) -> bool {
+    state.tool == crate::planview::Tool::UfhZone
+        && matches!(
+            state.ufh_zone,
+            UfhZone::Edge | UfhZone::Route | UfhZone::AirRoute
+        )
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Space {
     Room,

@@ -7,6 +7,7 @@ pub(crate) static PLACE_ALL: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 use crate::commands::Command;
+use crate::drawways::Way;
 use crate::editmode;
 use crate::handles::{self, PaneInput, Ray};
 use crate::hoverpick;
@@ -722,6 +723,7 @@ impl CreaBimApp {
         app.plan.snap.increment = false;
         app.plan.temp_dims_off = settings.temp_dims_off;
         app.plan.temp_ref = settings.temp_ref;
+        app.plan.ways.set_look(settings.ways_palette);
         app.plan.snap.marks = settings.distance_marks;
         crate::snaps::set_classic(settings.snap_classic);
         app.plan.angle_step = settings.angle_step.max(0.0);
@@ -5521,6 +5523,7 @@ impl CreaBimApp {
         }
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) || response.secondary_clicked() {
             self.pending_3d = None;
+            self.plan.ways.reset();
         }
         let Some(hover) = response.hover_pos() else {
             return;
@@ -5692,6 +5695,44 @@ impl CreaBimApp {
                 true,
             );
         }
+        // walls and whole shapes drawn other than straight
+        self.plan.ways.track(from.map(|a| a.truncate()), p);
+        let ghost = crate::drawways::ghost(&self.plan, from.map(|a| a.truncate()), p);
+        if tool == Tool::Wall || tool.draws_outline() {
+            let flat = |q: DVec2| project(q.extend(z));
+            crate::drawways::draw_marks(painter, &flat, &self.plan, Some(p));
+            if let Some(g) = &ghost {
+                crate::drawways::draw_ghost(painter, &flat, g, None, p);
+            }
+            // Enter, C and Backspace, as in plans
+            if response.hovered() {
+                let mut sel = self.selection.clone();
+                let mut state = std::mem::take(&mut self.plan);
+                state.pending = from.map(|a| a.truncate());
+                let ctx = ui.ctx();
+                let failed =
+                    crate::drawways::wall_keys(ctx, &mut self.doc, level, &mut state, &mut sel)
+                        .or_else(|| {
+                            crate::slabtool::shape_keys(
+                                ctx,
+                                &mut self.doc,
+                                level,
+                                response.double_clicked(),
+                                &mut state,
+                                &mut sel,
+                            )
+                        });
+                self.pending_3d = state.pending.take().map(|p| (p, level));
+                self.plan = state;
+                self.selection = sel;
+                if let Some(e) = failed {
+                    self.status = format!("Couldn't do that: {e}");
+                }
+                if self.pending_3d.map(|q| q.0) != from.map(|a| a.truncate()) {
+                    return;
+                }
+            }
+        }
         if let Some(a) = from {
             match tool {
                 Tool::Guide => {
@@ -5717,13 +5758,8 @@ impl CreaBimApp {
                         );
                     }
                 }
-                t if t.draws_outline() => {
-                    let (lo, hi) = (a.truncate().min(p), a.truncate().max(p));
-                    let pts = [lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y), lo];
-                    let scr: Vec<egui::Pos2> =
-                        pts.iter().filter_map(|q| project(q.extend(z))).collect();
-                    painter.add(egui::Shape::line(scr, stroke));
-                }
+                // its whole shape is drawn below
+                t if t.draws_outline() => {}
                 _ => {
                     crate::memberstool::preview(
                         painter,
@@ -5737,36 +5773,30 @@ impl CreaBimApp {
                     );
                     // a shaped wall (arc, circle, rectangle) draws its own
                     // lines below: no straight one to the pointer
-                    let shaped = tool == Tool::Wall
-                        && crate::planview::wall_shape_preview(
-                            &self.plan,
-                            a.truncate(),
-                            at.truncate(),
-                        )
-                        .is_some();
+                    let shaped = tool == Tool::Wall && ghost.is_some();
                     if let (Some(sa), Some(sb)) = (project(a), project(at)) {
                         if !shaped {
                             painter.line_segment([sa, sb], stroke);
                         }
-                        painter.text(
-                            sb + Vec2::new(10.0, -12.0),
-                            egui::Align2::LEFT_BOTTOM,
-                            crate::units::len(a.truncate().distance(p)),
-                            egui::FontId::proportional(13.0),
-                            accent,
-                        );
+                        if !shaped {
+                            painter.text(
+                                sb + Vec2::new(10.0, -12.0),
+                                egui::Align2::LEFT_BOTTOM,
+                                crate::units::len(a.truncate().distance(p)),
+                                egui::FontId::proportional(13.0),
+                                accent,
+                            );
+                        }
                     }
                     if tool == Tool::Wall {
                         // the wall's height, so it reads as a wall; an arc,
                         // a circle or a rectangle drawn as it will be (MU40)
                         let h = self.doc.model().level(level).map_or(3.0, |l| l.height);
                         let up = DVec3::Z * h;
-                        let lines = crate::planview::wall_shape_preview(
-                            &self.plan,
-                            a.truncate(),
-                            at.truncate(),
-                        )
-                        .unwrap_or_else(|| vec![vec![a.truncate(), at.truncate()]]);
+                        let lines = match &ghost {
+                            Some(g) => g.paths.iter().map(|path| path.line()).collect(),
+                            None => vec![vec![a.truncate(), at.truncate()]],
+                        };
                         for pts in lines {
                             let base: Vec<DVec3> = pts.iter().map(|p| p.extend(z)).collect();
                             for (k, row) in [base.clone(), base.iter().map(|p| *p + up).collect()]
@@ -5813,17 +5843,44 @@ impl CreaBimApp {
                 self.status = format!("Couldn't do that: {e}");
             } else {
                 self.status = match (tool, self.pending_3d) {
-                    (Tool::Wall, Some(_)) => format!("Drawing walls on {level_name}. Click the next corner; Esc or right-click ends."),
-                    (t, _) if t.draws_outline() || t == Tool::RoomSeparator || t == Tool::Tiling => {
+                    (t, _)
+                        if t == Tool::Wall
+                            || t.draws_outline()
+                            || t == Tool::RoomSeparator
+                            || t == Tool::Tiling =>
+                    {
                         self.plan.status.take().unwrap_or_default()
                     }
-                    (Tool::Column | Tool::Beam | Tool::Stair | Tool::Railing | Tool::Footing | Tool::Gutter | Tool::Downpipe | Tool::Soffit | Tool::RoofWindow | Tool::Rooflight | Tool::SunTunnel | Tool::Dormer | Tool::Capping | Tool::ChimneyFlashing | Tool::RoofOutlet | Tool::Object | Tool::Sweep | Tool::Planting | Tool::Chimney, _) => self
+                    (
+                        Tool::Column
+                        | Tool::Beam
+                        | Tool::Stair
+                        | Tool::Railing
+                        | Tool::Footing
+                        | Tool::Gutter
+                        | Tool::Downpipe
+                        | Tool::Soffit
+                        | Tool::RoofWindow
+                        | Tool::Rooflight
+                        | Tool::SunTunnel
+                        | Tool::Dormer
+                        | Tool::Capping
+                        | Tool::ChimneyFlashing
+                        | Tool::RoofOutlet
+                        | Tool::Object
+                        | Tool::Sweep
+                        | Tool::Planting
+                        | Tool::Chimney,
+                        _,
+                    ) => self
                         .plan
                         .status
                         .take()
                         .unwrap_or_else(|| format!("Added on {level_name}.")),
                     (Tool::Section | Tool::Elevation, Some(_)) => "Click the second corner.".into(),
-                    (Tool::Guide, Some(_)) if self.plan.guide_edge.is_some() => "Click where the parallel guide goes.".into(),
+                    (Tool::Guide, Some(_)) if self.plan.guide_edge.is_some() => {
+                        "Click where the parallel guide goes.".into()
+                    }
                     (Tool::Guide, Some(_)) => "Click a second point the guide runs through.".into(),
                     _ => format!("Added on {level_name}."),
                 };
@@ -7017,7 +7074,8 @@ impl CreaBimApp {
             }
             Some((h, s.p.truncate(), s))
         });
-        outline.draw(painter, project, hover.map(|h| h.1));
+        let side = self.plan.ways.side;
+        outline.draw(side, painter, project, hover.map(|h| h.1));
         // resting on a point lines the next corner up with it (MU24)
         self.rest_3d(ui.ctx(), hover.as_ref().map(|h| &h.2), true);
         let hover = hover.map(|(h, p, _)| (h, p));
@@ -7026,17 +7084,26 @@ impl CreaBimApp {
             _ => None,
         };
         let right = response.secondary_clicked() && !shift;
-        let arc = self.plan.slab_arc;
+        // an edge asked for: the next side runs along it or square to it
+        if let (Some((p, _)), Some(l)) = (click, self.plan.outline.as_ref().map(|o| o.level)) {
+            if crate::drawways::hold_click(self.doc.model(), l, p, &mut self.plan) {
+                return;
+            }
+            self.plan.ways.hold = None;
+        }
         let enter = enter || std::mem::take(&mut self.plan.close_outline);
         let Some(o) = self.plan.outline.as_mut() else {
             return;
         };
+        if let Some((_, p)) = hover {
+            o.track(side, p);
+        }
         match o.input_more(
             enter,
             escape,
             right,
             click,
-            arc,
+            side,
             response.double_clicked(),
             backspace,
         ) {
@@ -7226,19 +7293,12 @@ impl CreaBimApp {
                     )
                 });
                 if a || l {
-                    self.plan.slab_arc = a;
+                    self.plan.ways.side = if a { Way::Arc } else { Way::Line };
                 }
             }
-            let want = if self.plan.slab_arc {
-                crate::sketch::Shape::Arc
-            } else {
-                crate::sketch::Shape::Line
-            };
+            let side = self.plan.ways.side;
             if let Some(d) = self.plan.sketch.as_mut() {
-                if d.shape != want {
-                    d.arc_end = None;
-                    d.shape = want;
-                }
+                d.draw_way(side);
             }
         }
         let (enter, escape, shift, alt) = ui.input(|i| {
@@ -7343,20 +7403,19 @@ impl CreaBimApp {
             _ => None,
         };
         let accent = crate::theme::interaction();
-        // a slab, roof or shaft's Rectangle too, not only a face's (MU31)
-        let rect_preview = (crate::partstool::on_face(&self.plan).is_some()
+        // a slab, roof or shaft's Rectangle too, not only a face's (MU31),
+        // and the other whole shapes
+        let whole = (crate::partstool::on_face(&self.plan).is_some()
             || self.plan.tool.draws_outline())
-            && self.plan.slab_mode == crate::slabtool::SlabMode::Rectangle;
+        .then(|| crate::drawways::way_of(self.plan.slab_mode))
+        .flatten();
         match self.plan.sketch.as_ref().filter(|_| mine) {
-            // a rectangle on a face shows whole as the corner follows (MU24)
-            Some(d) if rect_preview && d.points.len() == 1 && on_plane.is_some() => {
-                let (a, b) = (d.points[0], on_plane.unwrap_or_default());
-                let corners = [a, DVec2::new(b.x, a.y), b, DVec2::new(a.x, b.y), a];
-                let pts: Vec<egui::Pos2> = corners
-                    .iter()
-                    .filter_map(|c| project(d.plane.to_model(*c)))
-                    .collect();
-                painter.add(egui::Shape::line(pts, egui::Stroke::new(2.0, accent)));
+            // a whole shape on a face shows as the pointer moves (MU24)
+            Some(d) if whole.is_some() && on_plane.is_some() => {
+                let (way, p) = (whole.unwrap_or_default(), on_plane.unwrap_or_default());
+                let g = crate::drawways::shape_ghost(way, &d.points, p);
+                let at = |q: DVec2| project(d.plane.to_model(q));
+                crate::drawways::draw_ghost(painter, &at, &g, None, p);
             }
             Some(d) => d.draw(painter, project, on_plane),
             None => {
@@ -7499,6 +7558,16 @@ impl CreaBimApp {
             }
             return;
         }
+        if let (true, Some(Way::Curve), Some(d)) = (enter, whole, self.plan.sketch.as_mut()) {
+            // a smooth outline closes back to its first point
+            if d.points.len() >= 3 {
+                d.points.push(d.points[0]);
+                if d.whole(Way::Curve) {
+                    finish(self, true);
+                }
+            }
+            return;
+        }
         if enter || (response.secondary_clicked() && self.plan.sketch.is_some()) {
             finish(self, false);
             return;
@@ -7506,9 +7575,6 @@ impl CreaBimApp {
         if !response.clicked() {
             return;
         }
-        let rect_on_face = (crate::partstool::on_face(&self.plan).is_some()
-            || self.plan.tool.draws_outline())
-            && self.plan.slab_mode == crate::slabtool::SlabMode::Rectangle;
         match &mut self.plan.sketch {
             None => {
                 if let Some(mut plane) = hover.and_then(candidate) {
@@ -7519,10 +7585,12 @@ impl CreaBimApp {
                     let mut draft = SketchDraft::new(plane, None);
                     // an outline tool's own Line / Arc from the first click
                     // (MU31: the hint and first segment read the Sketch tool's)
-                    let shape = match (self.plan.tool, self.plan.slab_arc) {
-                        (Tool::Sketch, _) => crate::sketch::shape(ui.ctx()),
-                        (_, true) => crate::sketch::Shape::Arc,
-                        (_, false) => crate::sketch::Shape::Line,
+                    let shape = match self.plan.tool {
+                        Tool::Sketch => crate::sketch::shape(ui.ctx()),
+                        _ => {
+                            draft.draw_way(self.plan.ways.side);
+                            draft.shape
+                        }
                     };
                     draft.shape = shape;
                     // what each outline mode does on a face (MU24)
@@ -7532,6 +7600,7 @@ impl CreaBimApp {
                         (true, crate::slabtool::SlabMode::Rectangle) => {
                             "Workplane set. Click the opposite corner of the rectangle.".into()
                         }
+                        (true, m) if crate::drawways::way_of(m).is_some() => m.hint().into(),
                         (true, crate::slabtool::SlabMode::FillRoom | crate::slabtool::SlabMode::FromSketch) => format!(
                             "Workplane set. Fill room and From sketch work on a level; on a face, click the corners. {}",
                             crate::sketch::hint(shape, Some(&draft))
@@ -7542,18 +7611,28 @@ impl CreaBimApp {
                 }
             }
             Some(d) => {
-                // Rectangle (2) of an extrusion or a void: the second click
-                // is the opposite corner (MU23)
-                if let (Some(p), true, 1) = (on_plane, rect_on_face, d.points.len()) {
-                    let a = d.points[0];
-                    if (p.x - a.x).abs() > 1e-6 && (p.y - a.y).abs() > 1e-6 {
-                        d.points = vec![a, DVec2::new(p.x, a.y), p, DVec2::new(a.x, p.y)];
-                        d.kinds = vec![creabim_core::sketch::SegmentKind::Line; 4];
-                        finish(self, true);
+                // a whole shape: its next click, made once it has all it
+                // needs (MU23)
+                if let Some(way) = whole {
+                    let closed = way == Way::Curve
+                        && d.points.len() >= 3
+                        && on_plane.is_some_and(|p| p.distance(d.points[0]) < 1e-6);
+                    if let Some(p) = on_plane {
+                        if closed || d.points.last().is_none_or(|q| q.distance(p) > 1e-6) {
+                            d.points.push(p);
+                        }
+                    }
+                    if closed || way.clicks() == Some(d.points.len()) {
+                        if d.whole(way) {
+                            finish(self, true);
+                        } else {
+                            d.points.pop();
+                        }
                     }
                     return;
                 }
                 if let Some(p) = on_plane {
+                    d.track(p);
                     match d.click(p) {
                         Some(Click::Closed) => finish(self, true),
                         Some(Click::Added) => self.status = crate::sketch::hint(d.shape, Some(d)),
@@ -14123,7 +14202,7 @@ crate::props::row(ui, "File names", |ui| {
             self.plan.tool = Tool::Select;
             self.plan.outline = crate::outline::Outline::start(self.doc.model(), id);
             if let Some(o) = &self.plan.outline {
-                self.status = o.hint();
+                self.status = o.hint(self.plan.ways.side);
             }
         }
         if edit_points {
@@ -14134,7 +14213,7 @@ crate::props::row(ui, "File names", |ui| {
             self.plan.tool = Tool::Select;
             self.plan.outline = crate::outline::Outline::hole(self.doc.model(), id);
             if let Some(o) = &self.plan.outline {
-                self.status = o.hint();
+                self.status = o.hint(self.plan.ways.side);
             }
         }
     }
@@ -15575,7 +15654,8 @@ impl eframe::App for CreaBimApp {
             && self.plan.pending.is_none()
             && crate::drawdims::shows(self.plan.tool)
             && !(hosting && self.plan.draw_dims.host_many);
-        if (self.plan.pending.is_some() || hosting || dims_tab) && !ctx.egui_wants_keyboard_input()
+        if (self.plan.pending.is_some() || self.plan.outline.is_some() || hosting || dims_tab)
+            && !ctx.egui_wants_keyboard_input()
         {
             let mut presses = 0;
             raw_input.events.retain(|e| match e {
@@ -16076,6 +16156,22 @@ impl eframe::App for CreaBimApp {
             }
             ui.allocate_rect(full, Sense::hover());
         });
+        // the ways of drawing of the tool in hand, over the view in front
+        let front = self
+            .rect_2d
+            .filter(|_| self.active_view.is_some())
+            .or(self.rect_3d);
+        if let Some(rect) = front {
+            let was = self.plan.ways.look();
+            if let Some(id) = crate::drawways::palette(&ctx, rect, &mut self.plan) {
+                self.run_action(&ctx, &id);
+            }
+            let now = self.plan.ways.look();
+            if now != was && !ctx.input(|i| i.pointer.any_down()) {
+                self.shell.settings.ways_palette = now;
+                self.shell.settings.store();
+            }
+        }
 
         if let Some(s) = self.plan.status.take() {
             self.status = s;
