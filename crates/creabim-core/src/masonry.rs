@@ -3251,6 +3251,10 @@ pub fn fitted_ring(model: &Model, b: &Beam) -> Option<Beam> {
     Some(nb)
 }
 
+/// One stretch of a wall's ring beam: where it starts and ends along the
+/// wall, and the pieces in it.
+type RingRun<'a> = (f64, f64, Vec<(&'a Element, Beam)>);
+
 /// Ring beams laid back on the load-bearing core of their walls, onto
 /// `out` (see [`fitted_ring`]).
 fn refit_rings(model: &Model, mut out: Transaction, mut stood: Vec<(DVec2, DVec2)>) -> Transaction {
@@ -3294,7 +3298,7 @@ fn refit_rings(model: &Model, mut out: Transaction, mut stood: Vec<(DVec2, DVec2
             .collect();
         let gaps = ring_gaps(model, wid, w);
         // the ring beams run on over the lintels, those then one joined
-        let mut runs: Vec<(f64, f64, Vec<(&Element, Beam)>)> = vec![];
+        let mut runs: Vec<RingRun> = vec![];
         for (e, b) in rings {
             let (mut r0, mut r1) = along(b.start, b.end);
             let mut ran = false;
