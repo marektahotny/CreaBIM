@@ -676,6 +676,88 @@ pub struct BaseCheck {
     pub missing: Vec<String>,
 }
 
+/// What to know of the plate drawn under a column's foot: whence its sizes
+/// are, or why it is not taken.
+pub fn foot_notes(f: &creabim_core::baseplate::Foot) -> Vec<String> {
+    use creabim_core::baseplate::Refusal;
+    let size = |l: f64, b: f64, t: f64| format!("{} × {} × {} mm", num(l, 0), num(b, 0), num(t, 0));
+    let follows = f.plate.as_ref().is_some_and(|p| p.drawn);
+    let mut out = vec![];
+    match &f.drawn {
+        Some(Ok(d)) if follows => {
+            out.push(format!(
+                "Rozmery pätnej dosky sú z nakresleného plechu „{}“: {}.",
+                d.name,
+                size(d.l, d.b, d.t)
+            ));
+            if d.grade.is_none() {
+                out.push(format!(
+                    "Materiál plechu neuvádza triedu ocele, počíta sa {} z vlastností stĺpa.",
+                    f.plate.as_ref().map_or("", |p| p.grade.as_str())
+                ));
+            }
+            if d.holes {
+                out.push("Otvory nakreslené v plechu sa neodpočítavajú.".into());
+            }
+        }
+        Some(Ok(d)) => {
+            if let Some(p) = &f.plate {
+                let same = (p.l - d.l).abs() < 1.0
+                    && (p.b - d.b).abs() < 1.0
+                    && (p.t - d.t).abs() < 0.5
+                    && d.grade.as_ref().is_none_or(|g| p.grade.trim() == g);
+                if !same {
+                    out.push(format!(
+                        "Pod stĺpom je nakreslený iný plech „{}“ {}{}, počíta sa doska zadaná vo vlastnostiach stĺpa.",
+                        d.name,
+                        size(d.l, d.b, d.t),
+                        d.grade.as_ref().map_or(String::new(), |g| format!(" {g}"))
+                    ));
+                }
+            }
+        }
+        Some(Err((name, why))) => {
+            let why = match why {
+                Refusal::NotRectangle => "nie je obdĺžnik".to_string(),
+                Refusal::Sloped => "je v sklone".into(),
+                Refusal::Turned => "je natočený voči prierezu stĺpa".into(),
+                Refusal::TooThick => format!(
+                    "je hrubší ako {} mm (STN EN 1993-1-1, tab. 5.1)",
+                    num(creabim_core::baseplate::MAX_T * 1000.0, 0)
+                ),
+                Refusal::TooSmall => "neprekrýva celý prierez stĺpa".into(),
+                Refusal::OffCentre(d) => format!(
+                    "stĺp stojí {} mm mimo jeho stredu a výpočet pozná len dosku súmernú okolo stĺpa – posuň plech na stred stĺpa",
+                    num(d * 1000.0, 0)
+                ),
+                Refusal::Shared(n) => format!(
+                    "nesie {n} stĺpy, STN EN 1993-1-8 (6.2.8) rieši dosku pod jedným stĺpom"
+                ),
+                Refusal::Apart(d) if *d > 0.0 => {
+                    format!("leží {} mm pod pätou stĺpa", num(d * 1000.0, 0))
+                }
+                Refusal::Apart(d) => format!("leží {} mm nad pätou stĺpa", num(-d * 1000.0, 0)),
+            };
+            out.push(format!(
+                "Nakreslený plech „{name}“ sa neprevzal ako pätná doska: {why}.{}",
+                if follows {
+                    " Platia jeho posledné uložené rozmery."
+                } else {
+                    ""
+                }
+            ));
+        }
+        None if follows => out.push(
+            "Nakreslený plech pod stĺpom už nie je, platia jeho posledné uložené rozmery.".into(),
+        ),
+        None => {}
+    }
+    if f.assumed {
+        out.push("Kotvy, zvar, podliatie a betón základu nie sú zadané: počíta sa s predvolenými hodnotami programu – skontroluj ich vo vlastnostiach stĺpa.".into());
+    }
+    out
+}
+
 /// Prepare a base (its T-stubs and class), before the frame is solved:
 /// `lc` the column's length, m; `i` its Iy, Iz, m⁴; `e` E, MPa.
 pub fn prepare(

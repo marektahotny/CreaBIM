@@ -11069,7 +11069,13 @@ crate::props::row(ui, "File names", |ui| {
                             "Thickness {}, from its layers",
                             crate::units::len(s.thickness)
                         )));
-                    } else if num(ui, "Thickness", &mut thickness, 0.02, 3.0) {
+                    } else if num(
+                        ui,
+                        "Thickness",
+                        &mut thickness,
+                        creabim_core::slab::MIN_THICKNESS,
+                        3.0,
+                    ) {
                         s.set_thickness(thickness, self.plan.slab_keep_bottom);
                         label = "Slab thickness"
                     }

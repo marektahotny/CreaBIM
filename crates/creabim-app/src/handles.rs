@@ -1900,7 +1900,7 @@ pub fn apply(
                 round(s.thickness - d.z / s.slope_factor(), step / 5.0),
                 false,
             );
-            if s.thickness < 0.02 {
+            if s.thickness < creabim_core::slab::MIN_THICKNESS {
                 return Err("too thin".into());
             }
         }
@@ -1909,7 +1909,7 @@ pub fn apply(
                 round(s.thickness + d.z / s.slope_factor(), step / 5.0),
                 true,
             );
-            if s.thickness < 0.02 {
+            if s.thickness < creabim_core::slab::MIN_THICKNESS {
                 return Err("too thin".into());
             }
         }

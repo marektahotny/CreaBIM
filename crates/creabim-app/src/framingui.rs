@@ -664,6 +664,7 @@ pub fn properties(
     ui: &mut eframe::egui::Ui,
     f: &mut Framing,
     slope: Option<&mut f64>,
+    standing: Option<&creabim_core::baseplate::Foot>,
 ) -> &'static str {
     use creabim_core::framing::EndFix;
     let mut label = "";
@@ -907,14 +908,19 @@ pub fn properties(
             | crate::props::choice(ui, "End support", &mut f.ends[1], &ends);
     }
     if changed {
-        if column && f.ends[0] == EndFix::Base && f.base.is_none() {
+        if column
+            && f.ends[0] == EndFix::Base
+            && f.base.is_none()
+            && standing.is_none_or(|p| p.plate.is_none())
+        {
+            f.no_plate = false;
             let (h, b) = framing::section(&f.section)
                 .map_or((100.0, 100.0), |s| (s.h * 1000.0, s.b * 1000.0));
             f.base = Some(creabim_core::baseplate::BasePlate::for_section(h, b));
         }
         label = "Member supports";
     }
-    if column && base_plate_rows(ui, f) {
+    if column && base_plate_rows(ui, f, standing) {
         label = "Base plate";
     }
     if f.role == Role::BracingRod
@@ -992,29 +998,72 @@ pub fn properties(
 }
 
 /// A steel column's base plate and anchors (George 2026-12-21): what
-/// the steel frame's check of the foot needs.
-fn base_plate_rows(ui: &mut eframe::egui::Ui, f: &mut Framing) -> bool {
+/// the steel frame's check of the foot needs. A steel plate drawn under
+/// the foot as a slab gives its sizes and steel (George 2026-12-22).
+fn base_plate_rows(
+    ui: &mut eframe::egui::Ui,
+    f: &mut Framing,
+    foot: Option<&creabim_core::baseplate::Foot>,
+) -> bool {
     use creabim_core::baseplate::{AnchorEnd, AnchorLayout, BasePlate};
     use eframe::egui::{DragValue, TextEdit};
     let tr = crate::i18n::tr;
     let mut changed = false;
-    let mut on = f.base.is_some();
+    let usual = |f: &Framing| {
+        let (h, b) =
+            framing::section(&f.section).map_or((100.0, 100.0), |s| (s.h * 1000.0, s.b * 1000.0));
+        BasePlate::for_section(h, b)
+    };
+    // the plate as checked: the column's own, or the one drawn under it
+    let mut plate = foot
+        .and_then(|p| p.plate.clone())
+        .filter(|_| !f.no_plate)
+        .or_else(|| f.base.clone());
+    let drawn = foot.and_then(|p| p.drawn.as_ref());
+    let mut on = plate.is_some();
     if crate::props::check(ui, "Base plate", &mut on, tr("with anchors"))
         .on_hover_text(tr(
             "A base plate with anchor bolts under the foot (STN EN 1993-1-8)",
         ))
         .changed()
     {
-        f.base = on.then(|| {
-            let (h, b) = framing::section(&f.section)
-                .map_or((100.0, 100.0), |s| (s.h * 1000.0, s.b * 1000.0));
-            BasePlate::for_section(h, b)
-        });
-        changed = true;
+        // off for a drawn plate too; on again it is the drawn one
+        f.no_plate = !on && matches!(drawn, Some(Ok(_)));
+        f.base = (on && !matches!(drawn, Some(Ok(_)))).then(|| usual(f));
+        return true;
     }
-    let Some(p) = f.base.as_mut() else {
+    if let Some(Err((name, why))) = drawn {
+        crate::props::note(ui, refusal(name, why));
+    }
+    let Some(p) = plate.as_mut() else {
         return changed;
     };
+    if let Some(Ok(d)) = drawn {
+        let n = |v: f64| format!("{v:.0}");
+        changed |= crate::props::check(ui, "Plate sizes", &mut p.drawn, tr("from the drawn plate"))
+            .on_hover_text(tr("Length, width, thickness and steel follow the steel slab drawn under the foot; off: typed here"))
+            .changed();
+        crate::props::note(
+            ui,
+            format!(
+                "{} „{}“: {} × {} × {} mm",
+                tr("Drawn plate"),
+                d.name,
+                n(d.l),
+                n(d.b),
+                n(d.t)
+            ),
+        );
+        if p.drawn && f.base.is_none() {
+            crate::props::note(
+                ui,
+                tr("Check the anchors, the weld, the grout and the concrete: they are the program's usual values until you change them."),
+            );
+        }
+    }
+    // the drawn plate's sizes are changed on the plate
+    let follows = p.drawn && matches!(drawn, Some(Ok(_)));
+    let grade_drawn = follows && matches!(drawn, Some(Ok(d)) if d.grade.is_some());
     let mm = |ui: &mut eframe::egui::Ui, label: &str, v: &mut f64, tip: &str| -> bool {
         crate::props::row(ui, label, |ui| {
             crate::props::fill(
@@ -1035,15 +1084,19 @@ fn base_plate_rows(ui: &mut eframe::egui::Ui, f: &mut Framing) -> bool {
                 .changed()
         })
     };
-    changed |= mm(ui, "Plate length", &mut p.l, "Along the section's height h");
-    changed |= mm(
-        ui,
-        "Plate width",
-        &mut p.b,
-        "Across, along the flanges' width b",
-    );
-    changed |= mm(ui, "Plate thickness", &mut p.t, "tp");
-    changed |= text(ui, "Plate steel", &mut p.grade, "S235, S355");
+    ui.add_enabled_ui(!follows, |ui| {
+        changed |= mm(ui, "Plate length", &mut p.l, "Along the section's height h");
+        changed |= mm(
+            ui,
+            "Plate width",
+            &mut p.b,
+            "Across, along the flanges' width b",
+        );
+        changed |= mm(ui, "Plate thickness", &mut p.t, "tp");
+    });
+    ui.add_enabled_ui(!grade_drawn, |ui| {
+        changed |= text(ui, "Plate steel", &mut p.grade, "S235, S355");
+    });
     crate::props::Combo::new("Anchors")
         .selected_text(tr(p.layout.label()))
         .show_ui(ui, |ui| {
@@ -1116,7 +1169,37 @@ fn base_plate_rows(ui: &mut eframe::egui::Ui, f: &mut Framing) -> bool {
         "The plate cast into a concrete floor slab this thick; 0: not cast in",
     );
     crate::props::note(ui, p.describe());
+    if changed {
+        f.base = plate;
+    }
     changed
+}
+
+/// Why the steel plate `name` drawn under a foot is not its base plate.
+fn refusal(name: &str, why: &creabim_core::baseplate::Refusal) -> String {
+    use creabim_core::baseplate::{Refusal, MAX_T};
+    let tr = crate::i18n::tr;
+    let mm = |v: f64| format!("{:.0} mm", v * 1000.0);
+    let why = match why {
+        Refusal::NotRectangle => tr("it is not a rectangle"),
+        Refusal::Sloped => tr("it slopes"),
+        Refusal::Turned => tr("it is turned against the column's section"),
+        Refusal::TooThick => format!("{} {}", tr("it is thicker than"), mm(MAX_T)),
+        Refusal::TooSmall => tr("it does not cover the column's whole section"),
+        Refusal::OffCentre(d) => format!(
+            "{} {}",
+            tr("move it under the column's middle, it is off by"),
+            mm(*d)
+        ),
+        Refusal::Shared(n) => format!("{} {n}", tr("the columns standing on it:")),
+        Refusal::Apart(d) if *d > 0.0 => format!("{} {}", tr("it lies under the foot by"), mm(*d)),
+        Refusal::Apart(d) => format!("{} {}", tr("it lies over the foot by"), mm(-d)),
+    };
+    format!(
+        "{} „{name}“ {}: {why}.",
+        tr("Drawn plate"),
+        tr("is not taken as the base plate")
+    )
 }
 
 #[cfg(test)]
