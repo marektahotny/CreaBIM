@@ -1388,7 +1388,8 @@ fn deeper(
 }
 
 /// Checks a ring beam as a peripheral tie: Ftie,per = li·q1 ≤ Q2, its
-/// bars (4 in the corners) at fyk (9.10.1(4)).
+/// bars (4 in the corners) at fyk (9.10.1(4)). `on` is the wall it runs
+/// on: what bears on that wall bears on every piece of its ring beam.
 #[allow(clippy::too_many_arguments)]
 pub fn check_ring(
     n: &Norm,
@@ -1397,6 +1398,7 @@ pub fn check_ring(
     length: f64,
     b: f64,
     h: f64,
+    on: Option<ElementId>,
     td: &TakeDown,
     phi_min: f64,
 ) -> RingCheck {
@@ -1413,7 +1415,7 @@ pub fn check_ring(
     let walls: Vec<ElementId> = td
         .walls
         .iter()
-        .filter(|w| w.ring == Some(id))
+        .filter(|w| w.ring == Some(id) || Some(w.id) == on)
         .map(|w| w.id)
         .collect();
     for t in &td.trusses {
@@ -1499,22 +1501,29 @@ pub fn check_all(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settin
         let ElementKind::Beam(b) = &e.kind else {
             continue;
         };
+        // by its wall: a ring beam cut by the lintels merged with it is
+        // several pieces on one wall
+        let on = creabim_core::masonry::ring_wall(model, b);
         let name = td
             .walls
             .iter()
-            .find(|w| w.ring == Some(e.id))
+            .find(|w| w.ring == Some(e.id) || Some(w.id) == on)
             .map(|w| format!("Veniec na {}", w.name))
             .unwrap_or_else(|| e.name.clone());
         rings.push(check_ring(
             &norm,
             e.id,
             &name,
-            b.start.distance(b.end),
+            creabim_core::masonry::tie_length(model, b),
             b.width,
             b.depth,
+            on,
             td,
             s.bar_min,
         ));
+        if let Some(r) = rings.last_mut() {
+            r.length = b.length();
+        }
     }
     // a lintel merged with ring beams carries their tie on through its
     // top bars (9.10.2.2): at least the ring beams' As, lapped into them
@@ -1927,6 +1936,7 @@ pub(crate) mod tests {
             10.0,
             0.25,
             0.25,
+            None,
             &TakeDown::default(),
             8.0,
         );
@@ -1940,6 +1950,7 @@ pub(crate) mod tests {
             4.0,
             0.25,
             0.25,
+            None,
             &TakeDown::default(),
             8.0,
         );
@@ -2004,6 +2015,7 @@ pub(crate) mod tests {
             10.0,
             0.25,
             0.25,
+            None,
             &TakeDown::default(),
             8.0,
         );

@@ -120,6 +120,11 @@ pub struct Bar {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Reinforcement {
     pub bars: Vec<Bar>,
+    /// A ring beam's: the bars of its whole position (V1), not of this one
+    /// piece; every piece of the position holds the same ones (see
+    /// [`crate::masonry::settle`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole: bool,
 }
 
 /// Steel B500B (George 2026-12-08: the old "10 505 (R)" is not the same
@@ -127,7 +132,9 @@ pub struct Reinforcement {
 pub const STEEL: &str = "B500B";
 
 /// The bar diameters a mark may take, mm.
-pub const DIAMETERS: [f64; 10] = [6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 20.0, 22.0, 25.0, 32.0];
+pub const DIAMETERS: [f64; 11] = [
+    6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 25.0, 32.0,
+];
 
 /// Up to the next 50 mm (George 2026-12-08: "áno po 50 mm").
 pub fn ceil50(mm: f64) -> f64 {
@@ -627,6 +634,7 @@ mod tests {
                 spacing: None,
                 zones: vec![],
             }],
+            whole: false,
         };
         let s = serde_json::to_string(&r).unwrap();
         let back: Reinforcement = serde_json::from_str(&s).unwrap();

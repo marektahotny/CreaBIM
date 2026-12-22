@@ -79,6 +79,11 @@ struct Pair {
 /// (pozn. 2: a value of the other sign counts as 0); past the first or
 /// last row, that row. Rows of the other sign of α are left out.
 fn at_pitch(t: &ParamTable, zones: &[&str], alpha: f64) -> Option<Vec<Pair>> {
+    at_pitch_of(t, zones, alpha, "10")
+}
+
+/// [`at_pitch`] of cpe,10 (`size` "10") or cpe,1 ("1").
+fn at_pitch_of(t: &ParamTable, zones: &[&str], alpha: f64, size: &str) -> Option<Vec<Pair>> {
     let mut rows: Vec<(f64, Vec<Pair>)> = vec![];
     for r in &t.rows {
         let Some(a) = num(t, r, "alpha") else {
@@ -89,8 +94,8 @@ fn at_pitch(t: &ParamTable, zones: &[&str], alpha: f64) -> Option<Vec<Pair>> {
         }
         let mut z = vec![];
         for name in zones {
-            let first = num(t, r, &format!("{name}10"))?;
-            let second = num(t, r, &format!("{name}10b")).unwrap_or(first);
+            let first = num(t, r, &format!("{name}{size}"))?;
+            let second = num(t, r, &format!("{name}{size}b")).unwrap_or(first);
             z.push(Pair {
                 lo: first.min(second),
                 hi: first.max(second),
@@ -146,6 +151,76 @@ fn walls(t: &ParamTable, h_d: f64) -> Option<[f64; 5]> {
         *o = z.lo;
     }
     Some(out)
+}
+
+/// The internal pressure coefficients (7.2.9).
+pub const T_CPI: &str = "stat_wind_cpi";
+/// A rectangular member's force coefficient cf,0 by d/b (fig. 7.23).
+pub const T_CF_RECT: &str = "stat_wind_cf_rect";
+/// A round member's force coefficient cf,0 (7.9.2).
+pub const T_CF_ROUND: &str = "stat_wind_cf_round";
+
+/// The net pressure coefficients on a piece of an exterior wall of `area`
+/// m², the wind pressing it in and sucking it out: cpe with the internal
+/// pressure of the other sign (no dominant face, 7.2.9(6)). A piece
+/// between 1 and 10 m² takes cpe = cpe,1 − (cpe,1 − cpe,10)·log10 A
+/// (7.2.1, fig. 7.2). `h_d`: h/d with the wind across the wall and along
+/// it; `edge`: the piece reaches into zone A (e/5 from a corner, fig. 7.5).
+pub fn wall_net(
+    tables: &[ParamTable],
+    area: f64,
+    h_d: (f64, f64),
+    edge: bool,
+) -> Result<(f64, f64), String> {
+    let missing = |id: &str| format!("{id} – doplní sa z normy (STN EN 1991-1-4)");
+    let t = table(tables, T_CPE_WALLS).ok_or_else(|| missing(T_CPE_WALLS))?;
+    let at = |zone: &str, h_d: f64, size: &str| {
+        at_pitch_of(t, &[zone], h_d.max(0.0), size)
+            .map(|p| p[0].lo)
+            .ok_or_else(|| missing(T_CPE_WALLS))
+    };
+    let share = area.clamp(1.0, 10.0).log10();
+    let cpe = |zone: &str, h_d: f64| -> Result<f64, String> {
+        let ten = at(zone, h_d, "10")?;
+        if share >= 1.0 {
+            return Ok(ten);
+        }
+        let one = at(zone, h_d, "1")?;
+        Ok(one - (one - ten) * share)
+    };
+    let ti = table(tables, T_CPI).ok_or_else(|| missing(T_CPI))?;
+    let cpi = |key: &str| fireparams::number(ti.cell(key, "value")).ok_or_else(|| missing(T_CPI));
+    let (plus, minus) = (cpi("no_dominant_plus")?, cpi("no_dominant_minus")?);
+    let press = cpe("D", h_d.0)? - minus;
+    // sucked out as a side wall or as the leeward one
+    let side = cpe(if edge { "A" } else { "B" }, h_d.1)?;
+    let lee = cpe("E", h_d.0)?;
+    Ok((press, plus - side.min(lee)))
+}
+
+/// cf,0 of a rectangular member `b` m wide across the wind and `d` m deep
+/// along it (7.6, fig. 7.23): straight lines between the table's points on
+/// the figure's logarithmic axis of d/b.
+pub fn member_cf(tables: &[ParamTable], b: f64, d: f64) -> Option<f64> {
+    let t = table(tables, T_CF_RECT)?;
+    let mut p: Vec<(f64, f64)> = t
+        .rows
+        .iter()
+        .filter_map(|r| Some((num(t, r, "d_b")?, num(t, r, "cf0")?)))
+        .collect();
+    p.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let x = d / b.max(1e-6);
+    let (first, last) = (p.first()?, p.last()?);
+    if x < first.0 - 1e-9 || x > last.0 + 1e-9 {
+        return None;
+    }
+    Some(
+        p.windows(2)
+            .find(|w| x <= w[1].0 + 1e-9)
+            .map_or(first.1, |w| {
+                w[0].1 + (w[1].1 - w[0].1) * (x / w[0].0).ln() / (w[1].0 / w[0].0).ln().max(1e-9)
+            }),
+    )
 }
 
 /// What a roof is to the wind.
@@ -683,6 +758,41 @@ mod tests {
             qp(0.5, 1.0, 0.05, 2.0, 0.05, 1.0, 1.0),
             qp(0.5, 2.0, 0.05, 2.0, 0.05, 1.0, 1.0)
         );
+    }
+
+    /// Made-up coefficients (not the norm's): the rules only.
+    #[test]
+    fn a_walls_net_pressure_and_a_members_force_coefficient() {
+        let mut t = fireparams::parse(
+            "#table stat_wind_cpe_walls\n#columns key\talpha\tA10\tA1\tB10\tB1\tD10\tD1\tE10\tE1\n\
+a1\t1\t-3,0\t-4,0\t-2,0\t-2,5\t1,0\t1,5\t-1,0\t-1,0\n\
+a2\t2\t-3,0\t-4,0\t-2,0\t-2,5\t2,0\t2,5\t-1,0\t-1,0\n",
+        );
+        // the internal pressure is missing: named, not guessed
+        assert!(wall_net(&t, 12.0, (1.5, 1.5), true)
+            .unwrap_err()
+            .contains(T_CPI));
+        t.extend(fireparams::parse(
+            "#table stat_wind_cpi\n#columns key\tvalue\nno_dominant_plus\t0,4\nno_dominant_minus\t-0,6\n",
+        ));
+        let near = |a: (f64, f64), b: (f64, f64)| {
+            assert!(
+                (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9,
+                "{a:?}"
+            )
+        };
+        near(wall_net(&t, 12.0, (1.5, 1.5), true).unwrap(), (2.1, 3.4));
+        near(wall_net(&t, 12.0, (1.5, 1.5), false).unwrap(), (2.1, 2.4));
+        // up to 1 m²: cpe,1; between, by the logarithm of the area
+        near(wall_net(&t, 0.8, (1.0, 1.0), true).unwrap(), (2.1, 4.4));
+        let half = 10f64.sqrt();
+        near(wall_net(&t, half, (1.0, 1.0), true).unwrap(), (1.85, 3.9));
+        assert_eq!(member_cf(&t, 0.4, 0.4), None);
+        t.extend(fireparams::parse(
+            "#table stat_wind_cf_rect\n#columns key\td_b\tcf0\na\t0,5\t3,0\nb\t2,0\t2,0\n",
+        ));
+        assert!((member_cf(&t, 0.4, 0.4).unwrap() - 2.5).abs() < 1e-9);
+        assert_eq!(member_cf(&t, 0.1, 0.4), None);
     }
 
     /// Made-up coefficients (not the norm's): the rules only.

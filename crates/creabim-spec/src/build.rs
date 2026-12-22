@@ -1238,6 +1238,7 @@ fn column(c: &mut Ctx, col: &f::Column, at: &Path) {
         piece: None,
         mark_at: None,
         framing: None,
+        rebar: None,
         top: match top {
             Some(t) => core::WallTop::UpToLevel {
                 level: t,

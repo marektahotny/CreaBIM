@@ -1501,11 +1501,12 @@ fn place_cast(model: &Model, b: &Beam, c: CastLintel, o: &Opening, w: &Wall) -> 
     let head = crate::walls::base_z(model, w) + o.sill + o.height;
     let top = crate::members::elevation(model, w.level) + storey_height(model, w.level);
     let mut depth = c.depth.max(0.05);
-    // reaching into the wall's ring beam: one RC lintel up to its top,
-    // the ring beam stopping at its ends (George 2026-11-25)
+    // touching the wall's ring beam or reaching into it: one RC lintel up
+    // to its top, the ring beam stopping at its ends (George 2026-11-25;
+    // touching is enough: 2026-12-22)
     if let Some(ring) = ring_depth_on(model, o.host) {
         let wtop = wall_top(model, w);
-        if head + t_under + depth > wtop - ring + 1e-6 {
+        if head + t_under + depth > wtop - ring - 1e-3 {
             depth = (wtop - head - t_under).max(depth);
         }
     }
@@ -1544,8 +1545,20 @@ fn ring_depth_on(model: &Model, wall: ElementId) -> Option<f64> {
 /// Where along wall `wall` (from its start) RC lintels merged with its
 /// ring beam stand: the ring beam is not cast there.
 fn ring_gaps(model: &Model, wall: ElementId, w: &Wall) -> Vec<(f64, f64)> {
-    let wtop = wall_top(model, w);
     let d = w.direction();
+    merged_lintels(model, wall, w)
+        .iter()
+        .map(|(_, f)| {
+            let (a, c) = ((f.start - w.start).dot(d), (f.end - w.start).dot(d));
+            (a.min(c), a.max(c))
+        })
+        .collect()
+}
+
+/// The RC lintels of wall `wall` merged with its ring beam, as they fit
+/// their openings now.
+fn merged_lintels(model: &Model, wall: ElementId, w: &Wall) -> Vec<(ElementId, Beam)> {
+    let wtop = wall_top(model, w);
     let mut out = vec![];
     for e in model.iter() {
         let ElementKind::Beam(b) = &e.kind else {
@@ -1565,8 +1578,7 @@ fn ring_gaps(model: &Model, wall: ElementId, w: &Wall) -> Vec<(f64, f64)> {
         if (f.top(model) - wtop).abs() > 1e-6 {
             continue;
         }
-        let (a, c) = ((f.start - w.start).dot(d), (f.end - w.start).dot(d));
-        out.push((a.min(c), a.max(c)));
+        out.push((e.id, f));
     }
     out
 }
@@ -1885,6 +1897,7 @@ pub fn lintel_issue(model: &Model, b: &Beam) -> Option<String> {
 pub fn settle(model: &Model, tx: &Transaction) -> Transaction {
     let out = settle_columns(model, tx, Transaction::new(tx.label.clone()));
     let touches = tx.ops.iter().any(|o| match o {
+        Op::Insert(e) | Op::Remove(e) if e.name == RING_BEAM => true,
         Op::Insert(e) | Op::Remove(e) => match &e.kind {
             ElementKind::Opening(_) | ElementKind::Wall(_) | ElementKind::Level(_) => true,
             // an RC lintel put or taken away: the ring beam it meets
@@ -1902,7 +1915,86 @@ pub fn settle(model: &Model, tx: &Transaction) -> Transaction {
     if !touches {
         return out;
     }
-    let mut out = refit_rings(model, out);
+    let gone = tx.ops.iter().filter_map(|o| match o {
+        Op::Remove(e) | Op::Replace { before: e, .. } => cast_span(e),
+        Op::Insert(_) => None,
+    });
+    let out = refit_rings(model, out, gone.collect());
+    let out = refit_lintels(model, out);
+    share_ring_rebar(model, tx, out)
+}
+
+/// The reinforcement typed for a whole ring beam position is the same on
+/// all its pieces: a change on one goes on to the others, and a piece
+/// given another section leaves it behind.
+fn share_ring_rebar(model: &Model, tx: &Transaction, mut out: Transaction) -> Transaction {
+    let ring = |e: &Element| match &e.kind {
+        ElementKind::Beam(b) if e.name == RING_BEAM && b.lintel.is_none() => Some(b.clone()),
+        _ => None,
+    };
+    let mm = |v: f64| (v * 1000.0).round() as i64;
+    let size = |b: &Beam| (mm(b.width), mm(b.depth));
+    let whole = |b: &Beam| b.rebar.as_ref().is_some_and(|r| r.whole);
+    for op in &tx.ops {
+        let Op::Replace { before, after } = op else {
+            continue;
+        };
+        let (Some(b0), Some(b1)) = (ring(before), ring(after)) else {
+            continue;
+        };
+        let others: Vec<(ElementId, Beam)> = model
+            .iter()
+            .filter(|e| e.id != after.id)
+            .filter_map(|e| Some((e.id, ring(e)?)))
+            .filter(|(_, b)| size(b) == size(&b1))
+            .collect();
+        if size(&b0) != size(&b1) {
+            if whole(&b1) {
+                let own = others.iter().find(|o| whole(&o.1));
+                let next = own.and_then(|o| o.1.rebar.clone());
+                out = with_rebar(model, out, after.id, next);
+            }
+        } else if b0.rebar != b1.rebar && (whole(&b0) || whole(&b1)) {
+            for (id, _) in &others {
+                out = with_rebar(model, out, *id, b1.rebar.clone());
+            }
+        }
+    }
+    out
+}
+
+/// `out` with the beam `id` holding the reinforcement `rebar`.
+fn with_rebar(
+    model: &Model,
+    mut out: Transaction,
+    id: ElementId,
+    rebar: Option<crate::rebar::Reinforcement>,
+) -> Transaction {
+    for op in &mut out.ops {
+        match op {
+            Op::Remove(e) if e.id == id => return out,
+            Op::Replace { after: e, .. } | Op::Insert(e) if e.id == id => {
+                if let ElementKind::Beam(b) = &mut e.kind {
+                    b.rebar = rebar;
+                }
+                return out;
+            }
+            _ => {}
+        }
+    }
+    let Some(e) = model.get(id) else { return out };
+    let mut after = e.clone();
+    if let ElementKind::Beam(b) = &mut after.kind {
+        if b.rebar == rebar {
+            return out;
+        }
+        b.rebar = rebar;
+    }
+    out.replace(e.clone(), after)
+}
+
+/// The lintels laid back on their openings.
+fn refit_lintels(model: &Model, mut out: Transaction) -> Transaction {
     for e in model.iter() {
         let ElementKind::Beam(b) = &e.kind else {
             continue;
@@ -2328,6 +2420,135 @@ fn braces(model: &Model, run: &Run, rules: &MasonryRules) -> Vec<(f64, f64)> {
     }
     out.sort_by(|a, b| a.0.total_cmp(&b.0));
     out
+}
+
+/// The strip of an exterior wall that bends a column standing in it when
+/// the wind blows on the wall.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WindStrip {
+    /// Along the wall and out of the building, in plan.
+    pub along: DVec2,
+    pub out: DVec2,
+    /// From the column's axis to the strip's two edges against and along
+    /// `along`, m: half way to the next cross wall or column, all the way
+    /// to a free end.
+    pub before: f64,
+    pub after: f64,
+    /// The storey's masonry from the column's axis to its two ends along
+    /// the wall, and its size across, m.
+    pub to_start: f64,
+    pub to_end: f64,
+    pub across: f64,
+}
+
+impl WindStrip {
+    pub fn width(&self) -> f64 {
+        self.before + self.after
+    }
+
+    /// The building's size along the wall, m.
+    pub fn length(&self) -> f64 {
+        self.to_start + self.to_end
+    }
+}
+
+/// The wind strip of the column `id` built into a wall; none for a column
+/// not in one or in a wall with rooms on both its sides.
+pub fn wind_strip(model: &Model, id: ElementId) -> Option<WindStrip> {
+    let ElementKind::Column(c) = &model.get(id)?.kind else {
+        return None;
+    };
+    let wid = c.in_wall.as_ref()?.wall;
+    let ElementKind::Wall(w) = &model.get(wid)?.kind else {
+        return None;
+    };
+    let rules = rules(model);
+    let run = runs(model, &rules)
+        .into_iter()
+        .find(|r| r.walls.contains(&wid))?;
+    let n = run.dir.perp();
+    // the side with no room on it is the weather's; without rooms, the one
+    // no other wall stands on
+    let rooms: Vec<Vec<DVec2>> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Room(r) if r.level == w.level => crate::room::outline(model, e.id),
+            _ => None,
+        })
+        .collect();
+    let others: Vec<&Wall> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Wall(o)
+                if o.level == w.level && masonry(o) && !run.walls.contains(&e.id) =>
+            {
+                Some(o)
+            }
+            _ => None,
+        })
+        .collect();
+    let inside = |side: DVec2| {
+        let from = c.position + side * (run.thickness / 2.0 + 0.3);
+        if !rooms.is_empty() {
+            return rooms.iter().any(|r| crate::polygon::contains(r, from));
+        }
+        others.iter().any(|o| {
+            let (s0, s1) = ((o.start - from).dot(run.dir), (o.end - from).dot(run.dir));
+            if s0 * s1 > 0.0 || (s0 - s1).abs() < 1e-9 {
+                return false;
+            }
+            let p = o.start + (o.end - o.start) * (s0 / (s0 - s1));
+            (p - from).dot(side) > 0.0
+        })
+    };
+    let out = match (inside(n), inside(-n)) {
+        (true, true) => return None,
+        (true, false) => -n,
+        _ => n,
+    };
+    let at = c.position.dot(run.dir);
+    let stops: Vec<f64> = braces(model, &run, &rules)
+        .into_iter()
+        .map(|b| b.0)
+        .collect();
+    let before = stops
+        .iter()
+        .filter(|t| **t < at - 0.05)
+        .map(|t| (at - t) / 2.0)
+        .reduce(f64::min)
+        .unwrap_or(at - run.t0);
+    let after = stops
+        .iter()
+        .filter(|t| **t > at + 0.05)
+        .map(|t| (t - at) / 2.0)
+        .reduce(f64::min)
+        .unwrap_or(run.t1 - at);
+    // the storey's masonry as a box along and across the wall
+    let mut lo = DVec2::splat(f64::INFINITY);
+    let mut hi = DVec2::splat(f64::NEG_INFINITY);
+    for e in model.iter() {
+        let ElementKind::Wall(o) = &e.kind else {
+            continue;
+        };
+        if o.level != w.level || !masonry(o) {
+            continue;
+        }
+        let half = o.direction().perp() * (o.thickness / 2.0);
+        for p in [o.start + half, o.start - half, o.end + half, o.end - half] {
+            let q = DVec2::new(p.dot(run.dir), p.dot(n));
+            lo = lo.min(q);
+            hi = hi.max(q);
+        }
+    }
+    Some(WindStrip {
+        along: run.dir,
+        out,
+        before: before.max(0.0),
+        after: after.max(0.0),
+        to_start: (at - lo.x).max(0.0),
+        to_end: (hi.x - at).max(0.0),
+        across: hi.y - lo.y,
+    })
 }
 
 /// The stretches of masonry wall on `level` (every level with none) that
@@ -2873,22 +3094,74 @@ pub fn ring_ends(model: &Model, id: ElementId, w: &Wall) -> (f64, f64) {
     (ends[0], ends[1])
 }
 
+/// How long the tie ring beam `b` is part of runs along its wall, m:
+/// from the first piece's end to the last's, the RC lintels merged with
+/// it carrying it on between them (STN EN 1992-1-1, 9.10.2.2: li is the
+/// wall's, not a cut piece's).
+pub fn tie_length(model: &Model, b: &Beam) -> f64 {
+    let whole = || -> Option<f64> {
+        let wid = ring_wall(model, b)?;
+        let ElementKind::Wall(w) = &model.get(wid)?.kind else {
+            return None;
+        };
+        let d = w.direction();
+        let at = |b: &Beam| {
+            let (a, c) = ((b.start - w.start).dot(d), (b.end - w.start).dot(d));
+            (a.min(c), a.max(c))
+        };
+        let mut runs: Vec<(f64, f64)> = merged_lintels(model, wid, w)
+            .iter()
+            .map(|x| at(&x.1))
+            .collect();
+        runs.extend(model.iter().filter_map(|e| match &e.kind {
+            ElementKind::Beam(r)
+                if e.name == RING_BEAM
+                    && r.lintel.is_none()
+                    && r.piece.is_none()
+                    && ring_wall(model, r) == Some(wid) =>
+            {
+                Some(at(r))
+            }
+            _ => None,
+        }));
+        // the pieces that meet, from this one on
+        let (mut lo, mut hi) = at(b);
+        for _ in 0..runs.len() {
+            for (r0, r1) in &runs {
+                if *r0 < hi + 0.05 && *r1 > lo - 0.05 {
+                    lo = lo.min(*r0);
+                    hi = hi.max(*r1);
+                }
+            }
+        }
+        Some(hi - lo)
+    };
+    whole().unwrap_or_else(|| b.length())
+}
+
 /// Whether the cast lintel `b` meets a ring beam on its wall at one of
 /// its ends: merged with it into one "železobetónový preklad" (George
 /// 2026-11-25), so its top bars run on into the ring beam's.
 pub fn lintel_in_ring(model: &Model, b: &Beam) -> bool {
-    let Some(wid) = ring_wall(model, b) else {
-        return false;
-    };
+    joined_ring_depth(model, b).is_some()
+}
+
+/// How deep the ring beam is that lintel `b` is merged with, m.
+pub fn joined_ring_depth(model: &Model, b: &Beam) -> Option<f64> {
+    let wid = ring_wall(model, b)?;
     let ends = [b.start, b.end];
-    model.iter().any(|e| match &e.kind {
-        ElementKind::Beam(r) if e.name == RING_BEAM && r.lintel.is_none() => {
-            [r.start, r.end]
-                .iter()
-                .any(|p| ends.iter().any(|q| p.distance(*q) < 0.05))
-                && ring_wall(model, r) == Some(wid)
+    model.iter().find_map(|e| match &e.kind {
+        ElementKind::Beam(r)
+            if e.name == RING_BEAM
+                && r.lintel.is_none()
+                && [r.start, r.end]
+                    .iter()
+                    .any(|p| ends.iter().any(|q| p.distance(*q) < 0.05))
+                && ring_wall(model, r) == Some(wid) =>
+        {
+            Some(r.depth)
         }
-        _ => false,
+        _ => None,
     })
 }
 
@@ -2978,9 +3251,17 @@ pub fn fitted_ring(model: &Model, b: &Beam) -> Option<Beam> {
     Some(nb)
 }
 
+/// One stretch of a wall's ring beam: where it starts and ends along the
+/// wall, and the pieces in it.
+type RingRun<'a> = (f64, f64, Vec<(&'a Element, Beam)>);
+
 /// Ring beams laid back on the load-bearing core of their walls, onto
 /// `out` (see [`fitted_ring`]).
-fn refit_rings(model: &Model, mut out: Transaction) -> Transaction {
+fn refit_rings(model: &Model, mut out: Transaction, mut stood: Vec<(DVec2, DVec2)>) -> Transaction {
+    // where RC lintels stand or stood till this edit: a ring beam that
+    // stopped at one runs on over it again, to be cut where it is now
+    stood.extend(model.iter().filter_map(cast_span));
+    let mut walls: Vec<(ElementId, Vec<(&Element, Beam)>)> = vec![];
     for e in model.iter() {
         let ElementKind::Beam(b) = &e.kind else {
             continue;
@@ -2988,31 +3269,320 @@ fn refit_rings(model: &Model, mut out: Transaction) -> Transaction {
         if e.name != RING_BEAM || b.lintel.is_some() || b.piece.is_some() {
             continue;
         }
-        let Some(next) = fitted_ring(model, b) else {
+        let Some(wid) = ring_wall(model, b) else {
             continue;
         };
-        // cut where an RC lintel merged with it stands
-        let pieces = ring_wall(model, &next)
-            .and_then(|wid| match &model.get(wid)?.kind {
-                ElementKind::Wall(w) => Some(cut_ring(&next, w, &ring_gaps(model, wid, w))),
-                _ => None,
-            })
-            .unwrap_or_else(|| vec![next.clone()]);
-        if pieces.len() == 1 {
-            if pieces[0] != *b {
-                let mut after = e.clone();
-                after.kind = ElementKind::Beam(pieces[0].clone());
-                out = out.replace(e.clone(), after);
-            }
-            continue;
-        }
-        out.ops.push(crate::Op::Remove(e.clone()));
-        for p in pieces {
-            let n = Element::new(RING_BEAM, ElementKind::Beam(p));
-            out = out.insert(n);
+        match walls.iter_mut().find(|w| w.0 == wid) {
+            Some(w) => w.1.push((e, b.clone())),
+            None => walls.push((wid, vec![(e, b.clone())])),
         }
     }
-    out
+    let mut moved = Rehost::default();
+    for (wid, rings) in walls {
+        let Some(ElementKind::Wall(w)) = model.get(wid).map(|e| &e.kind) else {
+            continue;
+        };
+        let d = w.direction();
+        let along = |p: DVec2, q: DVec2| {
+            let (a, c) = ((p - w.start).dot(d), (q - w.start).dot(d));
+            (a.min(c), a.max(c))
+        };
+        let spans: Vec<(f64, f64)> = stood
+            .iter()
+            .filter(|(p, q)| {
+                [p, q]
+                    .iter()
+                    .all(|x| (**x - w.start).dot(d.perp()).abs() < w.thickness)
+            })
+            .map(|(p, q)| along(*p, *q))
+            .collect();
+        let gaps = ring_gaps(model, wid, w);
+        // the ring beams run on over the lintels, those then one joined
+        let mut runs: Vec<RingRun> = vec![];
+        for (e, b) in rings {
+            let (mut r0, mut r1) = along(b.start, b.end);
+            let mut ran = false;
+            // each lintel once, so the walk ends
+            for _ in 0..spans.len() {
+                for (s0, s1) in &spans {
+                    if (r1 - s0).abs() < 0.02 && *s1 > r1 + 1e-6 {
+                        r1 = *s1;
+                        ran = true;
+                    }
+                    if (r0 - s1).abs() < 0.02 && *s0 < r0 - 1e-6 {
+                        r0 = *s0;
+                        ran = true;
+                    }
+                }
+            }
+            let same = |o: &Beam| {
+                (o.width - b.width).abs() < 1e-6
+                    && (o.depth - b.depth).abs() < 1e-6
+                    && (o.top_offset - b.top_offset).abs() < 1e-6
+            };
+            let mut one = (r0, r1, vec![(e, b.clone())]);
+            if ran {
+                let mut rest = vec![];
+                for r in runs {
+                    if r.0 < one.1 - 1e-6 && r.1 > one.0 + 1e-6 && same(&r.2[0].1) {
+                        one.0 = one.0.min(r.0);
+                        one.1 = one.1.max(r.1);
+                        one.2.extend(r.2);
+                    } else {
+                        rest.push(r);
+                    }
+                }
+                runs = rest;
+            }
+            runs.push(one);
+        }
+        let lintels: Vec<(ElementId, Beam)> = merged_lintels(model, wid, w);
+        for (r0, r1, members) in runs {
+            let whole = {
+                let mut b = members[0].1.clone();
+                if (r0, r1) != along(b.start, b.end) {
+                    let n = (b.start - w.start).dot(d.perp());
+                    let (s, t) = (w.start + d * r0, w.start + d * r1);
+                    let off = d.perp() * n;
+                    (b.start, b.end) = if (b.end - b.start).dot(d) >= 0.0 {
+                        (s + off, t + off)
+                    } else {
+                        (t + off, s + off)
+                    };
+                }
+                b
+            };
+            let Some(fit) = fitted_ring(model, &whole) else {
+                continue;
+            };
+            let pieces = cut_ring(&fit, w, &gaps);
+            // each piece keeps the ring beam that was most of it, so what
+            // is tied to it (its insulation, tags, spot levels) stays
+            let mut left: Vec<(&Element, Beam)> = members;
+            let mut longest: Vec<&Beam> = pieces.iter().collect();
+            longest.sort_by(|a, b| b.length().total_cmp(&a.length()));
+            let over = |a: &Beam, b: &Beam| {
+                let (x, y) = (along(a.start, a.end), along(b.start, b.end));
+                x.1.min(y.1) - x.0.max(y.0)
+            };
+            let model_of = left[0].0;
+            let mut now: Vec<(ElementId, Beam)> = vec![];
+            let mut kept: Vec<(&Element, Beam)> = vec![];
+            for p in longest {
+                let best = (0..left.len())
+                    .max_by(|i, j| over(&left[*i].1, p).total_cmp(&over(&left[*j].1, p)));
+                match best {
+                    Some(i) => {
+                        let (e, was) = left.remove(i);
+                        let mut nb = p.clone();
+                        nb.rebar = was.rebar.clone();
+                        let still = nb.start.distance(was.start) < 1e-9
+                            && nb.end.distance(was.end) < 1e-9
+                            && {
+                                let mut q = nb.clone();
+                                q.start = was.start;
+                                q.end = was.end;
+                                q == was
+                            };
+                        if !still {
+                            let mut after = e.clone();
+                            after.kind = ElementKind::Beam(nb.clone());
+                            out = out.replace(e.clone(), after);
+                            kept.push((e, was));
+                        }
+                        now.push((e.id, nb));
+                    }
+                    None => {
+                        let mut n = model_of.clone();
+                        n.id = ElementId::new();
+                        n.kind = ElementKind::Beam(p.clone());
+                        now.push((n.id, p.clone()));
+                        out = out.insert(n);
+                    }
+                }
+            }
+            if now.is_empty() {
+                // nothing of it left beside the lintels: as it was
+                continue;
+            }
+            for (e, was) in kept.iter().chain(&left) {
+                moved.ring(model, e.id, was, &now, &lintels);
+            }
+            moved.gone.extend(left.iter().map(|x| x.0.id));
+        }
+    }
+    moved.into_ops(model, out)
+}
+
+/// Where a cast lintel over an opening lies: its ends.
+fn cast_span(e: &Element) -> Option<(DVec2, DVec2)> {
+    match &e.kind {
+        ElementKind::Beam(b) if b.lintel.as_ref().is_some_and(|l| l.cast.is_some()) => {
+            Some((b.start, b.end))
+        }
+        _ => None,
+    }
+}
+
+/// What is tied to ring beams an edit cuts or joins (tags, spot levels,
+/// notes), put on the piece, or the lintel merged with it, that stands
+/// where it points; before, the edit was refused for them and the ring
+/// beam stayed whole (George 2026-12-22).
+#[derive(Default)]
+struct Rehost {
+    changed: Vec<Element>,
+    gone: Vec<ElementId>,
+    dropped: Vec<ElementId>,
+}
+
+impl Rehost {
+    fn ring(
+        &mut self,
+        model: &Model,
+        id: ElementId,
+        was: &Beam,
+        pieces: &[(ElementId, Beam)],
+        lintels: &[(ElementId, Beam)],
+    ) {
+        use crate::detail::DrawingFrame;
+        let d = (was.end - was.start).normalize_or_zero();
+        // the piece or lintel at `p`, else the nearest piece
+        let at = |p: DVec2| -> (&(ElementId, Beam), bool) {
+            let u = (p - was.start).dot(d);
+            let off = |b: &Beam| {
+                let (a, c) = ((b.start - was.start).dot(d), (b.end - was.start).dot(d));
+                (a.min(c) - u).max(u - a.max(c)).max(0.0)
+            };
+            if let Some(l) = lintels.iter().find(|l| off(&l.1) < 1e-6) {
+                return (l, true);
+            }
+            let near = pieces
+                .iter()
+                .min_by(|a, b| off(&a.1).total_cmp(&off(&b.1)))
+                .expect("a ring beam left");
+            (near, false)
+        };
+        let point = |h: &mut crate::HostPoint| {
+            if h.host != Some(id) {
+                return;
+            }
+            let Some(p) = h.body else {
+                let (to, _) = at((was.start + was.end) / 2.0);
+                h.host = Some(to.0);
+                return;
+            };
+            let world = was.start + d * p.x + d.perp() * p.y;
+            let ((to, b), lintel) = at(world);
+            let bd = (b.end - b.start).normalize_or_zero();
+            let r = world - b.start;
+            // its underside is the lintel's now
+            let z = if lintel && (p.z + was.depth).abs() < 1e-3 {
+                h.local.y += was.depth - b.depth;
+                -b.depth
+            } else {
+                p.z
+            };
+            h.host = Some(*to);
+            h.body = Some(glam::DVec3::new(r.dot(bd), r.dot(bd.perp()), z));
+        };
+        for dep in model.dependents(id) {
+            let slot = self.changed.iter().position(|e| e.id == dep);
+            let Some(mut e) = slot
+                .map(|i| self.changed[i].clone())
+                .or_else(|| model.get(dep).cloned())
+            else {
+                continue;
+            };
+            match &mut e.kind {
+                ElementKind::Dimension(x) => {
+                    x.points_mut().for_each(&point);
+                    if let Some(c) = &mut x.center {
+                        point(c);
+                    }
+                }
+                ElementKind::Note(n) => {
+                    if let Some(l) = &mut n.leader {
+                        point(l);
+                    }
+                }
+                ElementKind::Tag(t) => {
+                    let mid = (was.start + was.end) / 2.0;
+                    let frame = DrawingFrame::of(model, t.view);
+                    // where a section cuts it
+                    let hit = match frame {
+                        Some(DrawingFrame::Section { start, end }) => {
+                            let n = (end - start).normalize_or_zero().perp();
+                            let (a, b) = ((was.start - start).dot(n), (was.end - start).dot(n));
+                            (a * b < 0.0).then(|| was.start.lerp(was.end, a / (a - b)))
+                        }
+                        _ => None,
+                    };
+                    let (to, lintel) = at(hit.unwrap_or(mid));
+                    let (to, lintel) = if lintel && hit.is_none() {
+                        // seen, not cut: the ring beam's own piece
+                        (&pieces[0], false)
+                    } else {
+                        (to, lintel)
+                    };
+                    // the lintel has its own mark there already
+                    if lintel
+                        && model.iter().any(|o| {
+                            matches!(&o.kind, ElementKind::Tag(x)
+                                if x.host == to.0 && x.view == t.view && x.top == t.top)
+                        })
+                    {
+                        self.dropped.push(dep);
+                        continue;
+                    }
+                    // the label stays where it is on the drawing
+                    if let Some(f) = frame {
+                        let c = (to.1.start + to.1.end) / 2.0;
+                        let by = f.to_drawing(mid.extend(0.0)) - f.to_drawing(c.extend(0.0));
+                        t.offset += by;
+                        for q in [&mut t.elbow, &mut t.end].into_iter().flatten() {
+                            *q += by;
+                        }
+                    }
+                    t.host = to.0;
+                }
+                _ => continue,
+            }
+            match slot {
+                Some(i) => self.changed[i] = e,
+                None => self.changed.push(e),
+            }
+        }
+    }
+
+    fn into_ops(self, model: &Model, mut out: Transaction) -> Transaction {
+        for e in self.changed {
+            if self.dropped.contains(&e.id) {
+                continue;
+            }
+            if let Some(before) = model.get(e.id).filter(|b| **b != e) {
+                out = out.replace(before.clone(), e);
+            }
+        }
+        let mut away: Vec<ElementId> = self.dropped;
+        for id in &self.gone {
+            // its insulation goes with it; the joined one's is laid anew
+            for dep in model.dependents(*id) {
+                if model
+                    .get(dep)
+                    .is_some_and(|e| crate::wrap::piece_of(e).is_some())
+                {
+                    away.push(dep);
+                }
+            }
+        }
+        away.extend(self.gone);
+        for id in away {
+            if let Some(e) = model.get(id) {
+                out.ops.push(Op::Remove(e.clone()));
+            }
+        }
+        out
+    }
 }
 
 /// Ring beam `b` on wall `w` less the stretches `gaps` (along the wall):
@@ -3065,7 +3635,9 @@ fn cut_ring(b: &Beam, w: &Wall, gaps: &[(f64, f64)]) -> Vec<Beam> {
 /// Ring beams of a project from before they kept to the core (George
 /// 2026-11-24): laid back on it, their insulation and render taken off.
 pub fn mend_ring_beams(model: &Model) -> Option<Transaction> {
-    let tx = refit_rings(model, Transaction::new("Ring beams on the core"));
+    let tx = refit_rings(model, Transaction::new("Ring beams on the core"), vec![]);
+    // and the RC lintels cast with them (George 2026-12-22)
+    let tx = refit_lintels(model, tx);
     (!tx.ops.is_empty()).then_some(tx)
 }
 
@@ -3796,7 +4368,7 @@ mod tests {
             panic!()
         };
         assert!((l.top(m) - wall_top(m, w)).abs() < 1e-9);
-        assert!(m.get(rid).is_none(), "the ring beam was cut");
+        assert!(m.get(rid).is_some(), "the ring beam keeps its piece");
         let d = w.direction();
         let (l0, l1) = {
             let (a, c) = ((l.start - w.start).dot(d), (l.end - w.start).dot(d));
@@ -3812,6 +4384,216 @@ mod tests {
             let (a, c) = ((b.start - w.start).dot(d), (b.end - w.start).dot(d));
             let (r0, r1) = (a.min(c), a.max(c));
             assert!(r1 <= l0 + 1e-6 || r0 >= l1 - 1e-6, "{r0} {r1} / {l0} {l1}");
+        }
+    }
+
+    /// A lintel only touching the ring beam merges with it too, though
+    /// tags and spot levels are tied to the ring beam; they stay where
+    /// they pointed, and the ring beam closes again when the lintel goes
+    /// (George 2026-12-22).
+    #[test]
+    fn a_touching_lintel_merges_and_keeps_what_is_tied_to_the_ring_beam() {
+        use crate::{Dimension, HostPoint, Tag};
+        let mut doc = crate::Document::from_model(crate::starter::starter_house());
+        let m = doc.model();
+        let (oid, host, o) = m
+            .iter()
+            .find_map(|e| match &e.kind {
+                ElementKind::Opening(o) => Some((e.id, o.host, o.clone())),
+                _ => None,
+            })
+            .unwrap();
+        let ElementKind::Wall(w) = m.get(host).unwrap().kind.clone() else {
+            panic!()
+        };
+        let view = m
+            .iter()
+            .find(|e| matches!(&e.kind, ElementKind::View(v) if matches!(v.kind, crate::ViewKind::Plan { .. })))
+            .unwrap()
+            .id;
+        // the ring beam's underside right on the lintel's top
+        let depth = wall_top(m, &w) - crate::walls::base_z(m, &w) - o.sill - o.height - 0.25;
+        let mut ring = ring_beam(m, host).unwrap();
+        let rid = ring.id;
+        if let ElementKind::Beam(b) = &mut ring.kind {
+            b.depth = depth;
+        }
+        doc.commit(Transaction::new("r").insert(ring)).unwrap();
+        let ElementKind::Beam(whole) = doc.model().get(rid).unwrap().kind.clone() else {
+            panic!()
+        };
+        let tag = Element::new("Tag", ElementKind::Tag(Tag::new(view, rid, DVec2::ONE)));
+        let mid_u = o.offset + o.width / 2.0;
+        let wd = w.direction();
+        let bd = (whole.end - whole.start).normalize();
+        let at = w.start + wd * mid_u - whole.start;
+        let on = HostPoint {
+            host: Some(rid),
+            body: Some(glam::DVec3::new(at.dot(bd), at.dot(bd.perp()), -depth)),
+            ..HostPoint::free(DVec2::ZERO)
+        };
+        let spot = Element::new(
+            "Spot level",
+            ElementKind::Dimension(Dimension::spot(view, on, HostPoint::free(DVec2::X), None)),
+        );
+        let (tid, sid) = (tag.id, spot.id);
+        doc.commit(Transaction::new("t").insert(tag).insert(spot))
+            .unwrap();
+        let lintel = cast_lintel(doc.model(), oid).unwrap();
+        let lid = lintel.id;
+        doc.commit(Transaction::new("l").insert(lintel.clone()))
+            .unwrap();
+        let m = doc.model();
+        let ElementKind::Beam(l) = &m.get(lid).unwrap().kind else {
+            panic!()
+        };
+        assert!((l.depth - depth - 0.25).abs() < 1e-6, "{}", l.depth);
+        assert!(lintel_in_ring(m, l));
+        let rings = |m: &Model| {
+            m.iter()
+                .filter(|e| {
+                    e.name == RING_BEAM
+                        && matches!(&e.kind, ElementKind::Beam(b) if ring_wall(m, b) == Some(host))
+                })
+                .count()
+        };
+        let cut = rings(m);
+        let ElementKind::Dimension(x) = &m.get(sid).unwrap().kind else {
+            panic!()
+        };
+        assert_eq!(x.a.host, Some(lid));
+        assert!((x.a.body.unwrap().z + l.depth).abs() < 1e-6);
+        assert!(m.get(tid).is_some());
+        assert!(mend_ring_beams(m).is_none(), "settled");
+        // the lintel taken away: the ring beam is whole again
+        let tx = Transaction::new("x").remove_cascade(m, lid);
+        doc.commit(tx).unwrap();
+        let m = doc.model();
+        assert_eq!(rings(m), 1, "was cut in {cut}");
+        let back = m
+            .iter()
+            .find_map(|e| match &e.kind {
+                ElementKind::Beam(b) if e.name == RING_BEAM && ring_wall(m, b) == Some(host) => {
+                    Some(b.length())
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert!((back - whole.length()).abs() < 1e-6, "{back}");
+        assert!(m.get(tid).is_some(), "its tag stays");
+    }
+
+    /// A window moved along: the ring beam is cut at its new place only.
+    /// The wind on a column in an exterior wall: its strip goes half way
+    /// to the walls at the wall's ends, outward from the house.
+    #[test]
+    fn a_column_in_an_exterior_wall_takes_half_the_way_to_its_neighbours() {
+        let (mut doc, l, wid) = house();
+        let mut tx = Transaction::new("walls");
+        for (a, b) in [
+            (DVec2::new(0.0, 0.0), DVec2::new(0.0, 6.0)),
+            (DVec2::new(9.0, 6.0), DVec2::new(9.0, 0.0)),
+            (DVec2::new(0.0, 6.0), DVec2::new(9.0, 6.0)),
+        ] {
+            tx = tx.insert(Element::new(
+                "Wall",
+                ElementKind::Wall(Wall::new(l, a, b, 0.3, 2.8)),
+            ));
+        }
+        doc.commit(tx).unwrap();
+        let c = wall_column(doc.model(), wid, DVec2::new(4.0, 0.0)).unwrap();
+        let id = c.id;
+        doc.commit(Transaction::new("c").insert(c)).unwrap();
+        let s = wind_strip(doc.model(), id).unwrap();
+        assert!(s.out.y < -0.99, "{s:?}");
+        assert!((s.before - 2.0).abs() < 1e-6, "{s:?}");
+        assert!((s.after - 2.5).abs() < 1e-6, "{s:?}");
+        assert!((s.across - 6.3).abs() < 1e-6, "{s:?}");
+    }
+
+    /// Bars typed for the whole ring beam are the same on all its pieces.
+    #[test]
+    fn a_whole_ring_beams_bars_go_to_all_its_pieces() {
+        let mut doc = crate::Document::from_model(crate::starter::starter_house());
+        let mut tx = Transaction::new("r");
+        for r in ring_beams(doc.model(), None) {
+            tx = tx.insert(r);
+        }
+        doc.commit(tx).unwrap();
+        let rings: Vec<ElementId> = doc
+            .model()
+            .iter()
+            .filter(|e| e.name == RING_BEAM)
+            .map(|e| e.id)
+            .collect();
+        assert!(rings.len() > 1);
+        let whole = crate::rebar::Reinforcement {
+            bars: vec![],
+            whole: true,
+        };
+        let rebar = |m: &Model, id: ElementId| match &m.get(id).unwrap().kind {
+            ElementKind::Beam(b) => (b.width, b.rebar.clone()),
+            _ => unreachable!(),
+        };
+        let wide = rebar(doc.model(), rings[0]).0;
+        for want in [Some(whole), None] {
+            doc.edit(rings[0], "Bars", |e| {
+                if let ElementKind::Beam(b) = &mut e.kind {
+                    b.rebar = want.clone();
+                }
+            })
+            .unwrap();
+            for id in &rings {
+                let (w, r) = rebar(doc.model(), *id);
+                if (w - wide).abs() < 1e-6 {
+                    assert_eq!(r, want);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_ring_beam_follows_a_moved_opening() {
+        let mut doc = crate::Document::from_model(crate::starter::starter_house());
+        let m = doc.model();
+        let (oid, host) = m
+            .iter()
+            .find_map(|e| match &e.kind {
+                ElementKind::Opening(o) => Some((e.id, o.host)),
+                _ => None,
+            })
+            .unwrap();
+        let ring = ring_beam(m, host).unwrap();
+        let mut lintel = cast_lintel(m, oid).unwrap();
+        if let ElementKind::Beam(b) = &mut lintel.kind {
+            b.lintel.as_mut().unwrap().cast.as_mut().unwrap().depth = 1.5;
+        }
+        doc.commit(Transaction::new("r").insert(ring).insert(lintel))
+            .unwrap();
+        let total = |m: &Model| -> f64 {
+            m.iter()
+                .filter_map(|e| match &e.kind {
+                    ElementKind::Beam(b)
+                        if (e.name == RING_BEAM || b.lintel.is_some())
+                            && b.piece.is_none()
+                            && ring_wall(m, b) == Some(host) =>
+                    {
+                        Some(b.length())
+                    }
+                    _ => None,
+                })
+                .sum()
+        };
+        let was = total(doc.model());
+        for by in [0.2, -0.35] {
+            doc.edit(oid, "Move", |e| {
+                if let ElementKind::Opening(o) = &mut e.kind {
+                    o.offset += by;
+                }
+            })
+            .unwrap();
+            assert!((total(doc.model()) - was).abs() < 1e-6);
+            assert!(mend_ring_beams(doc.model()).is_none(), "settled");
         }
     }
 }

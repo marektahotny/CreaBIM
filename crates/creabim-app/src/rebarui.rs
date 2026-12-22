@@ -6,7 +6,7 @@ use crate::i18n::tr;
 use creabim_core::rebar::{self, Bar, Reinforcement, Role, Shape};
 use creabim_core::{Element, ElementKind};
 use creabim_services::rcbars::{self, ElementBars};
-use creabim_services::statics::{self, Settings};
+use creabim_services::statics::Settings;
 use eframe::egui;
 use std::rc::Rc;
 
@@ -22,33 +22,46 @@ impl super::CreaBimApp {
         }
     }
 
-    /// Every cast lintel's and ring beam's bar marks, worked out once a
+    /// Every concrete element's bar marks (lintels, ring beams, beams
+    /// between supports, columns), worked out once a
     /// change of the model (not every frame).
     fn bar_marks(&mut self) -> Rc<Marks> {
         let s = self.statics_settings();
         let tables = self.statics_tables();
         let model = self.doc.model();
         self.memo.get("rebar.marks", model, s.clone(), || {
-            let td = statics::take_down(model, &s, &tables);
-            let checks = creabim_services::rclintel::check_all(model, &td, &tables, &s);
-            rcbars::element_bars(model, &checks, &tables, &s)
+            creabim_geom::rebardetail::marks_with(model, &s, &tables)
         })
     }
 
-    /// The Reinforcement section of a cast lintel or ring beam; the undo
-    /// label when it changed `k`.
+    /// The Reinforcement section of a cast lintel, ring beam, RC beam or
+    /// RC column (George 2026-12-22: everything editable by hand, for the
+    /// weights in the budget); the undo label when it changed `k`. A ring
+    /// beam's is its whole position's (V1), whichever piece is picked.
     pub(super) fn rebar_fields(
         &mut self,
         ui: &mut egui::Ui,
         e: &Element,
         k: &mut ElementKind,
     ) -> &'static str {
-        let ElementKind::Beam(b) = &*k else {
-            return "";
+        let ring = creabim_core::structural::is_ring_beam(e);
+        let model = self.doc.model();
+        let concrete = match &*k {
+            ElementKind::Beam(b) => {
+                b.piece.is_none()
+                    && (ring
+                        || b.lintel.as_ref().is_some_and(|l| l.cast.is_some())
+                        || creabim_core::structural::is_rc_beam(model, e))
+            }
+            ElementKind::Column(c) => {
+                c.piece.is_none()
+                    && c.in_wall.as_ref().is_none_or(|w| w.of.is_none())
+                    && matches!(c.profile, creabim_core::Profile::Rectangle { .. })
+                    && creabim_core::structural::is_rc_material(model, c.material)
+            }
+            _ => false,
         };
-        let cast = b.lintel.as_ref().is_some_and(|l| l.cast.is_some());
-        let ring = e.name == creabim_core::masonry::RING_BEAM && b.lintel.is_none();
-        if !(cast || ring) || b.piece.is_some() {
+        if !concrete {
             return "";
         }
         let marks = self.bar_marks();
@@ -56,21 +69,36 @@ impl super::CreaBimApp {
             Ok(all) => all.iter().find(|m| m.id == e.id).cloned(),
             Err(_) => None,
         };
-        let ElementKind::Beam(b) = k else {
+        // a ring beam's position as its detail draws it
+        let position = if ring {
+            creabim_geom::rebardetail::detail_of(self.doc.model(), e.id)
+        } else {
+            None
+        };
+        let (ElementKind::Beam(creabim_core::Beam { rebar: own, .. })
+        | ElementKind::Column(creabim_core::Column { rebar: own, .. })) = k
+        else {
             return "";
         };
         let mut label = "";
         crate::props::section(ui, "Reinforcement");
-        match (&mut b.rebar, &mine) {
+        if let Some(d) = &position {
+            crate::props::note(
+                ui,
+                tr("The whole ring beam {}, all its pieces together.").replace("{}", &d.mark),
+            );
+        }
+        match (&mut *own, &mine) {
             (None, Some(m)) => {
                 crate::props::note(
                     ui,
                     "Designed by the check (Statics › Checks); lengths in 50 mm steps, steel B500B.",
                 );
-                for bar in &m.bars {
+                let bars = position.as_ref().map_or(&m.bars, |d| &d.bars);
+                for bar in bars {
                     show_bar(ui, bar);
                 }
-                total(ui, &m.bars);
+                total(ui, bars);
                 if crate::props::action(
                     ui,
                     "",
@@ -80,8 +108,9 @@ impl super::CreaBimApp {
                 )
                 .clicked()
                 {
-                    b.rebar = Some(Reinforcement {
-                        bars: m.bars.clone(),
+                    *own = Some(Reinforcement {
+                        bars: bars.clone(),
+                        whole: position.is_some(),
                     });
                     label = "Reinforcement by hand";
                 }
@@ -131,10 +160,19 @@ impl super::CreaBimApp {
                     ),
                 );
                 if add {
+                    // as long as its other straight bars, the top ones first
+                    // (a lintel's run on into the ring beam)
+                    let length = r
+                        .bars
+                        .iter()
+                        .filter(|b| matches!(b.shape, Shape::Straight { .. }))
+                        .map(Bar::length)
+                        .reduce(f64::max)
+                        .unwrap_or(1000.0);
                     r.bars.push(Bar {
                         role: Role::Distribution,
                         phi: 12.0,
-                        shape: Shape::Straight { length: 1000.0 },
+                        shape: Shape::Straight { length },
                         count: 2,
                         spacing: None,
                         zones: vec![],
@@ -142,7 +180,7 @@ impl super::CreaBimApp {
                     label = "Reinforcement";
                 }
                 if back {
-                    b.rebar = None;
+                    *own = None;
                     label = "Reinforcement from the check";
                 }
             }
