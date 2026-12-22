@@ -259,3 +259,49 @@ fn an_escalator_and_a_walkway_go_out_and_come_back() {
     let back = creabim_ifc::import_ifc(&text).unwrap().model;
     assert_eq!(all(&back), all(&m));
 }
+
+/// Ramps go out by their flights and turns and come back as they were.
+#[test]
+fn ramps_go_out_by_their_shape_and_come_back() {
+    use creabim_core::ramp::RampShape;
+    let mut m = sample_house();
+    let level = m
+        .levels()
+        .min_by(|a, b| a.1.elevation.total_cmp(&b.1.elevation))
+        .unwrap()
+        .0
+        .id;
+    for (i, shape) in RampShape::ALL.into_iter().enumerate() {
+        let mut s = Stair::new_ramp(level, DVec2::new(30.0, 5.0 * i as f64), 0.0);
+        s.height = Some(1.0);
+        s.ramp_plan.as_mut().unwrap().shape = shape;
+        let e = Element::new("Ramp", ElementKind::Stair(s));
+        Transaction::new("r").insert(e).apply(&mut m).unwrap();
+    }
+    let text = export_ifc4(&m, &ExportOptions::default());
+    for what in [
+        ".STRAIGHT_RUN_RAMP.",
+        ".TWO_STRAIGHT_RUN_RAMP.",
+        ".QUARTER_TURN_RAMP.",
+        ".HALF_TURN_RAMP.",
+    ] {
+        assert!(
+            text.lines()
+                .any(|l| l.contains("IFCRAMP(") && l.contains(what)),
+            "{what}"
+        );
+    }
+    let all = |m: &Model| {
+        let mut v: Vec<Stair> = m
+            .iter()
+            .filter_map(|e| match &e.kind {
+                ElementKind::Stair(s) if s.ramp.is_some() => Some(s.clone()),
+                _ => None,
+            })
+            .collect();
+        v.sort_by(|a, b| a.start.y.total_cmp(&b.start.y));
+        v
+    };
+    let back = creabim_ifc::import_ifc(&text).unwrap().model;
+    assert_eq!(all(&back), all(&m));
+}

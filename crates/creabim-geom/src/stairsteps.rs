@@ -470,11 +470,12 @@ pub fn stair_clearance(model: &creabim_core::Model, s: &Stair) -> (Option<f64>, 
             let steps = (run / 0.1).ceil().max(1.0) as usize;
             for i in 0..=steps {
                 let u = run * i as f64 / steps as f64;
-                path.push((
-                    f.start + f.dir * u,
-                    f.z0 + r + u / s.tread.max(1e-6) * r,
-                    false,
-                ));
+                // a ramp rises evenly from its foot
+                let up = match f.length {
+                    Some(l) => u / l.max(1e-9) * r,
+                    None => r + u / s.tread.max(1e-6) * r,
+                };
+                path.push((f.start + f.dir * u, f.z0 + up, false));
             }
             for k in 0..f.risers {
                 let u = k as f64 * s.tread;

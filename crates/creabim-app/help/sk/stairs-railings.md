@@ -13,6 +13,19 @@ V pôdoryse sa schodisko kreslí so stupňami pod rezom, lomovou čiarou, stupň
 
 > **Poznámka:** Schodisko samo nereže dosku nad sebou. Pre schodiskový priestor nakreslite [šachtu](holes#shafts).
 
+## Rampy {#ramps}
+
+1. Zvoľte nástroj **Rampa**.
+2. Kliknite na stred dolného konca rampy, potom v smere, ktorým stúpa.
+
+Stúpa na ďalšie podlažie svojím *Sklonom*. **Tvar** v lište je jedno rameno, priama s podestami, do L za roh alebo vratná tam a späť. Rampa dlhšia ako *Najdlhšie rameno* sa rozdelí na rovnaké ramená s podestami medzi nimi. Nová rampa dostane zábradlie po oboch stranách; vypnutím *Zábradlia* ju nakreslíte bez neho.
+
+Zapnite **Nadol od vstupu** pre rampu pri vchode: kliknite na jej horný koniec na okraji vstupnej plochy, potom na stranu, kam klesá. Končí na podlahe podlažia a začína nižšie o *Výšku rampy* v lište.
+
+Vo *Vlastnostiach* sa dá potom všetko zmeniť: tvar, sklon, podesty, medzera medzi ramenami, doska alebo plná rampa, jej povrch a výška. *Najväčší sklon* a *Najdlhšie rameno* sú vaše vlastné hranice; na ich prekročenie program upozorní. Ťahaním konca rampy zmeníte jej sklon. Pôdorys píše sklon na každé rameno.
+
+> **Poznámka:** Rampa, rovnako ako schodisko, sama nereže dosku nad sebou. Nakreslite pre ňu [šachtu](holes#shafts).
+
 ## Zábradlia {#railings}
 
 - Zvoľte nástroj **Zábradlie** a kliknite dovnútra schodiska: dostane zábradlie po oboch stranách, sledujúce ramená aj podestu. Alebo použite *Pridať zábradlia* vo *Vlastnostiach* schodiska.

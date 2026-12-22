@@ -916,7 +916,7 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
                 let (class, tail) = match k {
                     ElementKind::Part(_) | ElementKind::Site(_) => part_entity(e),
                     _ => {
-                        let (class, tail) = member_entity(k);
+                        let (class, tail) = member_entity(model, k);
                         (class.to_string(), tail.to_string())
                     }
                 };
@@ -2258,8 +2258,22 @@ fn element_marks(model: &Model) -> HashMap<ElementId, String> {
     out
 }
 
+/// A ramp's tail by its flights and turns (IFC4 IfcRampTypeEnum).
+fn ramp_tail(model: &Model, s: &creabim_core::Stair) -> &'static str {
+    use creabim_core::ramp::RampShape as R;
+    let flights = s.layout(s.rise(model)).flights.len();
+    match (s.ramp_plan.map_or(R::Straight, |p| p.shape), flights) {
+        (R::L, _) => ",$,.QUARTER_TURN_RAMP.",
+        (R::Switchback, 2) => ",$,.HALF_TURN_RAMP.",
+        (R::Straight | R::Landings, 1) => ",$,.STRAIGHT_RUN_RAMP.",
+        (R::Straight | R::Landings, 2) => ",$,.TWO_STRAIGHT_RUN_RAMP.",
+        // more flights than the enumeration knows
+        _ => ",$,.NOTDEFINED.",
+    }
+}
+
 /// The STEP entity and record tail (Tag, PredefinedType) of a member.
-fn member_entity(k: &ElementKind) -> (&'static str, &'static str) {
+fn member_entity(model: &Model, k: &ElementKind) -> (&'static str, &'static str) {
     match k {
         ElementKind::Column(_) => ("IFCCOLUMN", ",$,.COLUMN."),
         ElementKind::Beam(_) => ("IFCBEAM", ",$,.BEAM."),
@@ -2284,7 +2298,7 @@ fn member_entity(k: &ElementKind) -> (&'static str, &'static str) {
             ("IFCWINDOW", ",$,$,$,.NOTDEFINED.,.SINGLE_PANEL.,$")
         }
         ElementKind::RoofWindow(_) => ("IFCWINDOW", ",$,$,$,.SKYLIGHT.,.SINGLE_PANEL.,$"),
-        ElementKind::Stair(s) if s.ramp.is_some() => ("IFCRAMP", ",$,.STRAIGHT_RUN_RAMP."),
+        ElementKind::Stair(s) if s.ramp.is_some() => ("IFCRAMP", ramp_tail(model, s)),
         ElementKind::Stair(s) if s.landing.is_some() => ("IFCSTAIR", ",$,.QUARTER_TURN_STAIR."),
         ElementKind::Lift(_) => ("IFCTRANSPORTELEMENT", ",$,.ELEVATOR."),
         ElementKind::Escalator(x) if x.walkway => ("IFCTRANSPORTELEMENT", ",$,.MOVINGWALKWAY."),

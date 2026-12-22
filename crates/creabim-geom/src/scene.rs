@@ -1198,7 +1198,12 @@ fn build_scene_unjoined(
                             ElementKind::Material(m) => Some((m.color, m.surface())),
                             _ => None,
                         })
-                        .unwrap_or(([0.62, 0.48, 0.32], PLAIN_SURFACE));
+                        .unwrap_or(if st.ramp.is_some() {
+                            // a screed or paving, not boards
+                            ([0.70, 0.69, 0.67], PLAIN_SURFACE)
+                        } else {
+                            ([0.62, 0.48, 0.32], PLAIN_SURFACE)
+                        });
                     out.push(SceneItem {
                         id: e.id,
                         mesh,

@@ -86,6 +86,7 @@ pub mod profiles;
 pub mod project;
 pub mod pushpull;
 pub mod railcheck;
+pub mod ramp;
 pub mod rebar;
 pub mod reference;
 pub mod refpath;

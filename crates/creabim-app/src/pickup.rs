@@ -32,6 +32,7 @@ pub fn tool_for(e: &Element) -> Option<Tool> {
         ElementKind::Column(_) => Tool::Column,
         ElementKind::Beam(_) => Tool::Beam,
         ElementKind::Roof(_) => Tool::Roof,
+        ElementKind::Stair(s) if s.ramp.is_some() => Tool::Ramp,
         ElementKind::Stair(_) => Tool::Stair,
         ElementKind::Railing(_) => Tool::Railing,
         ElementKind::Lift(_) => Tool::Lift,
@@ -261,6 +262,7 @@ pub fn pick_up(state: &mut PlanState, model: &Model, id: ElementId) -> Result<St
             s.members.roof_shape = r.shape;
             s.members.roof_pitch = r.pitch;
         }
+        ElementKind::Stair(st) if st.ramp.is_some() => s.members.ramp.like(st),
         ElementKind::Stair(st) => {
             s.members.stair_width = st.width;
             let b = &mut s.members.stair_build;

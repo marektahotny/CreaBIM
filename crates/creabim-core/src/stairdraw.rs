@@ -492,7 +492,7 @@ impl Stair {
                     let c = f.start + f.dir * (f64::from(k) * self.tread);
                     let new = [c + n, c - n];
                     if let Some(last) = out.nosings.last().copied() {
-                        let turn = lay.landing.as_ref().filter(|_| i > 0 && k == 0);
+                        let turn = lay.landings.first().filter(|_| i > 0 && k == 0);
                         out.treads.push(match turn {
                             Some((poly, _)) => between(&with(poly, last, new), last, new, true),
                             None => DrawnTread::default(),
@@ -703,7 +703,7 @@ mod tests {
                 .iter()
                 .map(|p| crate::polygon::signed_area2(p).abs() / 2.0)
                 .sum();
-            if let Some((l, _)) = s.layout(2.88).landing {
+            for (l, _) in s.layout(2.88).landings {
                 area += crate::polygon::signed_area2(&l).abs() / 2.0;
             }
             s.take_steps(2.88);

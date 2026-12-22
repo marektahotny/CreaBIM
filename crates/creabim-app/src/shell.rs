@@ -177,6 +177,7 @@ pub(crate) fn tool_icon(t: Tool) -> &'static str {
         Tool::Railing => "railing",
         Tool::Lift => "elevator",
         Tool::Escalator => "escalator",
+        Tool::Ramp => "ramp",
         Tool::Footing => "footing",
         Tool::Gutter => "gutter",
         Tool::Downpipe => "downpipe",
@@ -482,6 +483,10 @@ impl CreaBimApp {
             "units.menu" => self.unit_items(),
             "select.menu" => self.select_menu_items(),
             "sweep.library" => self.sweep_library_items(),
+            "ramp.shape" => crate::rampui::menu_items(&self.plan.members.ramp)
+                .into_iter()
+                .map(|(a, t, on)| Item::new(a, t).checked(on))
+                .collect(),
             "escalator.kind" => crate::escalatorui::menu_items(&self.plan.members.escalator)
                 .into_iter()
                 .map(|(a, t, on)| Item::new(a, t).checked(on))
@@ -3146,6 +3151,7 @@ impl CreaBimApp {
             _ if crate::roofwindowui::action(&mut self.plan.members.roof_window, head, arg) => {}
             _ if crate::roofwindowui::action(&mut self.plan.members.rooflight, head, arg) => {}
             _ if crate::roofwindowui::action(&mut self.plan.members.sun_tunnel, head, arg) => {}
+            _ if crate::rampui::action(&mut self.plan.members.ramp, head, arg) => {}
             _ if crate::escalatorui::action(&mut self.plan.members.escalator, head, arg) => {}
             _ if crate::liftui::action(&mut self.plan.members.lift, head, arg) => {}
             _ if crate::dormerui::action(&mut self.plan.members.dormer, head, arg) => {}

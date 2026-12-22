@@ -373,7 +373,11 @@ pub fn nuc_0802(
 fn stair_part(model: &Model, id: ElementId, s: &creabim_core::Stair) -> StairPart {
     let lay = s.layout(s.rise(model));
     let run: f64 = lay.flights.iter().map(|f| f.run(s.tread)).sum();
-    let landing = if lay.landing.is_some() { s.width } else { 0.0 };
+    let deep = match s.ramp_plan {
+        Some(p) if s.ramp.is_some() && p.shape != creabim_core::ramp::RampShape::L => p.landing,
+        _ => s.width,
+    };
+    let landing = lay.landings.len() as f64 * deep;
     let slope = if s.ramp.is_some() || s.tread <= 0.0 {
         0.0
     } else {

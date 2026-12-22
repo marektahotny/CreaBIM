@@ -179,8 +179,8 @@ pub struct MemberSettings {
     pub roof_shape: RoofShape,
     pub roof_pitch: f64,
     pub stair_width: f64,
-    /// The Stair tool draws ramps (George 2026-11-24).
-    pub stair_ramp: bool,
+    /// What the Ramp tool sets next (George 2026-12-22).
+    pub ramp: crate::rampui::RampDraft,
     /// What new stairs are built of: their carrier, stringer, finishes
     /// and risers (George 2026-11-24).
     pub stair_build: StairBuild,
@@ -287,7 +287,7 @@ impl Default for MemberSettings {
             roof_shape: RoofShape::Hip,
             roof_pitch: 30.0,
             stair_width: 1.0,
-            stair_ramp: false,
+            ramp: Default::default(),
             stair_build: StairBuild::default(),
             railing_height: 1.0,
             path: vec![],
@@ -600,31 +600,13 @@ pub fn click(
         Tool::Stair => match state.pending.take() {
             None => {
                 state.pending = Some(p);
-                state.status = Some(
-                    if set.stair_ramp {
-                        "Click the way the ramp climbs."
-                    } else {
-                        "Click the way the stair climbs (an L or a U: where it turns)."
-                    }
-                    .into(),
-                );
+                state.status =
+                    Some("Click the way the stair climbs (an L or a U: where it turns).".into());
                 Ok(())
             }
             Some(a) if a.distance(p) > 0.05 => {
                 let s = new_stair(doc.model(), level, a, p, &set);
                 let lay = s.layout(s.rise(doc.model()));
-                if s.ramp.is_some() {
-                    state.status = Some(format!(
-                        "Ramp added: {} long. Railing tool: click inside it to add its railings (near a side: only that one).",
-                        crate::units::len(lay.flights[0].run(s.tread))
-                    ));
-                    return add(
-                        doc,
-                        selection,
-                        Element::new("Ramp", ElementKind::Stair(s)),
-                        "Draw ramp",
-                    );
-                }
                 state.status = Some(format!(
                     "Stair added: {} risers of {}. Railing tool: click inside it to add its railings (near a side: only that one).",
                     lay.risers,
@@ -653,6 +635,7 @@ pub fn click(
         }
         Tool::Lift => crate::liftui::click(doc, level, p, state, selection),
         Tool::Escalator => crate::escalatorui::click(doc, level, p, state, selection),
+        Tool::Ramp => crate::rampui::click(doc, level, p, state, selection),
         Tool::Dormer => crate::dormerui::click(doc, level, p, state, selection),
         Tool::Capping | Tool::ChimneyFlashing | Tool::RoofOutlet => {
             crate::flashingui::roof_metal_click(doc, level, tool, p, state, selection)
@@ -1187,12 +1170,6 @@ pub fn new_stair(
     set: &MemberSettings,
 ) -> Stair {
     let dir = (b - a).to_angle().to_degrees();
-    if set.stair_ramp {
-        let mut s = Stair::new_ramp(level, a, dir);
-        s.width = set.stair_width;
-        set.place.stair(&mut s);
-        return s;
-    }
     let mut s = Stair::new(level, a, dir);
     s.width = set.stair_width;
     // its base and top as the bar says (George 2026-11-24)
@@ -1281,9 +1258,7 @@ fn stair_at(model: &Model, level: ElementId, p: DVec2) -> Option<ElementId> {
         ElementKind::Stair(s) if s.level == level => {
             let rise = s.rise(model);
             let mut shapes = s.flight_outlines(rise);
-            if let Some((l, _)) = s.layout(rise).landing {
-                shapes.push(l);
-            }
+            shapes.extend(s.layout(rise).landings.into_iter().map(|l| l.0));
             shapes.iter().any(|o| inside(o, p)).then_some(e.id)
         }
         _ => None,
@@ -1431,13 +1406,17 @@ pub fn preview(
             bm.width = set.beam_width;
             ring(&bm.outline());
         }
-        (Tool::Stair, Some(level)) if a.distance(b) > 1e-3 => {
-            let s = new_stair(model, level, a.truncate(), b.truncate(), set);
+        (Tool::Stair | Tool::Ramp, Some(level)) if a.distance(b) > 1e-3 => {
+            let (a, b) = (a.truncate(), b.truncate());
+            let s = match tool {
+                Tool::Ramp => crate::rampui::make(level, a, b, state),
+                _ => new_stair(model, level, a, b, set),
+            };
             let rise = s.rise(model);
             for o in s.flight_outlines(rise) {
                 ring(&o);
             }
-            if let Some((l, _)) = s.layout(rise).landing {
+            for (l, _) in s.layout(rise).landings {
                 ring(&l);
             }
         }
@@ -2462,63 +2441,19 @@ pub fn properties(ui: &mut egui::Ui, model: &Model, kind: &mut ElementKind) -> &
                 &[(false, "Stair", ""), (true, "Ramp", "")],
             ) {
                 s.ramp = ramp.then_some(members::RAMP_SLOPE);
+                s.ramp_plan = ramp.then(Default::default);
                 s.landing = None;
                 label = if ramp { "Make a ramp" } else { "Make a stair" };
+            }
+            if s.ramp.is_some() {
+                let l = crate::rampui::fields(ui, model, s);
+                return if l.is_empty() { label } else { l };
             }
             // what was changed, for keeping the stair to the norm
             let mut fit: Option<creabim_core::staircheck::Fit> = None;
             if num(ui, "Width", &mut s.width, 0.5, 5.0) {
                 label = "Stair width";
                 fit = Some(creabim_core::staircheck::Fit::Width);
-            }
-            if let Some(slope) = &mut s.ramp {
-                // the slope in per cent
-                let mut pct = *slope * 100.0;
-                if crate::props::row(ui, "Slope", |ui| {
-                    crate::props::fill(
-                        ui,
-                        egui::DragValue::new(&mut pct)
-                            .range(0.5..=50.0)
-                            .speed(0.1)
-                            .max_decimals(2)
-                            .suffix(" %"),
-                    )
-                    .changed()
-                }) {
-                    *slope = pct / 100.0;
-                    label = "Ramp slope";
-                }
-                if num(ui, "Thickness", &mut s.waist, 0.05, 0.6) {
-                    label = "Ramp thickness"
-                }
-                if deg(ui, "Direction", &mut s.direction, -360.0, 360.0) {
-                    label = "Turn ramp"
-                }
-                let mut fixed = s.height.is_some();
-                if crate::props::switch(ui, &mut fixed, "Fixed rise (else up to the next level)")
-                    .changed()
-                {
-                    s.height = fixed.then(|| s.rise(model));
-                    label = "Ramp rise";
-                }
-                if let Some(h) = &mut s.height {
-                    if num(ui, "Rise", h, 0.01, 20.0) {
-                        label = "Ramp rise"
-                    }
-                }
-                let rise = s.rise(model);
-                let len = s.layout(rise).flights[0].run(s.tread);
-                weak(
-                    ui,
-                    format!(
-                        "{} {}, {} {}.",
-                        crate::i18n::tr("Length"),
-                        crate::units::len(len),
-                        crate::i18n::tr("rise"),
-                        crate::units::len(rise)
-                    ),
-                );
-                return label;
             }
             let l = stair_build_fields(ui, s);
             if !l.is_empty() {
@@ -3314,9 +3249,6 @@ fn stair_clearance_cached(model: &Model, s: &Stair) -> (Option<f64>, Option<f64>
 
 fn stair_build_options(m: &MemberSettings) -> Vec<serde_json::Value> {
     use serde_json::json;
-    if m.stair_ramp {
-        return vec![];
-    }
     let b = &m.stair_build;
     use members::StairShape as S;
     let mut v = vec![json!({
@@ -3596,6 +3528,7 @@ pub fn tool_options(state: &PlanState) -> Vec<serde_json::Value> {
         Tool::SunTunnel => crate::roofwindowui::tool_options(&m.sun_tunnel),
         Tool::Lift => crate::liftui::tool_options(&m.lift),
         Tool::Escalator => crate::escalatorui::tool_options(&m.escalator),
+        Tool::Ramp => crate::rampui::tool_options(&m.ramp),
         Tool::Dormer => crate::dormerui::tool_options(&m.dormer),
         // an RC lintel between supports: its size comes from its span
         Tool::Beam if m.free_lintel => vec![
@@ -3682,20 +3615,6 @@ pub fn tool_options(state: &PlanState) -> Vec<serde_json::Value> {
             v
         }
         Tool::Stair => vec![
-            toggle(
-                "stair.steps",
-                "Stair",
-                !m.stair_ramp,
-                "stair",
-                "Steps: risers and treads climbing to the next level",
-            ),
-            toggle(
-                "stair.ramp",
-                "Ramp",
-                m.stair_ramp,
-                "slope-dim",
-                "A ramp: one sloping run, 1 : 12 (8,33 %) unless set otherwise; railings fix to it as to a stair",
-            ),
             num(
                 "stair_width",
                 "Width",
@@ -3882,6 +3801,7 @@ pub fn set_option(state: &mut PlanState, key: &str, v: f64) {
         "beam_depth" => m.beam_depth = v.clamp(0.05, 3.0),
         "pitch" => m.roof_pitch = v.clamp(1.0, 75.0),
         "lift_rotation" => m.lift.rotation = v.rem_euclid(360.0),
+        k if k.starts_with("ramp.") => crate::rampui::set_option(&mut m.ramp, &k[5..], v),
         "stair_width" => m.stair_width = v.clamp(0.5, 5.0),
         "stair_edge" => m.stair_build.edge_offset = v.clamp(0.0, 0.5),
         "stair_well" => m.stair_build.well = v.clamp(0.0, 3.0),
@@ -3946,8 +3866,7 @@ pub fn toggle_option(state: &mut PlanState, what: &str) {
         "round" => m.set_round(true),
         "stair.winders" => m.stair_build.winders = !m.stair_build.winders,
         "stair.left" => m.stair_build.left = !m.stair_build.left,
-        "stair.steps" => m.stair_ramp = false,
-        "stair.ramp" => m.stair_ramp = true,
+        w if w.starts_with("ramp.") => crate::rampui::toggle_option(&mut m.ramp, &w[5..]),
         "stair.risers" => m.stair_build.risers_closed = !m.stair_build.risers_closed,
         "footing.strip" | "footing.pad" | "footing.pile" => {
             use creabim_core::{footing as fo, FootingKind};

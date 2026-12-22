@@ -112,6 +112,7 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
                 hint: "The roof, and its sheet metal under it: gutter, downpipe, parapet capping, chimney flashing and roof outlet",
             },
             T(Tool::Stair),
+            T(Tool::Ramp),
             T(Tool::Railing),
             T(Tool::Lift),
             T(Tool::Escalator),

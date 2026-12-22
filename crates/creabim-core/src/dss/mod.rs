@@ -1078,6 +1078,7 @@ pub fn auto_class(model: &Model, e: &crate::Element) -> Option<&'static Class> {
             crate::RoofShape::Flat => "NCE003",
             _ => "NCE004",
         }),
+        ElementKind::Stair(s) if s.ramp.is_some() => Some("XSD001"),
         ElementKind::Stair(_) => Some("XSB001"),
         ElementKind::Lift(_) => Some("GMB001"),
         // a walkway without steps has no class of its own

@@ -140,7 +140,7 @@ impl Layout {
 }
 
 /// The order element categories are listed in: as a house is built.
-pub const CATEGORY_ORDER: [&str; 30] = [
+pub const CATEGORY_ORDER: [&str; 31] = [
     "Openings cut",
     "Walled-up openings",
     "Backfill",
@@ -154,6 +154,7 @@ pub const CATEGORY_ORDER: [&str; 30] = [
     "Lintels",
     "Slabs",
     "Stairs",
+    "Ramps",
     "Elevators",
     "Escalators",
     "Chimneys",
@@ -506,6 +507,21 @@ fn measured(
             },
             0.0,
         ),
+        // a ramp: its length with its landings, its area and its concrete
+        ElementKind::Stair(st) if st.ramp.is_some() => {
+            let (length, area, volume) = st.ramp_quantities(st.rise(model));
+            (
+                "Ramps",
+                st.level,
+                Quantity {
+                    area,
+                    volume,
+                    length,
+                    count: 1,
+                },
+                st.waist,
+            )
+        }
         // a stair: its run along the flights and its concrete, the waist
         // slab plus the steps' triangles (an estimate, as a builder's)
         ElementKind::Stair(st) => {

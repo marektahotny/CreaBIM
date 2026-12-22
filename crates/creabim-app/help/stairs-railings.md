@@ -13,6 +13,19 @@ In plan, a stair is drawn with its risers below the cut, a break line, the tread
 
 > **Note:** A stair doesn't cut the slab above by itself. Draw a [shaft](holes#shafts) for its stair well.
 
+## Ramps
+
+1. Pick the **Ramp** tool.
+2. Click the middle of the ramp's lower end, then click in the direction it climbs.
+
+It rises to the next level by its *Slope*. The **Shape** in the bar is one flight, straight with landings, an L round a corner, or back and forth. A ramp longer than *Longest flight* is split into equal flights with landings between them. A new ramp gets railings along both sides; turn *Railings* off to draw it without them.
+
+Turn on **Down from a porch** for a ramp at an entrance: click its upper end at the edge of the porch, then the side it goes down to. It ends at the level's floor and starts lower by the *Rise* in the bar.
+
+*Properties* set everything afterwards: the shape, slope, landings, the gap between flights, a slab or a solid ramp, its finish and its rise. *Steepest slope* and *Longest flight* are your own limits; a ramp over them is pointed out. Drag the ramp's end to change its slope. The plan writes the slope on every flight.
+
+> **Note:** Like a stair, a ramp doesn't cut the slab above by itself. Draw a [shaft](holes#shafts) for it.
+
 ## Railings
 
 - Pick the **Railing** tool and click inside a stair: it gets a railing on both sides, following the flights and the landing. Or use *Add railings* in the stair's *Properties*.
