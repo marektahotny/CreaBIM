@@ -38,16 +38,21 @@ pub(crate) struct PlotPick {
     written: String,
 }
 
-/// A point of the model (plan, metres) where the building stands: the
-/// walls' ends and middles.
+/// Points of the model (plan, metres) where the building stands: the
+/// walls' ends and middles, and the columns, beams, slabs and footings (a
+/// steel shelter has no wall at all, George 2026-12-22).
 fn building_points(model: &Model) -> Vec<DVec2> {
+    let line = |a: DVec2, b: DVec2| vec![a, b, (a + b) / 2.0];
     model
         .iter()
-        .filter_map(|e| match &e.kind {
-            ElementKind::Wall(w) => Some([w.start, w.end, (w.start + w.end) / 2.0]),
-            _ => None,
+        .flat_map(|e| match &e.kind {
+            ElementKind::Wall(w) => line(w.start, w.end),
+            ElementKind::Column(c) => vec![c.position],
+            ElementKind::Beam(b) => line(b.start, b.end),
+            ElementKind::Slab(s) => s.boundary.clone(),
+            ElementKind::Footing(f) => line(f.start, f.end),
+            _ => vec![],
         })
-        .flatten()
         .collect()
 }
 
@@ -392,6 +397,42 @@ mod tests {
         // a parcel the cadastre puts elsewhere is not taken for the map's
         assert!(check(&answer("486", 12946, "2281"), Register::C, "225/1").is_err());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn columns_alone_stand_on_a_parcel_too() {
+        let mut doc = creabim_core::Document::new();
+        let level = creabim_core::Level {
+            elevation: 0.0,
+            height: 3.0,
+        };
+        let level = Element::new("1. NP", ElementKind::Level(level));
+        let column = creabim_core::Column {
+            level: level.id,
+            position: DVec2::new(3.0, 4.0),
+            profile: creabim_core::Profile::Rectangle {
+                width: 0.1,
+                depth: 0.1,
+            },
+            rotation: 0.0,
+            base_offset: 0.0,
+            height: None,
+            material: None,
+            top: Default::default(),
+            section: None,
+            in_wall: None,
+            wrap: None,
+            piece: None,
+            mark_at: None,
+            framing: None,
+        };
+        doc.commit(
+            Transaction::new("columns")
+                .insert(level)
+                .insert(Element::new("S1", ElementKind::Column(column))),
+        )
+        .unwrap();
+        assert_eq!(building_points(doc.model()), [DVec2::new(3.0, 4.0)]);
     }
 
     #[test]
