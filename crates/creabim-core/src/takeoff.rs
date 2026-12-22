@@ -140,7 +140,7 @@ impl Layout {
 }
 
 /// The order element categories are listed in: as a house is built.
-pub const CATEGORY_ORDER: [&str; 29] = [
+pub const CATEGORY_ORDER: [&str; 30] = [
     "Openings cut",
     "Walled-up openings",
     "Backfill",
@@ -155,6 +155,7 @@ pub const CATEGORY_ORDER: [&str; 29] = [
     "Slabs",
     "Stairs",
     "Elevators",
+    "Escalators",
     "Chimneys",
     "Roofs",
     "Ceilings",
@@ -550,6 +551,17 @@ fn measured(
             l.level,
             Quantity {
                 volume: l.shaft_volume(model),
+                count: 1,
+                ..Default::default()
+            },
+            0.0,
+        ),
+        // an escalator: a piece, as long as it is
+        ElementKind::Escalator(x) => (
+            "Escalators",
+            x.level,
+            Quantity {
+                length: x.layout(model).length,
                 count: 1,
                 ..Default::default()
             },

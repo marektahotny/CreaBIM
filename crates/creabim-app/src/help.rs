@@ -73,6 +73,7 @@ pub const PAGES_SK: &[(&str, &str)] = &[
     sk!("columns-beams"),
     sk!("stairs-railings"),
     sk!("elevators"),
+    sk!("escalators"),
     sk!("footings"),
     sk!("parts"),
     sk!("profiles"),
@@ -154,6 +155,7 @@ pub const PAGES: &[(&str, &str, &str)] = &[
     page!("Building the model", "columns-beams"),
     page!("Building the model", "stairs-railings"),
     page!("Building the model", "elevators"),
+    page!("Building the model", "escalators"),
     page!("Building the model", "footings"),
     page!("Building the model", "parts"),
     page!("Building the model", "profiles"),
@@ -395,6 +397,7 @@ pub fn tool_page(t: Tool) -> &'static str {
         Tool::Roof => "roofs",
         Tool::Stair | Tool::Railing => "stairs-railings",
         Tool::Lift => "elevators",
+        Tool::Escalator => "escalators",
         Tool::Gutter
         | Tool::Soffit
         | Tool::RoofWindow
@@ -438,6 +441,7 @@ pub fn element_page(kind: &ElementKind) -> &'static str {
         ElementKind::Column(_) | ElementKind::Beam(_) => "columns-beams",
         ElementKind::Stair(_) | ElementKind::Railing(_) => "stairs-railings",
         ElementKind::Lift(_) => "elevators",
+        ElementKind::Escalator(_) => "escalators",
         ElementKind::Footing(_) => "footings",
         ElementKind::Part(p) if p.void => "parts#voids",
         ElementKind::Part(_) => "parts",

@@ -1032,6 +1032,33 @@ fn build_scene_unjoined(
                 }
                 continue;
             }
+            // each part in its look, a piece of its own in a section
+            ElementKind::Escalator(x) => {
+                for (part, mesh) in crate::escalator::parts(model, x) {
+                    let glass = part == crate::escalator::EscalatorPart::Glass;
+                    let rubber = part == crate::escalator::EscalatorPart::Handrail;
+                    out.push(SceneItem {
+                        id: e.id,
+                        mesh,
+                        color: part.color(),
+                        surface: match glass {
+                            true => GLASS_SURFACE,
+                            false if rubber => PLAIN_SURFACE,
+                            false => METAL_SURFACE,
+                        },
+                        ghost: false,
+                        layer: Some(LayerPart {
+                            index: usize::MAX,
+                            material: None,
+                            function: creabim_core::LayerFunction::Structure,
+                            core: false,
+                            priority: 0,
+                        }),
+                        finish: glass.then_some("Glass"),
+                    });
+                }
+                continue;
+            }
             // each part in its look; the shaft in the lift's own material
             ElementKind::Lift(l) => {
                 for (part, mesh) in crate::lift::parts(model, l) {

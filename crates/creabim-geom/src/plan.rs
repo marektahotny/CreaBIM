@@ -2625,8 +2625,16 @@ pub fn plan_view_with(
                         .collect();
                     // so does a lift
                     let lifts = creabim_core::lift::holes_through(model, f64::MIN, f64::MAX);
+                    // and an escalator, over its pit and in its opening
+                    let top = s.top(here);
+                    let climbs = creabim_core::escalator::holes_in(
+                        model,
+                        &s.outline(),
+                        top - s.thickness,
+                        top,
+                    );
                     for h in &holes {
-                        if pens.contains(&h) || lifts.contains(h) {
+                        if pens.contains(&h) || lifts.contains(h) || climbs.contains(h) {
                             continue;
                         }
                         if stair_arrives_in(model, here, h) {
@@ -2659,6 +2667,11 @@ pub fn plan_view_with(
             ElementKind::RoofWindow(w) if on_level => {
                 let z = model.level(level).map_or(0.0, |l| l.elevation) + cut_height;
                 items.extend(crate::roofwindow::plan_items(model, e, w, z));
+            }
+            // an escalator, on every storey it is seen from
+            ElementKind::Escalator(x) => {
+                let z = model.level(level).map_or(0.0, |l| l.elevation);
+                items.extend(crate::escalator::plan_items(model, e, x, z + cut_height, z));
             }
             // a lift, on every storey its shaft passes
             ElementKind::Lift(l) => {

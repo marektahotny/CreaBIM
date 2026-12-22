@@ -24,6 +24,7 @@ mod drawdims;
 mod drawfont;
 mod drawways;
 mod editmode;
+mod escalatorui;
 mod files;
 mod fillpreview;
 mod flashingui;

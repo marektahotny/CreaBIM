@@ -5858,6 +5858,7 @@ impl CreaBimApp {
                         | Tool::Beam
                         | Tool::Stair
                         | Tool::Lift
+                        | Tool::Escalator
                         | Tool::Railing
                         | Tool::Footing
                         | Tool::Gutter
@@ -13870,6 +13871,12 @@ crate::props::row(ui, "File names", |ui| {
                         label = l;
                     }
                 }
+                ElementKind::Escalator(x) => {
+                    let what = crate::escalatorui::fields(ui, self.doc.model(), x);
+                    if !what.is_empty() {
+                        label = what;
+                    }
+                }
                 ElementKind::Lift(l) => {
                     let what = crate::liftui::fields(ui, self.doc.model(), l);
                     if !what.is_empty() {
@@ -17056,6 +17063,7 @@ pub(crate) fn kind_word(k: &ElementKind) -> &'static str {
         ElementKind::Roof(_) => "roof",
         ElementKind::Stair(_) => "stair",
         ElementKind::Lift(_) => "elevator",
+        ElementKind::Escalator(_) => "escalator",
         ElementKind::Railing(_) => "railing",
         ElementKind::CropBox(_) => "crop box",
         ElementKind::Object(_) => "object",

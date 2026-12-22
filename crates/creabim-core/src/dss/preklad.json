@@ -529,6 +529,11 @@
    "nazov": "revízna šachta"
   },
   {
+   "kod": "GLE000",
+   "skupina": "K",
+   "nazov": "pohyblivé schody"
+  },
+  {
    "kod": "GMB001",
    "skupina": "K",
    "nazov": "výťah"
