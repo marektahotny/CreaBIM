@@ -726,6 +726,7 @@ impl<'a> Importer<'a> {
                     kind: ElementKind::Opening(Opening {
                         niche_depth: None,
                         head: None,
+                        garage: None,
                         host: wall.id,
                         kind: OpeningKind::Hole,
                         offset: offset.max(0.0),
@@ -1796,6 +1797,7 @@ impl<'a> Importer<'a> {
                     ElementKind::Opening(Opening {
                         niche_depth: None,
                         head: None,
+                        garage: None,
                         host: wid,
                         kind: OpeningKind::Hole,
                         offset: v.u0.max(0.0),
@@ -1945,6 +1947,7 @@ impl<'a> Importer<'a> {
             kind: ElementKind::Opening(Opening {
                 niche_depth: None,
                 head: None,
+                garage: None,
                 host: wall.id,
                 kind,
                 offset: offset.max(0.0),

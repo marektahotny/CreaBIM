@@ -5512,6 +5512,7 @@ fn section_tool(
                     ElementKind::Opening(Opening {
                         niche_depth: None,
                         head: None,
+                        garage: None,
                         host,
                         kind,
                         offset: 0.0,
@@ -5548,7 +5549,14 @@ fn section_tool(
             let ElementKind::Opening(op) = &mut e.kind else {
                 return Ok(());
             };
-            if let Some(k) = (state.members.head).filter(|_| kind != OpeningKind::Niche) {
+            if let Some(k) = state.members.garage.filter(|_| kind == OpeningKind::Door) {
+                op.garage = Some(creabim_core::garage::GarageDoor::new(k));
+                let [w, h, _] = state.members.garage_size;
+                (op.width, op.height) = (w, h);
+            }
+            if let Some(k) =
+                (state.members.head).filter(|_| kind != OpeningKind::Niche && !op.is_garage())
+            {
                 op.head = Some(creabim_core::headshape::Head::new(k));
             }
             if kind == OpeningKind::Niche {
@@ -11366,6 +11374,7 @@ fn place_opening(
     // the sizes in the bar (a type, when picked, sets its own)
     let m = &state.members;
     let (kind, [mut width, mut height, sill], name) = match tool {
+        Tool::Door if m.garage.is_some() => (OpeningKind::Door, m.garage_size, "Garage door"),
         Tool::Door => (OpeningKind::Door, m.door, "Door"),
         Tool::Opening => (OpeningKind::Hole, m.hole, "Penetration"),
         Tool::Niche => (OpeningKind::Niche, m.niche, "Niche"),
@@ -11373,14 +11382,17 @@ fn place_opening(
     };
     // a door's sizes in the bar are its leaf's: the opening follows
     // from them and the frame
-    let leaf = (kind == OpeningKind::Door).then_some(creabim_core::joinery::DoorSpec {
-        frame: creabim_core::joinery::DoorFrame::Lining,
-        leaf: creabim_core::joinery::DoorMaterial::Timber,
-        nom_width: width,
-        nom_height: height,
-        fire: None,
-        jamb: None,
-    });
+    let garage = m.garage.filter(|_| kind == OpeningKind::Door);
+    let leaf = (kind == OpeningKind::Door && garage.is_none()).then_some(
+        creabim_core::joinery::DoorSpec {
+            frame: creabim_core::joinery::DoorFrame::Lining,
+            leaf: creabim_core::joinery::DoorMaterial::Timber,
+            nom_width: width,
+            nom_height: height,
+            fire: None,
+            jamb: None,
+        },
+    );
     if let Some(d) = &leaf {
         (width, height) = d.opening();
     }
@@ -11391,6 +11403,7 @@ fn place_opening(
             ElementKind::Opening(Opening {
                 niche_depth: None,
                 head: None,
+                garage: None,
                 host,
                 kind,
                 offset: 0.0,
@@ -11422,8 +11435,14 @@ fn place_opening(
     // centred on the click, as wide as its type makes it
     let typed = e.of_type.is_some();
     if let ElementKind::Opening(o) = &mut e.kind {
+        if !typed {
+            o.door = leaf;
+            o.garage = garage.map(creabim_core::garage::GarageDoor::new);
+        }
         // as the bar says, else as its type has it
-        if let Some(k) = (state.members.head).filter(|_| kind != OpeningKind::Niche) {
+        if let Some(k) =
+            (state.members.head).filter(|_| kind != OpeningKind::Niche && !o.is_garage())
+        {
             o.head = Some(creabim_core::headshape::Head::new(k));
         }
         if kind == OpeningKind::Hole && state.members.hole_round {
@@ -11439,9 +11458,6 @@ fn place_opening(
             if let Some(t) = drawing_trade(doc.model(), state.in_view) {
                 o.penetration.get_or_insert_with(Default::default).trade = Some(t);
             }
-        }
-        if !typed {
-            o.door = leaf;
         }
         if kind == OpeningKind::Niche {
             o.niche_depth = Some(state.members.niche_depth);
@@ -13096,6 +13112,7 @@ mod tests {
                 ElementKind::Opening(creabim_core::Opening {
                     niche_depth: None,
                     head: None,
+                    garage: None,
                     host: wall,
                     kind: OpeningKind::Hole,
                     offset: off,
@@ -13182,6 +13199,43 @@ mod tests {
         let mut state = PlanState::default();
         crate::pickup::pick_up(&mut state, doc.model(), id).unwrap();
         assert_eq!(state.members.head, Some(HeadKind::Round));
+    }
+
+    #[test]
+    fn a_garage_door_is_placed_picked_up_and_turned_back() {
+        use creabim_core::garage::{self, GarageKind};
+        let m = creabim_core::sample::sample_house();
+        let wall = m
+            .iter()
+            .find_map(|e| match &e.kind {
+                ElementKind::Wall(w) if w.length() > 4.0 => Some(w.clone()),
+                _ => None,
+            })
+            .unwrap();
+        let mut doc = Document::from_model(m);
+        let mut state = PlanState::default();
+        state.members.garage = Some(GarageKind::Roller);
+        state.members.garage_size = [0.8, 2.0, 0.0];
+        // a head picked before is no matter to it
+        state.members.head = Some(creabim_core::headshape::HeadKind::Slanted);
+        let mut sel = Selection::default();
+        let at = wall.start + wall.direction() * (wall.length() / 2.0);
+        place_opening(&mut doc, wall.level, at, Tool::Door, &state, &mut sel).unwrap();
+        let id = sel.active.unwrap();
+        let ElementKind::Opening(o) = &doc.model().get(id).unwrap().kind else {
+            panic!("no opening");
+        };
+        assert!(o.is_garage() && o.door.is_none() && o.head.is_none());
+        assert_eq!((o.width, o.height), (0.8, 2.0));
+        let mut again = PlanState::default();
+        crate::pickup::pick_up(&mut again, doc.model(), id).unwrap();
+        assert_eq!(again.members.garage, Some(GarageKind::Roller));
+        assert_eq!(again.members.garage_size, [0.8, 2.0, 0.0]);
+        // an ordinary door again has a leaf again
+        let mut o = o.clone();
+        o.garage = None;
+        garage::settle(&mut o, true);
+        assert!(o.door.is_some() && !o.is_garage());
     }
 
     #[test]

@@ -42,6 +42,7 @@ pub mod floorfinish;
 pub mod footing;
 pub mod framing;
 pub mod freeform;
+pub mod garage;
 pub mod garden;
 pub mod graphics;
 pub mod grids;

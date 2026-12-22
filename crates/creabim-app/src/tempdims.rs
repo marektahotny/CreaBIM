@@ -2424,6 +2424,7 @@ mod tests {
                 ElementKind::Opening(creabim_core::Opening {
                     niche_depth: None,
                     head: None,
+                    garage: None,
                     host: wall,
                     kind: creabim_core::OpeningKind::Door,
                     offset,
@@ -2723,6 +2724,7 @@ mod core_tests {
             ElementKind::Opening(creabim_core::Opening {
                 niche_depth: None,
                 head: None,
+                garage: None,
                 host: hid,
                 kind: creabim_core::OpeningKind::Door,
                 offset: 1.0,

@@ -474,10 +474,92 @@ spec_struct! {
         /// A door as joinery: the opening's `width` and `height` left
         /// out are what its leaf and frame need.
         door: Option<Door>,
+        /// What makes a door a garage door; its `width` and `height` are
+        /// then its opening's.
+        garage: Option<Garage>,
         /// How it ends at the top. Left out: level.
         head: Option<Head>,
         /// A niche's depth into the wall. Left out: 0.15 m.
         depth: Option<f64>,
+    }
+}
+
+spec_struct! {
+    /// A garage door. The room it needs round its opening, left out, is its
+    /// kind's, indicative.
+    pub struct Garage {
+        kind: GarageKind,
+        /// The panels' face.
+        finish: GarageFinish = GarageFinish::Ribbed,
+        /// How many panels. Left out: by the door's size.
+        sections: Option<u32>,
+        /// How a sectional door's tracks run.
+        track: GarageTrack = GarageTrack::Standard,
+        /// How far a high-lift track rises over the opening first. Left
+        /// out: 0.6 m.
+        lift: Option<f64>,
+        /// The width of a sectional door's wicket door, a door for people
+        /// in it. Left out: none.
+        wicket: Option<f64>,
+        /// Where the wicket door stands, seen from inside.
+        wicket_side: WicketSide = WicketSide::Left,
+        /// The room over the opening.
+        headroom: Option<f64>,
+        /// The room into the garage, from the frame.
+        backroom: Option<f64>,
+        /// The room beside the opening.
+        sideroom: Option<f64>,
+        /// A roller's box outside, not in the garage.
+        box_outside: bool = false,
+        /// An up-and-over door running back whole on tracks, not a canopy.
+        retractable: bool = false,
+    }
+}
+
+spec_enum! {
+    /// How a garage door opens.
+    pub enum GarageKind {
+        /// Level panels running up and back under the ceiling.
+        Sectional = "sectional",
+        /// A curtain of slats rolling up into a box over the head.
+        Roller = "roller",
+        /// One panel tilting up.
+        UpAndOver = "up_and_over",
+        /// Upright panels running along the side wall on the left, seen
+        /// from inside.
+        SideLeft = "side_left",
+        /// The same on the right.
+        SideRight = "side_right",
+    }
+}
+
+spec_enum! {
+    /// The face of a garage door's panels.
+    pub enum GarageFinish {
+        Ribbed = "ribbed",
+        Flat = "flat",
+        Grooved = "grooved",
+        /// A row of windows in the top panel.
+        GlazedTop = "glazed_top",
+    }
+}
+
+spec_enum! {
+    /// The tracks of a sectional garage door.
+    pub enum GarageTrack {
+        Standard = "standard",
+        LowHeadroom = "low_headroom",
+        /// Up over the opening first, then back.
+        HighLift = "high_lift",
+    }
+}
+
+spec_enum! {
+    /// Where a wicket door stands in a garage door.
+    pub enum WicketSide {
+        Left = "left",
+        Centre = "centre",
+        Right = "right",
     }
 }
 

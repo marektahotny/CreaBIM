@@ -1223,6 +1223,7 @@ impl Builder {
                         kind: ElementKind::Opening(Opening {
                             niche_depth: None,
                             head: None,
+                            garage: None,
                             host: wall.id,
                             kind,
                             offset: offset.max(0.0),

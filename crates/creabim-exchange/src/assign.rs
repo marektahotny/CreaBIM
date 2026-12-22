@@ -206,6 +206,7 @@ pub fn fit(
             Ok(ElementKind::Opening(Opening {
                 niche_depth: None,
                 head: None,
+                garage: None,
                 host,
                 kind: if *kind == Assign::Door {
                     OpeningKind::Door

@@ -3196,6 +3196,7 @@ mod tests {
         let o = Opening {
             niche_depth: None,
             head: None,
+            garage: None,
             host: wall,
             kind: OpeningKind::Window,
             offset,

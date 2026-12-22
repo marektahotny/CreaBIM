@@ -457,7 +457,7 @@ pub(super) fn seat_fields(
     };
     let asm = creabim_core::assembly_of(model, he).map(|x| x.1);
     let t = crate::i18n::t;
-    if o.kind == OpeningKind::Door {
+    if o.kind == OpeningKind::Door && !o.is_garage() {
         ui.separator();
         ui.label(egui::RichText::new(t("Door leaf and frame")).strong());
         // what it is now, or what its opening would hold
@@ -656,6 +656,10 @@ pub(super) fn seat_fields(
         o.texts = (!texts.is_empty()).then_some(texts);
         label = "Joinery list texts";
     }
+    // a garage door has no fields to divide
+    if o.is_garage() {
+        return label;
+    }
     ui.separator();
     ui.label(egui::RichText::new(t("Division and opening")).strong());
     crate::props::row(ui, "Fields", |ui| ui.label(joinery::operation(o)));
@@ -716,6 +720,183 @@ pub(super) fn penetration_trade_field(
         p.trade = now;
     }
     changed
+}
+
+/// What kind of door it is: an ordinary one or a garage door (George
+/// 2026-12-22, after Lapin BIM).
+pub(super) fn door_kind_field(
+    ui: &mut egui::Ui,
+    g: &mut Option<creabim_core::garage::GarageDoor>,
+) -> &'static str {
+    use creabim_core::garage::{GarageDoor, GarageKind};
+    let t = crate::i18n::tr;
+    let now = g.map(|x| x.kind);
+    let says = |k: Option<GarageKind>| t(k.map_or("Ordinary door", GarageKind::label));
+    let mut label = "";
+    crate::props::row(ui, "Kind of door", |ui| {
+        egui::ComboBox::from_id_salt("door.kind")
+            .icon(crate::props::combo_icon)
+            .selected_text(says(now))
+            .width(ui.available_width())
+            .show_ui(ui, |ui| {
+                for k in std::iter::once(None).chain(GarageKind::ALL.map(Some)) {
+                    if ui.selectable_label(now == k, says(k)).clicked() && now != k {
+                        *g = match (k, *g) {
+                            (Some(kind), Some(old)) => Some(GarageDoor {
+                                kind,
+                                sections: None,
+                                ..old
+                            }),
+                            (k, _) => k.map(GarageDoor::new),
+                        };
+                        label = "Kind of door";
+                    }
+                }
+            });
+    });
+    label
+}
+
+/// A garage door's own settings, in an opening `w` by `h`.
+pub(super) fn garage_fields(
+    ui: &mut egui::Ui,
+    g: &mut creabim_core::garage::GarageDoor,
+    w: f64,
+    h: f64,
+) -> &'static str {
+    use creabim_core::garage::{self, GarageFinish, GarageKind, GarageTrack, Wicket, WicketSide};
+    let t = crate::i18n::tr;
+    let before = *g;
+    let sectional = g.kind == GarageKind::Sectional;
+    if g.kind != GarageKind::Roller {
+        crate::props::row(ui, "Panels' face", |ui| {
+            egui::ComboBox::from_id_salt("garage.finish")
+                .icon(crate::props::combo_icon)
+                .selected_text(t(g.finish.label()))
+                .width(ui.available_width())
+                .show_ui(ui, |ui| {
+                    for x in GarageFinish::ALL {
+                        ui.selectable_value(&mut g.finish, x, t(x.label()));
+                    }
+                });
+        });
+    }
+    if g.kind.has_sections() {
+        crate::props::row(ui, "Panels", |ui| {
+            let mut n = g.sections_in(w, h) as u32;
+            if crate::props::fill(ui, egui::DragValue::new(&mut n).range(2..=16)).changed() {
+                g.sections = Some(n);
+            }
+        });
+    }
+    if sectional {
+        crate::props::row(ui, "Door track", |ui| {
+            egui::ComboBox::from_id_salt("garage.track")
+                .icon(crate::props::combo_icon)
+                .selected_text(t(g.track.label()))
+                .width(ui.available_width())
+                .show_ui(ui, |ui| {
+                    for x in GarageTrack::ALL {
+                        ui.selectable_value(&mut g.track, x, t(x.label()));
+                    }
+                });
+        });
+        if g.track == GarageTrack::HighLift {
+            let mut v = g.lift.unwrap_or(garage::LIFT);
+            if crate::props::row(ui, "Extra lift", |ui| {
+                crate::props::fill(ui, crate::units::drag(&mut v).range(0.1..=6.0)).changed()
+            }) {
+                g.lift = Some(v);
+            }
+        }
+        let mut on = g.wicket.is_some();
+        if crate::props::switch(ui, &mut on, "Wicket door")
+            .on_hover_text(t("A door for people in the garage door"))
+            .changed()
+        {
+            g.wicket = on.then_some(Wicket {
+                width: 0.9,
+                side: WicketSide::Left,
+            });
+        }
+        if let Some(d) = &mut g.wicket {
+            crate::props::row(ui, "Wicket door width", |ui| {
+                crate::props::fill(ui, crate::units::drag(&mut d.width).range(0.6..=1.2))
+            });
+            crate::props::choice(
+                ui,
+                "Wicket door at",
+                &mut d.side,
+                &[
+                    (WicketSide::Left, "Left", "Seen from inside"),
+                    (WicketSide::Centre, "Centre", "Seen from inside"),
+                    (WicketSide::Right, "Right", "Seen from inside"),
+                ],
+            );
+        }
+    }
+    if g.kind == GarageKind::Roller {
+        crate::props::choice(
+            ui,
+            "Roll box",
+            &mut g.box_outside,
+            &[
+                (false, "Inside", "The box hangs in the garage"),
+                (true, "Outside", "The box hangs outside"),
+            ],
+        );
+    }
+    if g.kind == GarageKind::UpAndOver {
+        crate::props::choice(
+            ui,
+            "Mechanism",
+            &mut g.retractable,
+            &[
+                (
+                    false,
+                    "With canopy",
+                    "A part of the open door stays outside",
+                ),
+                (
+                    true,
+                    "Retractable",
+                    "The open door runs back whole on tracks",
+                ),
+            ],
+        );
+    }
+    // the room it needs: its kind's until the maker's is typed
+    let hint = "Worked out from the kind of door, for guidance; type the size from the maker's data sheet.";
+    let room = |ui: &mut egui::Ui, name: &str, own: &mut Option<f64>, now: f64, hi: f64| {
+        let mut v = now;
+        if crate::props::row(ui, name, |ui| {
+            crate::props::fill(ui, crate::units::drag(&mut v).range(0.0..=hi))
+                .on_hover_text(t(hint))
+                .changed()
+        }) {
+            *own = Some(v);
+        }
+    };
+    let (up, back, side) = (g.headroom_in(h), g.backroom_in(w, h), g.sideroom_in());
+    room(ui, "Room over the opening", &mut g.headroom, up, 4.0);
+    room(ui, "Room into the garage", &mut g.backroom, back, 15.0);
+    room(ui, "Room beside the opening", &mut g.sideroom, side, 2.0);
+    if g.headroom.is_some() || g.backroom.is_some() || g.sideroom.is_some() {
+        crate::props::row(ui, "", |ui| {
+            if ui
+                .button(t("Room by the kind of door"))
+                .on_hover_text(t("Take the typed sizes of the room off"))
+                .clicked()
+            {
+                (g.headroom, g.backroom, g.sideroom) = (None, None, None);
+            }
+        });
+    }
+    if *g != before {
+        "Garage door"
+    } else {
+        ""
+    }
 }
 
 /// How a door, a window or a hole ends at the top: its shape, how far it
@@ -798,12 +979,16 @@ pub(super) fn opening_fields(
         Some(ElementKind::Wall(w)) => w.clone(),
         _ => return label,
     };
-    if o.kind != OpeningKind::Niche && !o.is_round() {
+    if o.kind != OpeningKind::Niche && !o.is_round() && !o.is_garage() {
         let door = o.kind == OpeningKind::Door;
         let l = head_fields(ui, &mut o.head, door, o.width, o.height);
         if !l.is_empty() {
             label = l;
         }
+    }
+    if let Some(g) = o.garage.as_mut().filter(|_| o.kind == OpeningKind::Door) {
+        let l = garage_fields(ui, g, o.width, o.height);
+        return if l.is_empty() { label } else { l };
     }
     match o.kind {
         OpeningKind::Door => {

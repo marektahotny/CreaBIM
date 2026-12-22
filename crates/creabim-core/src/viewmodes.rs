@@ -501,6 +501,7 @@ mod tests {
                     }),
                     niche_depth: None,
                     head: None,
+                    garage: None,
                     material: None,
                     frame: Default::default(),
                     flip_hand: false,

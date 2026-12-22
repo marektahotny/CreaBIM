@@ -2175,6 +2175,9 @@ pub struct Opening {
     /// How a window, a door or a hole ends at the top; left out, level.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head: Option<crate::headshape::Head>,
+    /// What makes a door a garage door, its opening its nominal size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub garage: Option<crate::garage::GarageDoor>,
 }
 
 /// How a penetration (prestup) through a wall is drawn and marked.
@@ -2526,6 +2529,11 @@ impl Opening {
         matches!(self.kind, OpeningKind::Door | OpeningKind::Window)
     }
 
+    /// A garage door.
+    pub fn is_garage(&self) -> bool {
+        self.kind == OpeningKind::Door && self.garage.is_some()
+    }
+
     /// A niche.
     pub fn is_niche(&self) -> bool {
         self.kind == OpeningKind::Niche
@@ -2570,6 +2578,15 @@ impl Opening {
             return (-t, t);
         }
         let depth = depth.min(wall.thickness);
+        // a garage door hangs behind its opening: its frame's face in the
+        // wall's face on the garage's side
+        if self.is_garage() && self.setback.is_none() {
+            return if self.faces_left(wall) {
+                (t - depth, t)
+            } else {
+                (-t, depth - t)
+            };
+        }
         // a door left to itself stands in the middle of a partition (a
         // wall with no insulation)
         let partition = |a: &crate::assembly::Assembly| {

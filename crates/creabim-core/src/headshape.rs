@@ -337,7 +337,8 @@ impl Opening {
         let shaped = matches!(
             self.kind,
             crate::OpeningKind::Window | crate::OpeningKind::Door | crate::OpeningKind::Hole
-        ) && !self.is_round();
+        ) && !self.is_round()
+            && !self.is_garage();
         let h = self.head.filter(|_| shaped)?;
         // a door stands on the floor
         let kind = match h.kind {

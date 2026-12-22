@@ -23,6 +23,17 @@ Vyberte ich, potom:
 
 Tvar sleduje stena, rám, zasklenie, krídlo, ostenia, pohľady, výpis okien a dverí, plochy aj export IFC. Rovnaká voľba je v lište nástroja pred vložením otvoru, v type dverí a okien a v editore okna a dverí. Preklad nad otvorom zostáva rovný, nad jeho najvyšším bodom.
 
+## Garážové brány {#garage-doors}
+
+*Druh dverí* zmení dvere na garážovú bránu, v lište nástroja *Dvere* pred vložením alebo neskôr vo *Vlastnostiach*: sekčná, rolovacia, výklopná alebo bočná posuvná doľava či doprava. *Bežné dvere* ju zmenia späť. Nová brána má 2500 × 2125 mm; šírku a výšku môžete zadať ľubovoľne.
+
+- **Panely**: drážkované lamely, hladké, s V-drážkou alebo s okienkami v hornom paneli, a ich počet.
+- **Sekčná**: vedenie štandardné, pre nízke nadpražie alebo so zvýšeným zdvihom a *Integrované dvere* pre peších, s ich šírkou a polohou pri pohľade zvnútra.
+- **Rolovacia**: box vnútri alebo vonku. **Výklopná**: s presahom von alebo zásuvná pod strop.
+- **Priestor nad otvorom, do garáže, vedľa otvoru**: koľko miesta brána potrebuje. Hodnoty sú orientačné podľa druhu brány; prepíšte ich podľa podkladov výrobcu. Vedenie aj box sa podľa nich vymodelujú.
+
+Garáž je na strane, na ktorú je brána otočená: prevrátite ju `Medzerníkom`. Pôdorys kreslí zavretú bránu a tenkou čiarou s dvoma bodkami to, čo je nad rezom: vedenie a otvorenú bránu alebo box rolety. Pri bočnej posuvnej je šípka smeru posunu. Výpis dverí uvádza druh, povrch a potrebný priestor.
+
 ## Prevrátenie, ľavé/pravé a otváranie {#flip-hand-and-swing}
 
 Dvere majú **stranu závesov** (na ktorom ostení sú pánty) a **smer otvárania** (na ktorú stranu sa otvárajú). *Vlastnosti* uvádzajú napríklad *Zavesené vpravo, dnu*.

@@ -2068,6 +2068,10 @@ pub fn clear_passage(o: &Opening) -> Option<(f64, f64)> {
     if o.kind != OpeningKind::Door {
         return None;
     }
+    // a garage door is known by its opening
+    if o.is_garage() {
+        return Some((o.width, o.height));
+    }
     // a divided door: only the leaves that open, side by side with the
     // stile they meet at; a fixed part is no passage
     if let Some(node) = &o.division {

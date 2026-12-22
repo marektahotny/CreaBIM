@@ -142,7 +142,13 @@ pub fn settings_key(s: &PlanState) -> String {
             m.pipe.nominal_mm,
             m.pipe.slope_pct,
         ),
-        (m.beam_corner, m.beam_on_face, m.head),
+        (
+            m.beam_corner,
+            m.beam_on_face,
+            m.head,
+            m.garage,
+            m.garage_size,
+        ),
     );
     let parts = (
         (
@@ -222,7 +228,13 @@ pub fn pick_up(state: &mut PlanState, model: &Model, id: ElementId) -> Result<St
             let size = [o.width, o.height, o.sill];
             s.members.head = o.head.map(|h| h.kind);
             match o.kind {
-                creabim_core::OpeningKind::Door => s.members.door = size,
+                creabim_core::OpeningKind::Door => {
+                    s.members.garage = o.garage.map(|g| g.kind);
+                    match o.garage {
+                        Some(_) => s.members.garage_size = size,
+                        None => s.members.door = size,
+                    }
+                }
                 creabim_core::OpeningKind::Window => s.members.window = size,
                 creabim_core::OpeningKind::Hole => s.members.hole = size,
                 creabim_core::OpeningKind::Niche => {
