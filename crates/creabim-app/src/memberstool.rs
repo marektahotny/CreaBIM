@@ -1633,7 +1633,8 @@ pub fn properties(ui: &mut egui::Ui, model: &Model, kind: &mut ElementKind) -> &
     match kind {
         ElementKind::Column(c) => {
             if let Some(mut f) = c.framing.clone() {
-                let l = crate::app::framingui::properties(ui, &mut f, None);
+                let foot = creabim_core::baseplate::foot(model, c);
+                let l = crate::app::framingui::properties(ui, &mut f, None, Some(&foot));
                 if !l.is_empty() {
                     c.framing = Some(f);
                     creabim_core::framing::fit_column(c);
@@ -1749,7 +1750,7 @@ pub fn properties(ui: &mut egui::Ui, model: &Model, kind: &mut ElementKind) -> &
                     0.0
                 };
                 let was = angle;
-                let l = crate::app::framingui::properties(ui, &mut f, Some(&mut angle));
+                let l = crate::app::framingui::properties(ui, &mut f, Some(&mut angle), None);
                 if !l.is_empty() {
                     if (angle - was).abs() > 1e-9 {
                         b.rise[1] = b.rise[0] + run * angle.to_radians().tan();

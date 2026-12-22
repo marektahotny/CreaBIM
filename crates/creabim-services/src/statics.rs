@@ -2021,6 +2021,10 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
         let ElementKind::Slab(sl) = &e.kind else {
             continue;
         };
+        // a column's steel base plate carries no floor
+        if creabim_core::baseplate::is_base_plate(model, sl) {
+            continue;
+        }
         if matches!(
             sl.kind,
             Some(creabim_core::SlabKind::Foundation | creabim_core::SlabKind::Base)

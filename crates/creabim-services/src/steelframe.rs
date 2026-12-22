@@ -179,6 +179,8 @@ pub struct Bar {
     pub carries: bool,
     /// A column's base plate and anchors (its foot).
     pub base: Option<creabim_core::baseplate::BasePlate>,
+    /// What to know of a plate drawn under it (Slovak).
+    pub base_notes: Vec<String>,
 }
 
 impl Bar {
@@ -560,6 +562,16 @@ fn drawn(model: &Model, out: &mut SteelFrame) {
                 format!("{mark}/{}", n + 1)
             }
         };
+        // its base plate, set or drawn under it as a steel slab
+        let foot = match &e.kind {
+            ElementKind::Column(c) => creabim_core::baseplate::foot(model, c),
+            _ => Default::default(),
+        };
+        let base_notes = crate::basecheck::foot_notes(&foot);
+        if foot.plate.is_none() {
+            out.notes
+                .extend(base_notes.iter().map(|n| format!("Stĺp {mark}: {n}")));
+        }
         out.bars.push(Bar {
             id: e.id,
             mark,
@@ -573,11 +585,8 @@ fn drawn(model: &Model, out: &mut SteelFrame) {
             elems: vec![],
             at: vec![],
             carries: false,
-            base: if f.role == Role::SteelColumn {
-                f.base.clone()
-            } else {
-                None
-            },
+            base: foot.plate,
+            base_notes,
         });
     }
 }
@@ -2223,20 +2232,15 @@ fn calc_pass(
     .chain(crate::openwind::TABLES)
     .chain(crate::steelcheck::TABLES)
     .chain(crate::jointcheck::TABLES)
-    .chain(
-        if model
-            .iter()
-            .any(|e| framing::of(e).is_some_and(|f| f.base.is_some()))
-        {
-            vec![
-                crate::basecheck::T_CLASS,
-                statics::T_CONCRETE,
-                statics::T_CONCRETE_GAMMA,
-            ]
-        } else {
-            vec![]
-        },
-    ) {
+    .chain(if out.bars.iter().any(|b| b.base.is_some()) {
+        vec![
+            crate::basecheck::T_CLASS,
+            statics::T_CONCRETE,
+            statics::T_CONCRETE_GAMMA,
+        ]
+    } else {
+        vec![]
+    }) {
         if let Some(t) = tables.iter().find(|t| t.id == id) {
             if !t.edition.trim().is_empty() {
                 out.sources
@@ -2266,7 +2270,8 @@ fn calc_pass(
     for bi in 0..out.bars.len() {
         let b = &out.bars[bi];
         let Some(p) = &b.base else { continue };
-        let c = crate::basecheck::prepare(p, &b.section, &b.grade, b.length(), tables, e);
+        let mut c = crate::basecheck::prepare(p, &b.section, &b.grade, b.length(), tables, e);
+        c.notes.splice(0..0, b.base_notes.iter().cloned());
         if !c.missing.is_empty() {
             out.waits.push(format!(
                 "pätka {} podľa STN EN 1993-1-8 – v tabuľkách chýba: {}",
@@ -4040,7 +4045,10 @@ mod tests {
             assert!(!c.lines.is_empty());
         }
         // a thin plate: semi-rigid, a spring in the frame
-        let thin = BasePlate { t: 6.0, ..plate };
+        let thin = BasePlate {
+            t: 6.0,
+            ..plate.clone()
+        };
         let r2 = calc(&on_plates(thin), &ss, &s, &t);
         assert!(r2.error.is_none(), "{:?}", r2.error);
         assert!(r2
@@ -4053,6 +4061,45 @@ mod tests {
             .all(|(_, sp)| sp[0].is_some_and(|v| v > 0.0)));
         // softer feet: the roof's tops sway more under the same loads
         assert!(r2.base_passes >= 1);
+        // the same plates drawn as slabs of steel (George 2026-12-22): the
+        // same check, saying whence the plate is
+        let steel = creabim_core::Element::new(
+            "Oceľ S235",
+            ElementKind::Material(creabim_core::Material {
+                category: "steel".into(),
+                ..Default::default()
+            }),
+        );
+        let mut els: Vec<creabim_core::Element> = m.iter().cloned().collect();
+        let mut slabs = vec![];
+        for e in els.iter_mut() {
+            let ElementKind::Column(c) = &mut e.kind else {
+                continue;
+            };
+            if let Some(f) = c.framing.as_mut() {
+                f.ends[0] = EndFix::Base;
+            }
+            let v = DVec2::from_angle(c.rotation.to_radians());
+            let (b, l) = (v * plate.b / 2000.0, v.perp() * plate.l / 2000.0);
+            let p = c.position;
+            let mut s = creabim_core::Slab::new(
+                c.level,
+                vec![p - b - l, p + b - l, p + b + l, p - b + l],
+                plate.t / 1000.0,
+            );
+            s.top_offset = c.base_offset;
+            s.material = Some(steel.id);
+            slabs.push(creabim_core::Element::new("Plech", ElementKind::Slab(s)));
+        }
+        els.push(steel);
+        els.extend(slabs);
+        let d = calc(&Model::from_elements(els).unwrap(), &ss, &s, &t);
+        assert!(d.error.is_none(), "{:?}", d.error);
+        assert_eq!(d.bases.len(), r.bases.len());
+        for (a, b) in d.bases.iter().zip(&r.bases) {
+            assert_eq!((&a.1.lines, a.1.util), (&b.1.lines, b.1.util));
+            assert!(a.1.notes[0].contains("z nakresleného plechu „Plech“"));
+        }
     }
 
     /// The roof's imposed load of category H (made-up qk, not the

@@ -416,7 +416,13 @@ pub(super) fn type_fields(ui: &mut egui::Ui, model: &Model, t: &mut ElementType)
                     )));
                 }
                 None => {
-                    if len_field(ui, "Thickness", &mut s.thickness, 0.02, 3.0) {
+                    if len_field(
+                        ui,
+                        "Thickness",
+                        &mut s.thickness,
+                        creabim_core::slab::MIN_THICKNESS,
+                        3.0,
+                    ) {
                         label = "Type thickness";
                     }
                     if material_pick(ui, model, "slab", &mut s.material) {

@@ -10,6 +10,9 @@ use std::collections::HashSet;
 
 const TOL: f64 = 1e-6;
 
+/// The thinnest slab, m: a steel plate is one too (George 2026-12-22).
+pub const MIN_THICKNESS: f64 = 0.003;
+
 /// The outline, counter-clockwise, of the smallest space around `p` that
 /// the centre lines of the walls on `level` close off; `None` when `p` is
 /// not enclosed. Walls that stop at another wall's face (short of its centre
@@ -1143,7 +1146,8 @@ pub fn kind_of(model: &Model, slab: &Slab) -> crate::SlabKind {
         crate::ElementKind::Slab(o) if !std::ptr::eq(o, slab) && top(o) < bottom + 1e-3 => {
             let (a, b) = bbox(o);
             let over = hi.min(b) - lo.max(a);
-            over.x > 0.05 && over.y > 0.05
+            // a column's steel base plate is no slab to lie on
+            over.x > 0.05 && over.y > 0.05 && !crate::baseplate::is_base_plate(model, o)
         }
         _ => false,
     });

@@ -450,6 +450,11 @@ pub struct Framing {
     /// A steel column's base plate and anchor bolts (George 2026-12-21).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<crate::baseplate::BasePlate>,
+    /// A steel plate drawn under the column's foot (a slab of steel) is
+    /// not its base plate, though it looks like one: switched off by hand
+    /// (see [`crate::baseplate::foot`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_plate: bool,
 }
 
 fn no_hangers(h: &[Option<crate::hanger::HangerSpec>; 2]) -> bool {
@@ -485,6 +490,7 @@ impl Framing {
             truss: (role == Role::Truss).then(crate::truss::Truss::default),
             hangers: [None, None],
             base: None,
+            no_plate: false,
         }
     }
 }

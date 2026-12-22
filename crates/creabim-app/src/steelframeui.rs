@@ -1596,7 +1596,7 @@ fn plates_part(ui: &mut egui::Ui, r: &SteelFrame, pick: &mut Option<Vec<ElementI
     if r.bases.is_empty() {
         ui.add(
             egui::Label::new(
-                egui::RichText::new(t("No column has a base plate. Set it in the column's Properties (Base plate, Start support: By base plate): the program then decides whether the foot is rigid, semi-rigid (a spring) or pinned and checks the plate, the anchors and the concrete under it.")).weak(),
+                egui::RichText::new(t("No column has a base plate. Draw a steel plate under the foot (a slab of steel) or set it in the column's Properties (Base plate, Foot support: By base plate): the program then decides whether the foot is rigid, semi-rigid (a spring) or pinned and checks the plate, the anchors and the concrete under it.")).weak(),
             )
             .wrap(),
         );
@@ -1893,6 +1893,51 @@ mod tests {
                 tx = tx.replace(e, after);
             }
             tx.apply(&mut m).unwrap();
+        }
+        // CREABIM_STEEL_DRAWN=L,B,T[,off]: that plate drawn as a slab of
+        // steel under every column, `off` mm off its middle along L
+        // (George 2026-12-22)
+        if let Ok(v) = std::env::var("CREABIM_STEEL_DRAWN") {
+            use creabim_core::{Element, ElementKind, Slab};
+            let n: Vec<f64> = v
+                .split(',')
+                .filter_map(|x| x.trim().parse::<f64>().ok())
+                .map(|x| x / 1000.0)
+                .collect();
+            let steel = Element::new(
+                "Oceľ S235",
+                creabim_core::library::LIBRARY
+                    .iter()
+                    .find(|e| e.name == "Steel, S235")
+                    .map(|e| ElementKind::Material(e.material()))
+                    .unwrap(),
+            );
+            let mut tx = creabim_core::Transaction::new("drawn plates");
+            for (k, e) in m
+                .iter()
+                .filter(|e| matches!(e.kind, ElementKind::Column(_)))
+                .enumerate()
+            {
+                let ElementKind::Column(c) = &e.kind else {
+                    continue;
+                };
+                let across = glam::DVec2::from_angle(c.rotation.to_radians());
+                let along = across.perp();
+                let (l, b) = (along * n[0] / 2.0, across * n[1] / 2.0);
+                let p = c.position + along * n.get(3).copied().unwrap_or(0.0);
+                let mut s = Slab::new(
+                    c.level,
+                    vec![p - b - l, p + b - l, p + b + l, p - b + l],
+                    n[2],
+                );
+                s.top_offset = c.base_offset;
+                s.material = Some(steel.id);
+                tx = tx.insert(Element::new(
+                    format!("Plech {}", k + 1),
+                    ElementKind::Slab(s),
+                ));
+            }
+            tx.insert(steel).apply(&mut m).unwrap();
         }
         let mut tables = vec![];
         for p in std::env::var("CREABIM_STEEL_TSV")
