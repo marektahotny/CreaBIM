@@ -45,6 +45,8 @@ pub enum Param {
     /// A door's leaf and frame, its threshold, and a door's or window's
     /// division into fields.
     Joinery,
+    /// How a door or a window ends at the top.
+    Head,
     Profile,
     Depth,
     /// A pad footing's side along its own y axis.
@@ -64,6 +66,7 @@ impl Param {
             Param::Sill => "Sill",
             Param::Frame => "Frame and panes",
             Param::Joinery => "Leaf, frame and division",
+            Param::Head => "Head shape",
             Param::Profile => "Profile",
             Param::Depth => "Depth",
             Param::Length => "Length",
@@ -181,6 +184,7 @@ impl TypeCategory {
                 Param::Sill,
                 Param::Frame,
                 Param::Joinery,
+                Param::Head,
                 Param::Material,
             ],
             TypeCategory::Slab | TypeCategory::Roof => {
@@ -242,6 +246,9 @@ pub struct OpeningType {
     pub division: Option<crate::joinery::FrameNode>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub threshold: bool,
+    /// How they end at the top; left out, level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<crate::headshape::Head>,
     /// Uw, g, τv and Rw from the maker's data sheet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub performance: Option<crate::joinery::Performance>,
@@ -540,6 +547,7 @@ pub fn from_instance(e: &Element) -> Option<TypeParams> {
                 door: o.door.clone(),
                 division: o.division.clone(),
                 threshold: o.threshold,
+                head: o.head,
                 performance: o.performance.clone(),
             };
             match o.kind {
@@ -613,6 +621,7 @@ pub fn differences(params: &TypeParams, kind: &ElementKind) -> Vec<Param> {
                     || t.threshold != o.threshold
                     || t.performance != o.performance,
             );
+            flag(Param::Head, t.head != o.head);
             flag(Param::Material, t.material != o.material);
         }
         (TypeParams::Slab(t), ElementKind::Slab(s)) => {
@@ -704,6 +713,9 @@ pub fn apply(model: &Model, params: &TypeParams, e: &mut Element, keep: &[Param]
                 o.division = t.division.clone();
                 o.threshold = t.threshold;
                 o.performance = t.performance.clone();
+            }
+            if set(Param::Head) {
+                o.head = t.head;
             }
             if set(Param::Material) {
                 o.material = t.material;
@@ -1085,6 +1097,7 @@ fn opening(width: f64, height: f64, sill: f64, across: u32, up: u32) -> OpeningT
         door: None,
         division: None,
         threshold: false,
+        head: None,
         // a window as its maker's data sheet gives one; a door's depends on
         // where it leads, so it is left to be picked
         performance: if sill > 0.0 {
@@ -1378,6 +1391,44 @@ mod tests {
             assert!(first_of(doc.model(), c, false).is_some(), "{c:?}");
         }
         assert!(first_of(doc.model(), TypeCategory::Wall, true).is_some());
+    }
+
+    #[test]
+    fn a_type_gives_its_windows_their_head() {
+        use crate::headshape::{Head, HeadKind};
+        let (mut doc, ids) = house();
+        let windows = ids_of(
+            &doc,
+            |k| matches!(k, ElementKind::Opening(o) if o.kind == OpeningKind::Window),
+        );
+        let (tx, _) = assign(doc.model(), &windows, Some(ids[9]));
+        doc.commit(tx).unwrap();
+        let head = |doc: &Document, id| match &doc.model().get(id).unwrap().kind {
+            ElementKind::Opening(o) => o.head,
+            _ => None,
+        };
+        // one is made pointed by hand and stays so
+        let own = Some(Head::new(HeadKind::Pointed));
+        doc.edit(windows[0], "Head shape", |e| {
+            if let ElementKind::Opening(o) = &mut e.kind {
+                o.head = own;
+            }
+        })
+        .unwrap();
+        let r = doc.model().get(windows[0]).unwrap().of_type.clone();
+        assert_eq!(r.unwrap().overrides, vec![Param::Head]);
+        let ElementKind::ElementType(t) = &doc.model().get(ids[9]).unwrap().kind else {
+            unreachable!()
+        };
+        let mut t = t.clone();
+        let round = Some(Head::new(HeadKind::Round));
+        if let TypeParams::Window(w) = &mut t.params {
+            w.head = round;
+        }
+        let tx = edit(doc.model(), ids[9], t, "Type head").unwrap();
+        doc.commit(tx).unwrap();
+        assert_eq!(head(&doc, windows[0]), own);
+        assert!(windows[1..].iter().all(|w| head(&doc, *w) == round));
     }
 
     #[test]

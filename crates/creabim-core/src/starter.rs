@@ -136,6 +136,7 @@ fn wall(level: ElementId, a: DVec2, b: DVec2, height: f64, top: Option<ElementId
 fn opening(host: ElementId, kind: OpeningKind, offset: f64, width: f64) -> Opening {
     Opening {
         niche_depth: None,
+        head: None,
         host,
         kind,
         offset,
@@ -393,6 +394,7 @@ fn materials_and_types(b: &mut Builder) {
             door: None,
             division: None,
             threshold: false,
+            head: None,
             performance: crate::joinery::default_window_performance(),
         })
     };
@@ -409,6 +411,7 @@ fn materials_and_types(b: &mut Builder) {
             door: None,
             division: None,
             threshold: false,
+            head: None,
             performance: crate::joinery::preset(maker),
         })
     };

@@ -500,6 +500,7 @@ mod tests {
                         ..Default::default()
                     }),
                     niche_depth: None,
+                    head: None,
                     material: None,
                     frame: Default::default(),
                     flip_hand: false,

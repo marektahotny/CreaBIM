@@ -8774,6 +8774,7 @@ impl CreaBimApp {
                             k.starts_with("place.")
                                 || k.starts_with("stair.")
                                 || k == "type.tool"
+                                || k == "opening.head"
                                 || k == "footing.material"
                         }))
             })

@@ -1858,6 +1858,7 @@ mod tests {
             "Window",
             ElementKind::Opening(crate::Opening {
                 niche_depth: None,
+                head: None,
                 host: walls[0],
                 kind: crate::OpeningKind::Window,
                 offset: 2.0,

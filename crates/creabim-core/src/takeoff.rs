@@ -273,7 +273,7 @@ fn measured(
                 .dependents(e.id)
                 .into_iter()
                 .filter_map(|d| match &model.get(d)?.kind {
-                    ElementKind::Opening(o) if !o.is_niche() => Some(o.width * o.height),
+                    ElementKind::Opening(o) if !o.is_niche() => Some(o.area()),
                     _ => None,
                 })
                 .sum();
@@ -473,7 +473,7 @@ fn measured(
                 },
                 host.level,
                 Quantity {
-                    area: o.width * o.height,
+                    area: o.area(),
                     volume: 0.0,
                     length: 0.0,
                     count: 1,
@@ -686,7 +686,7 @@ pub fn lines(model: &Model) -> Vec<Line> {
                 thickness,
                 quantity: whole,
                 perimeter: match &e.kind {
-                    ElementKind::Opening(o) => 2.0 * (o.width + o.height),
+                    ElementKind::Opening(o) => o.perimeter(),
                     ElementKind::RoofWindow(w) => 2.0 * (w.width + w.length),
                     _ => 0.0,
                 },

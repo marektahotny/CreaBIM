@@ -255,7 +255,7 @@ pub fn openings(model: &Model, e: &Element) -> (f64, f64) {
             if o.is_niche() {
                 niches += o.width * o.height * o.niche_depth_in(w);
             } else {
-                area += o.width * o.height;
+                area += o.area();
             }
         }
     }

@@ -28,7 +28,45 @@ impl Cut {
     }
 }
 
-/// Build a closed solid for a straight wall with rectangular openings.
+/// An opening whose head is not level: its cut and its top and bottom
+/// edges along the wall, `u` along it, `v` up from its base.
+struct Shaped {
+    cut: Cut,
+    shape: creabim_core::headshape::Profile,
+    offset: f64,
+    sill: f64,
+}
+
+impl Shaped {
+    /// The hole's bottom and top at `u`.
+    fn at(&self, u: f64) -> (f64, f64) {
+        let x = u - self.offset;
+        let v = |y: f64| (self.sill + y).clamp(self.cut.v0, self.cut.v1);
+        (v(self.shape.bottom_at(x)), v(self.shape.top_at(x)))
+    }
+
+    fn edges(&self) -> impl Iterator<Item = (DVec2, DVec2)> + '_ {
+        [&self.shape.top, &self.shape.bottom]
+            .into_iter()
+            .flat_map(|l| l.windows(2).map(|w| (w[0], w[1])))
+            .map(|(a, b)| {
+                let o = DVec2::new(self.offset, self.sill);
+                (a + o, b + o)
+            })
+    }
+}
+
+/// What is left of a grid cell: all of it, nothing, or what a shaped
+/// opening's edges leave below (its hole's bottom at the cell's two sides)
+/// and above (its top).
+#[derive(Clone, Copy, PartialEq)]
+enum Cell {
+    Solid,
+    Void,
+    Part([f64; 2], [f64; 2]),
+}
+
+/// Build a closed solid for a straight wall with openings.
 ///
 /// The wall face is split into a grid at every opening edge; each grid cell is
 /// either solid or void. Solid cells get front and back faces, and every
@@ -110,7 +148,7 @@ pub fn wall_layer_mesh_v(
     }
     let cuts: Vec<Cut> = openings
         .iter()
-        .filter(|o| !o.is_niche())
+        .filter(|o| !o.is_niche() && o.profile().is_none())
         .filter_map(|o| {
             let c = Cut::of(o, wall)?;
             Some(if crate::opening::cuts_round(o, wall) {
@@ -128,19 +166,46 @@ pub fn wall_layer_mesh_v(
         .chain(whole)
         .collect();
 
+    let shaped: Vec<Shaped> = openings
+        .iter()
+        .filter_map(|o| {
+            Some(Shaped {
+                cut: Cut::of(o, wall)?,
+                shape: o.profile_on(wall)?,
+                offset: o.offset,
+                sill: o.sill,
+            })
+        })
+        .collect();
+
     let mut us = vec![0.0, len];
     // a curved wall bends at even steps round its arc (MU40), clear of the
     // reveals of its openings, which are parallel to one another
     let edges: Vec<(f64, f64)> = cuts
         .iter()
         .chain(niches.iter().map(|n| &n.0))
+        .chain(shaped.iter().map(|s| &s.cut))
         .map(|c| (c.u0, c.u1))
         .collect();
     us.extend(ends.bends(wall, &edges));
     let mut vs = vec![0.0, h];
-    for c in cuts.iter().chain(niches.iter().map(|n| &n.0)) {
+    for c in cuts
+        .iter()
+        .chain(niches.iter().map(|n| &n.0))
+        .chain(shaped.iter().map(|s| &s.cut))
+    {
         us.extend([c.u0, c.u1]);
         vs.extend([c.v0, c.v1]);
+    }
+    for s in &shaped {
+        // where the head starts, and its corners
+        let sides = [s.at(s.cut.u0).1, s.at(s.cut.u1).1];
+        vs.push(sides[0].min(sides[1]));
+        us.extend(
+            s.edges()
+                .map(|(a, _)| a.x)
+                .filter(|u| *u > s.cut.u0 && *u < s.cut.u1),
+        );
     }
     for g in &ends.gaps {
         us.extend([g.lo_mid(), g.hi_mid()]);
@@ -160,12 +225,25 @@ pub fn wall_layer_mesh_v(
         xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
         xs.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
     };
-    sort(&mut us);
     sort(&mut vs);
     sort(&mut ws);
+    for s in &shaped {
+        // and where it crosses the grid's level lines, so a cell is cut
+        // through its two sides and never through its top or bottom
+        for (a, b) in s.edges() {
+            for v in &vs {
+                let t = (v - a.y) / (b.y - a.y);
+                let u = a.x + (b.x - a.x) * t;
+                if t > 0.0 && t < 1.0 && u > s.cut.u0 && u < s.cut.u1 {
+                    us.push(u);
+                }
+            }
+        }
+    }
+    sort(&mut us);
 
     let (ni, nj, nk) = (us.len() - 1, vs.len() - 1, ws.len() - 1);
-    let solid = |i: isize, j: isize, k: isize| -> bool {
+    let whole_cell = |i: isize, j: isize, k: isize| -> bool {
         if i < 0 || j < 0 || k < 0 || i as usize >= ni || j as usize >= nj || k as usize >= nk {
             return false;
         }
@@ -177,6 +255,57 @@ pub fn wall_layer_mesh_v(
             && !niches
                 .iter()
                 .any(|(c, a, b)| c.contains(u, v) && w > *a && w < *b)
+    };
+    let cell = |i: isize, j: isize, k: isize| -> Cell {
+        if !whole_cell(i, j, k) {
+            return Cell::Void;
+        }
+        let (i, j) = (i as usize, j as usize);
+        let (ua, ub, va, vb) = (us[i], us[i + 1], vs[j], vs[j + 1]);
+        let Some(s) = shaped
+            .iter()
+            .find(|s| s.cut.contains((ua + ub) / 2.0, (va + vb) / 2.0))
+        else {
+            return Cell::Solid;
+        };
+        // a hair off a grid line is on it
+        let on = |v: f64| {
+            if v < va + 1e-7 {
+                va
+            } else if v > vb - 1e-7 {
+                vb
+            } else {
+                v
+            }
+        };
+        let (a, b) = (s.at(ua), s.at(ub));
+        let (lo, hi) = ([on(a.0), on(b.0)], [on(a.1), on(b.1)]);
+        if lo == [va; 2] && hi == [vb; 2] {
+            Cell::Void
+        } else if lo == [vb; 2] || hi == [va; 2] {
+            Cell::Solid
+        } else {
+            Cell::Part(lo, hi)
+        }
+    };
+    // the hole in a cell's side: at its near end (0) or its far one (1)
+    let hole = |c: Cell, j: isize, end: usize| -> (f64, f64) {
+        match c {
+            Cell::Solid => (0.0, 0.0),
+            Cell::Void => (vs[j as usize], vs[j as usize + 1]),
+            Cell::Part(lo, hi) => (lo[end], hi[end]),
+        }
+    };
+    // does a cell's solid reach its top, its bottom?
+    let to_top = |c: Cell, j: isize| match c {
+        Cell::Solid => true,
+        Cell::Void => false,
+        Cell::Part(_, hi) => hi != [vs[j as usize + 1]; 2],
+    };
+    let to_bottom = |c: Cell, j: isize| match c {
+        Cell::Solid => true,
+        Cell::Void => false,
+        Cell::Part(lo, _) => lo != [vs[j as usize]; 2],
     };
 
     let d = wall.direction();
@@ -194,7 +323,18 @@ pub fn wall_layer_mesh_v(
         // the end grid lines and gap sides follow the joins; a curved
         // wall is laid round its arc
         if wall.is_arc() {
-            ends.lay(wall, u, w, core, ext, &edges)
+            // over a shaped head in one, square to the opening as its reveals
+            let over = shaped.iter().map(|s| s.cut).find(|c| {
+                u > c.u0 + 1e-9
+                    && u < c.u1 - 1e-9
+                    && !edges
+                        .iter()
+                        .any(|e| (u - e.0).abs() < 1e-9 || (u - e.1).abs() < 1e-9)
+            });
+            match over {
+                Some(c) => wall.beside_opening(c.u0, c.u1, u - (c.u0 + c.u1) / 2.0, w),
+                None => ends.lay(wall, u, w, core, ext, &edges),
+            }
         } else {
             let u = ends.place_layer(wall, u, end_w, core, ext);
             wall.start + d * u + n2 * w
@@ -276,7 +416,8 @@ pub fn wall_layer_mesh_v(
     for i in 0..ni as isize {
         for j in 0..nj as isize {
             for k in 0..nk as isize {
-                if !solid(i, j, k) {
+                let here = cell(i, j, k);
+                if here == Cell::Void {
                     continue;
                 }
                 let (ua, ub) = (us[i as usize], us[i as usize + 1]);
@@ -289,33 +430,69 @@ pub fn wall_layer_mesh_v(
                 } else {
                     (along, across)
                 };
-                if !solid(i, j, k + 1) {
-                    let q = [p(ua, va, hi), p(ub, va, hi), p(ub, vb, hi), p(ua, vb, hi)];
-                    m.add_quad(q, faced(&q, across));
+                // its faces: whole, or what a shaped opening leaves of it
+                let fronts: Vec<[(f64, f64); 4]> = match here {
+                    Cell::Part(lo, hi) => [([va; 2], lo), (hi, [vb; 2])]
+                        .into_iter()
+                        .filter(|(a, b)| a != b)
+                        .map(|(a, b)| [(ua, a[0]), (ub, a[1]), (ub, b[1]), (ua, b[0])])
+                        .collect(),
+                    _ => vec![[(ua, va), (ub, va), (ub, vb), (ua, vb)]],
+                };
+                for (next, w, n) in [(k + 1, hi, across), (k - 1, lo, -across)] {
+                    if cell(i, j, next) != Cell::Void {
+                        continue;
+                    }
+                    for f in &fronts {
+                        let q = f.map(|(u, v)| p(u, v, w));
+                        face(&mut m, q, faced(&q, n));
+                    }
                 }
-                if !solid(i, j, k - 1) {
-                    let q = [p(ua, va, lo), p(ub, va, lo), p(ub, vb, lo), p(ua, vb, lo)];
-                    m.add_quad(q, faced(&q, -across));
+                for (next, u, end, out) in [(i - 1, ua, 0, -along), (i + 1, ub, 1, along)] {
+                    // where this side is solid and the next one is not
+                    let (a, b) = hole(cell(next, j, k), j, 1 - end);
+                    let (c, d) = hole(here, j, end);
+                    let pieces = if d - c < 1e-9 {
+                        [(a, b), (0.0, 0.0)]
+                    } else {
+                        [(a, b.min(c)), (a.max(d), b)]
+                    };
+                    for (v0, v1) in pieces.into_iter().filter(|(a, b)| b - a > 1e-9) {
+                        m.add_quad(
+                            [p(u, v0, lo), p(u, v0, hi), p(u, v1, hi), p(u, v1, lo)],
+                            end_normal(p(u, v0, lo), p(u, v0, hi), out),
+                        );
+                    }
                 }
-                if !solid(i - 1, j, k) {
-                    m.add_quad(
-                        [p(ua, va, lo), p(ua, va, hi), p(ua, vb, hi), p(ua, vb, lo)],
-                        end_normal(p(ua, va, lo), p(ua, va, hi), -along),
-                    );
+                if let Cell::Part(below, above) = here {
+                    // the opening's own edge: its bottom facing up, its
+                    // head facing down
+                    for (e, up, there) in [
+                        (below, 1.0, below != [va; 2]),
+                        (above, -1.0, above != [vb; 2]),
+                    ] {
+                        if there {
+                            let n = DVec3::Z * (ub - ua) - along * (e[1] - e[0]);
+                            m.add_quad(
+                                [
+                                    p(ua, e[0], lo),
+                                    p(ub, e[1], lo),
+                                    p(ub, e[1], hi),
+                                    p(ua, e[0], hi),
+                                ],
+                                n * up,
+                            );
+                        }
+                    }
                 }
-                if !solid(i + 1, j, k) {
-                    m.add_quad(
-                        [p(ub, va, lo), p(ub, va, hi), p(ub, vb, hi), p(ub, vb, lo)],
-                        end_normal(p(ub, va, lo), p(ub, va, hi), along),
-                    );
-                }
-                if !solid(i, j - 1, k) {
+                if to_bottom(here, j) && (j == 0 || !to_top(cell(i, j - 1, k), j - 1)) {
                     m.add_quad(
                         [p(ua, va, lo), p(ub, va, lo), p(ub, va, hi), p(ua, va, hi)],
                         -DVec3::Z,
                     );
                 }
-                if !solid(i, j + 1, k) {
+                if to_top(here, j) && (j + 1 == nj as isize || !to_bottom(cell(i, j + 1, k), j + 1))
+                {
                     let q = [p(ua, vb, lo), p(ub, vb, lo), p(ub, vb, hi), p(ua, vb, hi)];
                     // an attached top slopes: shade it as it lies
                     let n = (q[2] - q[0]).cross(q[3] - q[1]).normalize_or(DVec3::Z);
@@ -347,6 +524,22 @@ pub fn lean_mesh(m: &mut TriMesh, w: &Wall, lean: &creabim_core::wallshape::Lean
                 m.normals[*i as usize] = f.into();
             }
         }
+    }
+}
+
+/// A flat four-sided face, or a three-sided one where two of its corners
+/// meet.
+fn face(m: &mut TriMesh, q: [DVec3; 4], normal: DVec3) {
+    let mut c: Vec<DVec3> = Vec::with_capacity(4);
+    for v in q {
+        if c.iter().all(|x| x.distance(v) > 1e-9) {
+            c.push(v);
+        }
+    }
+    match c.len() {
+        4 => m.add_quad(q, normal),
+        3 => m.add_polygon(&c, &[[0, 1, 2]], normal),
+        _ => {}
     }
 }
 
@@ -383,6 +576,7 @@ mod tests {
     fn opening(offset: f64, sill: f64, w: f64, h: f64) -> Opening {
         Opening {
             niche_depth: None,
+            head: None,
             host: ElementId::new(),
             kind: OpeningKind::Window,
             offset,
@@ -513,6 +707,36 @@ mod tests {
         assert!((m.volume() - expected).abs() < 1e-4, "{}", m.volume());
         let (lo, hi) = m.bounds().unwrap();
         assert!((lo.z - 3.0).abs() < 1e-6 && (hi.z - 6.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_shaped_head_leaves_a_closed_wall_less_its_own_area() {
+        use creabim_core::headshape::{Head, HeadKind};
+        let arc = Wall {
+            bulge: 0.2,
+            ..wall()
+        };
+        for w in [wall(), arc] {
+            let plain = wall_mesh(&w, 0.0, &[], &WallEnds::default(), None).volume();
+            for kind in HeadKind::ALL {
+                for flip in [false, true] {
+                    let mut o = opening(1.0, 0.9, 1.0, 1.2);
+                    o.kind = OpeningKind::Window;
+                    o.head = Some(Head {
+                        flip,
+                        ..Head::new(kind)
+                    });
+                    // a level one beside it, its edges across the arch
+                    let beside = opening(2.5, 0.0, 0.8, 1.97);
+                    let m = wall_mesh(&w, 0.0, &[&o, &beside], &WallEnds::default(), None);
+                    assert!(m.is_closed(), "{kind:?}");
+                    let gone = (o.area() + beside.area()) * w.thickness;
+                    let off = (plain - m.volume() - gone).abs();
+                    let near = if w.is_arc() { 0.03 * gone } else { 1e-4 };
+                    assert!(off < near, "{kind:?} {flip}: {off}");
+                }
+            }
+        }
     }
 
     #[test]

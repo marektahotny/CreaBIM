@@ -441,7 +441,7 @@ pub fn building(model: &Model, o: &Opts) -> BuildingLoss {
                         {
                             facades.push(ang);
                         }
-                        let oa = (op.width * op.height).min(net.max(0.0));
+                        let oa = op.area().min(net.max(0.0));
                         net -= oa;
                         let (kind, uo) = if op.kind == OpeningKind::Window {
                             ("Window", o.u_window)

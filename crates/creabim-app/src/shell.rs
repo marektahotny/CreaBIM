@@ -513,6 +513,24 @@ impl CreaBimApp {
                         .checked(*a == self.plan.members.footing_align)
                 })
                 .collect(),
+            "opening.head" => {
+                use creabim_core::headshape::HeadKind;
+                let now = self.plan.members.head;
+                let door = self.plan.tool == crate::planview::Tool::Door;
+                std::iter::once(Item::new("opening.head:", "Straight head").checked(now.is_none()))
+                    .chain(
+                        HeadKind::ALL
+                            .iter()
+                            .enumerate()
+                            // a door stands on the floor: it is never all round
+                            .filter(|(_, k)| !door || **k != HeadKind::Circle)
+                            .map(|(i, k)| {
+                                Item::new(format!("opening.head:{i}"), k.label())
+                                    .checked(now == Some(*k))
+                            }),
+                    )
+                    .collect()
+            }
             "stair.shape" => creabim_core::members::StairShape::ALL
                 .iter()
                 .enumerate()

@@ -142,7 +142,7 @@ pub fn settings_key(s: &PlanState) -> String {
             m.pipe.nominal_mm,
             m.pipe.slope_pct,
         ),
-        (m.beam_corner, m.beam_on_face),
+        (m.beam_corner, m.beam_on_face, m.head),
     );
     let parts = (
         (
@@ -220,6 +220,7 @@ pub fn pick_up(state: &mut PlanState, model: &Model, id: ElementId) -> Result<St
         }
         ElementKind::Opening(o) => {
             let size = [o.width, o.height, o.sill];
+            s.members.head = o.head.map(|h| h.kind);
             match o.kind {
                 creabim_core::OpeningKind::Door => s.members.door = size,
                 creabim_core::OpeningKind::Window => s.members.window = size,

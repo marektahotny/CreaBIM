@@ -718,6 +718,74 @@ pub(super) fn penetration_trade_field(
     changed
 }
 
+/// How a door, a window or a hole ends at the top: its shape, how far it
+/// rises and which way it slopes (George 2026-12-22, after Lapin BIM).
+pub(super) fn head_fields(
+    ui: &mut egui::Ui,
+    head: &mut Option<creabim_core::headshape::Head>,
+    door: bool,
+    w: f64,
+    h: f64,
+) -> &'static str {
+    use creabim_core::headshape::{Head, HeadKind};
+    let t = crate::i18n::tr;
+    let mut label = "";
+    crate::props::row(ui, "Head shape", |ui| {
+        let now = head.map(|x| x.kind);
+        egui::ComboBox::from_id_salt("opening.head")
+            .selected_text(t(now.map_or("Straight head", HeadKind::label)))
+            .width(ui.available_width())
+            .show_ui(ui, |ui| {
+                for k in std::iter::once(None).chain(HeadKind::ALL.map(Some)) {
+                    // a door stands on the floor: it is never all round
+                    if door && k == Some(HeadKind::Circle) {
+                        continue;
+                    }
+                    if ui
+                        .selectable_label(now == k, t(k.map_or("Straight head", HeadKind::label)))
+                        .clicked()
+                        && now != k
+                    {
+                        *head = k.map(Head::new);
+                        label = "Head shape";
+                    }
+                }
+            })
+            .response
+            .on_hover_text(t(
+                "How the opening ends at the top: level, an arch, a triangle, a slope or all round. The wall, the frame, the glass, the drawings and the take-off follow it.",
+            ));
+    });
+    let Some(x) = head else {
+        return label;
+    };
+    if x.kind.has_rise() {
+        crate::props::row(ui, x.kind.rise_label(), |ui| {
+            let mut r = x.rise_in(w, h);
+            if crate::props::fill(ui, crate::units::drag(&mut r).range(0.01..=h.max(0.01)))
+                .changed()
+            {
+                x.rise = Some(r);
+                label = "Head shape";
+            }
+        });
+    }
+    if x.kind == HeadKind::Slanted
+        && crate::props::choice(
+            ui,
+            "Higher side",
+            &mut x.flip,
+            &[
+                (true, "Left", "Higher on its left seen from outside"),
+                (false, "Right", "Higher on its right seen from outside"),
+            ],
+        )
+    {
+        label = "Head shape";
+    }
+    label
+}
+
 pub(super) fn opening_fields(
     ui: &mut egui::Ui,
     model: &Model,
@@ -730,6 +798,13 @@ pub(super) fn opening_fields(
         Some(ElementKind::Wall(w)) => w.clone(),
         _ => return label,
     };
+    if o.kind != OpeningKind::Niche && !o.is_round() {
+        let door = o.kind == OpeningKind::Door;
+        let l = head_fields(ui, &mut o.head, door, o.width, o.height);
+        if !l.is_empty() {
+            label = l;
+        }
+    }
     match o.kind {
         OpeningKind::Door => {
             // a label-column row, then two equal buttons, as Blender (MU29)

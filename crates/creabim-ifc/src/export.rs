@@ -191,6 +191,25 @@ impl Ctx {
         )
     }
 
+    /// An outline standing along x (its y up), pushed `depth` along −y from
+    /// `y`.
+    fn upright_extrusion(&mut self, pts: &[DVec2], y: f64, depth: f64) -> Ref {
+        let mut refs: Vec<Ref> = pts
+            .iter()
+            .map(|p| self.w.add("IFCCARTESIANPOINT", point2(p.x, p.y)))
+            .collect();
+        refs.push(refs[0]);
+        let poly = self.w.add("IFCPOLYLINE", list(&refs));
+        let prof = self
+            .w
+            .add("IFCARBITRARYCLOSEDPROFILEDEF", format!(".AREA.,$,{poly}"));
+        let pos = self.placement3d(DVec3::new(0.0, y, 0.0), Some(-DVec3::Y), Some(DVec3::X));
+        self.w.add(
+            "IFCEXTRUDEDAREASOLID",
+            format!("{prof},{pos},{},{}", self.z_axis, real(depth)),
+        )
+    }
+
     /// An IfcOpeningElement of shape `solid` (in `host_pl`'s frame) voiding `host`.
     fn void(&mut self, host: Ref, host_pl: Ref, solid: Ref, name: &str, guid: Option<String>) {
         let pl = self.local_placement(Some(host_pl), DVec3::ZERO, None);
@@ -1048,7 +1067,22 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
             .get(o.host)
             .and_then(|h| creabim_core::assembly_of(model, h))
             .map(|x| x.1);
-        for b in creabim_geom::opening::opening_boxes(o, wall, asm) {
+        // with a shaped head, each part cut to its outline
+        let prisms = creabim_geom::opening::opening_prisms(o, wall, asm);
+        for p in prisms.iter().flatten() {
+            let (outline, y1) = if turned {
+                let x = |q: &DVec2| DVec2::new(width - q.x, q.y);
+                (p.face().iter().rev().map(x).collect(), -p.y0)
+            } else {
+                (p.face(), p.y1)
+            };
+            parts.push(c.upright_extrusion(&outline, y1, p.y1 - p.y0));
+        }
+        let boxes = match prisms {
+            Some(_) => vec![],
+            None => creabim_geom::opening::opening_boxes(o, wall, asm),
+        };
+        for b in boxes {
             let size = b.hi - b.lo;
             let lo = if turned {
                 DVec3::new(width - b.hi.x, -b.hi.y, b.lo.z)
@@ -1895,6 +1929,10 @@ fn opening_body(
     let (s0, s1) = o.niche_span(wall).unwrap_or((-t, t));
     let top = if s1 >= t - 1e-9 { s1 + eps } else { s1 };
     let bottom = if s0 <= -t + 1e-9 { s0 - eps } else { s0 };
+    if let Some(p) = o.profile_on(wall) {
+        let solid = c.upright_extrusion(&p.outline(), top, top - bottom);
+        return (pl, c.shape("SweptSolid", &[solid]));
+    }
     let pos = c.placement3d(
         DVec3::new(o.width / 2.0, top, o.height / 2.0),
         Some(-DVec3::Y),

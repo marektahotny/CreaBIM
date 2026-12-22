@@ -28,3 +28,33 @@ fn sample_house_exports_a_complete_ifc4_file() {
         assert!(ifc.contains(&format!("'{}'", e.id.ifc_guid())));
     }
 }
+
+#[test]
+fn a_shaped_head_is_cut_and_built_to_its_outline() {
+    use creabim_core::headshape::{Head, HeadKind};
+    let mut doc = creabim_core::Document::from_model(sample_house());
+    let before = export_ifc4(doc.model(), &ExportOptions::default());
+    let window = doc
+        .model()
+        .iter()
+        .find(|e| e.ifc_class() == "IfcWindow")
+        .unwrap()
+        .id;
+    doc.edit(window, "Head shape", |e| {
+        if let creabim_core::ElementKind::Opening(o) = &mut e.kind {
+            o.head = Some(Head::new(HeadKind::Round));
+        }
+    })
+    .unwrap();
+    let after = export_ifc4(doc.model(), &ExportOptions::default());
+    let count = |ifc: &str, entity: &str| ifc.matches(&format!("={entity}(")).count();
+    // the hole and the frame and glass follow the arch
+    assert!(
+        count(&after, "IFCARBITRARYCLOSEDPROFILEDEF")
+            >= count(&before, "IFCARBITRARYCLOSEDPROFILEDEF") + 3
+    );
+    assert_eq!(
+        count(&after, "IFCOPENINGELEMENT"),
+        count(&before, "IFCOPENINGELEMENT")
+    );
+}

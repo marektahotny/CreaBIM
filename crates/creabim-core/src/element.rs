@@ -2169,6 +2169,9 @@ pub struct Opening {
     /// [`NICHE_DEPTH`]. Only niches have one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub niche_depth: Option<f64>,
+    /// How a window, a door or a hole ends at the top; left out, level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<crate::headshape::Head>,
 }
 
 /// How a penetration (prestup) through a wall is drawn and marked.

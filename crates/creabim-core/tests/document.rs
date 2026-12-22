@@ -47,6 +47,7 @@ fn door(host: ElementId) -> Element {
         "Door",
         ElementKind::Opening(Opening {
             niche_depth: None,
+            head: None,
             host,
             kind: OpeningKind::Door,
             offset: 1.0,

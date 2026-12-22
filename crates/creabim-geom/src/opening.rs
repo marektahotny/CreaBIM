@@ -6,6 +6,7 @@
 use crate::wall::Cut;
 use crate::TriMesh;
 use creabim_core::assembly::Assembly;
+use creabim_core::headshape;
 use creabim_core::joinery::{Field, FrameNode};
 use creabim_core::{LeafOp, Opening, OpeningFrame, OpeningKind, Wall};
 use glam::{DVec2, DVec3};
@@ -309,6 +310,310 @@ fn all_boxes(o: &Opening, wall: &Wall, asm: Option<&Assembly>) -> Vec<PartBox> {
         pb.hi.y += yc;
     }
     out
+}
+
+/// One part of a window or door whose head is not level, as its outline in
+/// the opening's plane (`x` along the wall, `y` up, as [`PartBox`]) with
+/// holes in it, pushed across the wall from `y0` to `y1`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Prism {
+    pub part: Part,
+    pub outline: Vec<DVec2>,
+    pub holes: Vec<Vec<DVec2>>,
+    pub y0: f64,
+    pub y1: f64,
+}
+
+impl Prism {
+    /// The area of its face, m².
+    pub fn area(&self) -> f64 {
+        let a = |p: &[DVec2]| creabim_core::polygon::signed_area2(p).abs() / 2.0;
+        a(&self.outline) - self.holes.iter().map(|h| a(h)).sum::<f64>()
+    }
+
+    /// Its face as one outline, a hole joined to it by a bridge.
+    pub fn face(&self) -> Vec<DVec2> {
+        match self.holes.is_empty() {
+            true => self.outline.clone(),
+            false => creabim_core::polygon::bridged(&self.outline, &self.holes),
+        }
+    }
+
+    /// Add it to `m`, its corners mapped through `at` (a rigid map).
+    pub(crate) fn add_to(&self, m: &mut TriMesh, at: &dyn Fn(DVec3) -> DVec3) {
+        let o = at(DVec3::ZERO);
+        let face = self.face();
+        let tris = creabim_core::polygon::triangulate(&face);
+        for (y, up) in [(self.y0, -1.0), (self.y1, 1.0)] {
+            let pts: Vec<DVec3> = face.iter().map(|p| at(DVec3::new(p.x, y, p.y))).collect();
+            m.add_polygon(&pts, &tris, (at(DVec3::Y) - o) * up);
+        }
+        // counter-clockwise outside, the holes' edges facing in
+        for (ring, side) in
+            std::iter::once((&self.outline, 1.0)).chain(self.holes.iter().map(|h| (h, -1.0)))
+        {
+            let turn = side * creabim_core::polygon::signed_area2(ring).signum();
+            for (i, a) in ring.iter().enumerate() {
+                let b = ring[(i + 1) % ring.len()];
+                let n = -(b - *a).perp() * turn;
+                let c = |p: DVec2, y: f64| at(DVec3::new(p.x, y, p.y));
+                m.add_quad(
+                    [c(*a, self.y0), c(b, self.y0), c(b, self.y1), c(*a, self.y1)],
+                    at(DVec3::new(n.x, 0.0, n.y)) - o,
+                );
+            }
+        }
+    }
+}
+
+/// What lies between a convex outline and the one inside it: a ring, or,
+/// where both `stand` on the same level bottom, the band round the rest.
+pub(crate) fn band(outer: &[DVec2], inner: &[DVec2], stand: bool) -> (Vec<DVec2>, Vec<Vec<DVec2>>) {
+    if inner.len() < 3 {
+        return (outer.to_vec(), vec![]);
+    }
+    if !stand {
+        return (outer.to_vec(), vec![inner.to_vec()]);
+    }
+    // from its bottom left corner on, along the bottom first
+    let from_foot = |p: &[DVec2]| -> Vec<DVec2> {
+        let low = p.iter().map(|q| q.y).fold(f64::MAX, f64::min);
+        let i = (0..p.len())
+            .filter(|&i| p[i].y < low + 1e-9)
+            .min_by(|&a, &b| p[a].x.total_cmp(&p[b].x))
+            .unwrap_or(0);
+        let mut v = p.to_vec();
+        v.rotate_left(i);
+        v
+    };
+    let (a, b) = (from_foot(outer), from_foot(inner));
+    let mut out = a[1..].to_vec();
+    out.extend([a[0], b[0]]);
+    out.extend(b[1..].iter().rev());
+    (out, vec![])
+}
+
+/// The outline of an opening with a shaped head, in its own frame.
+pub fn outline_on(o: &Opening, wall: &Wall) -> Option<Vec<DVec2>> {
+    let cut = Cut::of(o, wall)?;
+    let by = DVec2::new(o.offset - cut.u0, o.sill - cut.v0);
+    let p: Vec<DVec2> = o
+        .profile_on(wall)?
+        .outline()
+        .iter()
+        .map(|q| *q + by)
+        .collect();
+    let p = headshape::clipped(&p, 0.0, cut.u1 - cut.u0, 0.0, cut.v1 - cut.v0);
+    (p.len() >= 3).then_some(p)
+}
+
+/// The parts of a window or door whose head is not level, each cut to its
+/// shape: the frame round the edge, its bars, sashes and leaves up to the
+/// frame, the frame and the sashes following the head. None for a level
+/// head ([`opening_boxes`] has its parts then).
+pub fn opening_prisms(o: &Opening, wall: &Wall, asm: Option<&Assembly>) -> Option<Vec<Prism>> {
+    if !o.is_joinery() {
+        return None;
+    }
+    let whole = outline_on(o, wall)?;
+    let f = Fitted::of(o, wall)?;
+    let (w, h) = (f.width(), f.height());
+    let hd = (if o.is_lining() {
+        wall.thickness
+    } else {
+        f.frame.depth
+    }) / 2.0;
+    let door = o.kind == OpeningKind::Door;
+    let across = !o.faces_left(wall);
+    let span = o.frame_span(wall, asm, f.frame.depth);
+    let yc = (span.0 + span.1) / 2.0;
+    let along = door && o.flip_hand;
+    let fw = match &o.door {
+        Some(d) if door => d.members(w, h).0,
+        _ => f.frame.width,
+    };
+    let mut out: Vec<Prism> = vec![];
+    let mut add = |part, (outline, holes): (Vec<DVec2>, Vec<Vec<DVec2>>), y: (f64, f64)| {
+        if outline.len() < 3 || y.1 - y.0 < 1e-6 {
+            return;
+        }
+        // built facing +y, as the boxes are, then turned and moved
+        let (y0, y1) = if across { (-y.1, -y.0) } else { y };
+        out.push(Prism {
+            part,
+            outline,
+            holes,
+            y0: y0 + yc,
+            y1: y1 + yc,
+        });
+    };
+    let plain = |p: Vec<DVec2>| (p, vec![]);
+    // the frame, all round a window and down to the floor of a door
+    let inner = headshape::inset(&whole, fw, door);
+    add(Part::Frame, band(&whole, &inner, door), (-hd, hd));
+    if o.is_lining() {
+        let (aw, at) = (0.06, 0.012);
+        let casing = headshape::inset(&whole, fw - aw, true);
+        for y in [(hd, hd + at), (-hd - at, -hd)] {
+            add(Part::Frame, band(&casing, &inner, true), y);
+        }
+    }
+    let foot = if door && o.threshold { THRESHOLD } else { 0.0 };
+    let node = match (&o.division, door) {
+        (None, true) => FrameNode::Leaf(creabim_core::joinery::Sash {
+            op: LeafOp::DoorLeft,
+            ..Default::default()
+        }),
+        _ => division(o),
+    };
+    let x_of = |x: f64| if across != along { x } else { w - x };
+    let part_of = |x0: f64, x1: f64, y0: f64, y1: f64| {
+        let (a, b) = (x_of(x0), x_of(x1));
+        headshape::clipped(&inner, a.min(b), a.max(b), y0, y1)
+    };
+    let (fields, bars) = node.layout_of(door, w, h, fw);
+    for b in &bars {
+        add(
+            Part::Frame,
+            plain(part_of(b.x0, b.x1, b.y0, b.y1)),
+            (-hd, hd),
+        );
+    }
+    let lt = o
+        .door
+        .as_ref()
+        .map_or(f.leaf(), |d| d.leaf_thickness().min(f.frame.depth));
+    let pane = (-GLASS / 2.0, GLASS / 2.0);
+    for fl in &fields {
+        let op = fl.sash.op;
+        let y0 = if fl.y0 < 1e-6 { foot } else { fl.y0 };
+        let field = part_of(fl.x0, fl.x1, y0, fl.y1);
+        if field.len() < 3 {
+            continue;
+        }
+        let bounds = |p: &[DVec2]| {
+            p.iter()
+                .fold((p[0], p[0]), |(a, b), q| (a.min(*q), b.max(*q)))
+        };
+        // the panes in a leaf or a panel, cut to what `left` round them
+        // the leaf keeps
+        let panes = |body: &[DVec2]| -> Vec<Vec<DVec2>> {
+            let Some(g) = fl.sash.glazing else {
+                return vec![];
+            };
+            let (lo, hi) = bounds(body);
+            let (a, b) = (x_of(lo.x), x_of(hi.x));
+            let ps = g.panes(a.min(b), a.max(b), lo.y, hi.y);
+            // as far from the leaf's edge as its nearest pane is
+            let rail = ps
+                .iter()
+                .flat_map(|q| [q[0] - a.min(b), a.max(b) - q[1], hi.y - q[3]])
+                .fold(0.12, f64::min)
+                .max(0.0);
+            let room = headshape::inset(body, rail, true);
+            ps.iter()
+                .map(|q| {
+                    let (a, b) = (x_of(q[0]), x_of(q[1]));
+                    headshape::clipped(&room, a.min(b), a.max(b), q[2], q[3])
+                })
+                .filter(|q| q.len() >= 3)
+                .collect()
+        };
+        if op.is_door() {
+            let gap = 0.004;
+            let mut leaf = headshape::inset(&field, gap, false);
+            if foot == 0.0 && fl.y0 < 1e-6 {
+                leaf = headshape::clipped(&leaf, 0.0, w, 0.01, h);
+            }
+            if leaf.len() < 3 {
+                continue;
+            }
+            let ps = panes(&leaf);
+            let y = (hd - lt, hd);
+            if ps.is_empty() {
+                add(Part::Leaf, plain(leaf), y);
+            } else {
+                let ym = (y.0 + y.1) / 2.0;
+                for p in &ps {
+                    add(
+                        Part::LeafGlass,
+                        plain(p.clone()),
+                        (ym + pane.0, ym + pane.1),
+                    );
+                }
+                add(Part::LeafRail, (leaf, ps), y);
+            }
+        } else if op == LeafOp::Fixed {
+            let ps = if fl.sash.panel { panes(&field) } else { vec![] };
+            for p in &ps {
+                add(Part::Glass, plain(p.clone()), pane);
+            }
+            let fill = if fl.sash.panel {
+                Part::Panel
+            } else {
+                Part::Glass
+            };
+            add(fill, (field, ps), pane);
+        } else {
+            let sw = (fw * 0.75)
+                .min((fl.x1 - fl.x0) / 4.0)
+                .min((fl.y1 - fl.y0) / 4.0);
+            let slides = op.slides_left().is_some();
+            let y = if slides {
+                (-hd, -0.004)
+            } else {
+                (-hd - SASH_PROUD, hd * 0.6)
+            };
+            let glass = headshape::inset(&field, sw, false);
+            add(Part::Frame, band(&field, &glass, false), y);
+            let gy = if slides { -hd / 2.0 } else { 0.0 };
+            let fill = if fl.sash.panel {
+                Part::Panel
+            } else {
+                Part::Glass
+            };
+            add(fill, plain(glass), (gy + pane.0, gy + pane.1));
+        }
+    }
+    // the sills, the threshold and the handles as in any opening, a
+    // handle only where there is something to hold it
+    let round = o
+        .head
+        .is_some_and(|h| h.kind == headshape::HeadKind::Circle);
+    for b in all_boxes(o, wall, asm) {
+        let mid = (b.lo + b.hi) / 2.0;
+        let keep = match b.part {
+            Part::Handle => creabim_core::polygon::contains(&inner, DVec2::new(mid.x, mid.z)),
+            Part::Frame => !round && b.lo.z.abs() < 1e-9 && b.hi.z < 0.0301,
+            _ => false,
+        };
+        if keep {
+            out.push(Prism {
+                part: b.part,
+                outline: creabim_core::polygon::rectangle(
+                    DVec2::new(b.lo.x, b.lo.z),
+                    DVec2::new(b.hi.x, b.hi.z),
+                ),
+                holes: vec![],
+                y0: b.lo.y,
+                y1: b.hi.y,
+            });
+        }
+    }
+    Some(out)
+}
+
+/// The area of an opening's glass, m².
+pub fn glass_area(o: &Opening, wall: &Wall, asm: Option<&Assembly>) -> f64 {
+    let glass = |p: Part| matches!(p, Part::Glass | Part::LeafGlass);
+    match opening_prisms(o, wall, asm) {
+        Some(ps) => ps.iter().filter(|p| glass(p.part)).map(Prism::area).sum(),
+        None => opening_boxes(o, wall, asm)
+            .iter()
+            .filter(|b| glass(b.part))
+            .map(|b| (b.hi.x - b.lo.x) * (b.hi.z - b.lo.z))
+            .sum(),
+    }
 }
 
 /// A lift-and-slide leaf as a floor plan marks it: along the opening
@@ -641,15 +946,27 @@ pub fn opening_meshes(
         return vec![];
     };
     let mut out: Vec<(Part, TriMesh)> = Vec::new();
-    for pb in opening_boxes(o, wall, asm) {
-        let i = match out.iter().position(|(p, _)| *p == pb.part) {
+    let mut mesh_of = |part: Part, add: &dyn Fn(&mut TriMesh)| {
+        let i = match out.iter().position(|(p, _)| *p == part) {
             Some(i) => i,
             None => {
-                out.push((pb.part, TriMesh::default()));
+                out.push((part, TriMesh::default()));
                 out.len() - 1
             }
         };
-        add_box(&mut out[i].1, pb.lo, pb.hi, &at);
+        add(&mut out[i].1);
+    };
+    match opening_prisms(o, wall, asm) {
+        Some(ps) => {
+            for p in &ps {
+                mesh_of(p.part, &|m| p.add_to(m, &at));
+            }
+        }
+        None => {
+            for pb in opening_boxes(o, wall, asm) {
+                mesh_of(pb.part, &|m| add_box(m, pb.lo, pb.hi, &at));
+            }
+        }
     }
     out
 }
@@ -726,6 +1043,18 @@ pub fn cut_box_mesh(o: &Opening, wall: &Wall, level_z: f64) -> Option<crate::Tri
     let t = wall.thickness / 2.0;
     // a niche: only as deep as it goes in
     let (s0, s1) = o.niche_span(wall).unwrap_or((-t, t));
+    if let (Some(outline), Some(at)) = (outline_on(o, wall), to_model(o, wall, level_z)) {
+        let mut m = TriMesh::default();
+        let p = Prism {
+            part: Part::Frame,
+            outline,
+            holes: vec![],
+            y0: s0,
+            y1: s1,
+        };
+        p.add_to(&mut m, &at);
+        return Some(m);
+    }
     // round the arc on a curved wall
     let n = if wall.is_arc() { 8 } else { 1 };
     let us: Vec<f64> = (0..=n)
@@ -878,6 +1207,7 @@ mod tests {
     fn opening(kind: OpeningKind, frame: OpeningFrame) -> Opening {
         Opening {
             niche_depth: None,
+            head: None,
             host: ElementId::new(),
             kind,
             offset: 1.0,
@@ -1125,6 +1455,38 @@ mod tests {
         let solid = plain.iter().find(|b| b.part == Part::Leaf).unwrap();
         let glazed = leaf_boxes(&o, &wall(), None)[0];
         assert!((solid.hi.z - glazed.hi.z).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_window_and_a_door_follow_their_shaped_heads() {
+        use creabim_core::headshape::{Head, HeadKind};
+        let w = wall();
+        for kind in HeadKind::ALL {
+            for part in [OpeningKind::Window, OpeningKind::Door] {
+                let mut o = opening(part, OpeningFrame::default());
+                o.head = Some(Head::new(kind));
+                let whole = outline_on(&o, &w).unwrap();
+                let ps = opening_prisms(&o, &w, None).unwrap();
+                let main = if part == OpeningKind::Door {
+                    Part::Leaf
+                } else {
+                    Part::Glass
+                };
+                assert!(ps.iter().any(|p| p.part == main), "{kind:?} {part:?}");
+                // the frame, the leaf and the glass stay in the hole
+                let hole = headshape::inset(&whole, -1e-6, false);
+                for p in ps.iter().filter(|p| p.part == main) {
+                    for q in &p.outline {
+                        assert!(creabim_core::polygon::contains(&hole, *q), "{kind:?} {q}");
+                    }
+                }
+                for (_, m) in opening_meshes(&o, &w, None, 0.0) {
+                    assert!(m.is_closed(), "{kind:?} {part:?}");
+                    assert!(m.volume() > 0.0);
+                }
+                assert!(cut_box_mesh(&o, &w, 0.0).unwrap().is_closed());
+            }
+        }
     }
 
     #[test]

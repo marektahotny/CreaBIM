@@ -17,6 +17,12 @@ Vyberte ich, potom:
 - ťahaním úchytov ostenia ich rozšírite, úchytmi nadpražia a parapetu zmeníte výšku, v pôdoryse alebo v 3D;
 - zvoľte materiál a rám: *Šírka rámu* a *Hĺbka rámu*, pri oknách *Polia vodorovne* a *Polia zvislo*.
 
+## Oblúky, trojuholníky a iné ukončenia {#arches-triangles-and-other-heads}
+
+*Horné ukončenie* vo *Vlastnostiach* určuje, ako sú dvere, okno alebo prázdny otvor ukončené hore: rovno, segmentovým, polkruhovým, eliptickým alebo lomeným oblúkom, trojuholníkom, skosenými či zaoblenými rohmi, šikmo, alebo je celý otvor kruhový (okná a prázdne otvory). Pod ním je výška ukončenia nad koncom zvislých strán (alebo polomer rohu); ak ju nezmeníte, riadi sa šírkou. Výška otvoru sa vždy meria po jeho najvyšší bod.
+
+Tvar sleduje stena, rám, zasklenie, krídlo, ostenia, pohľady, výpis okien a dverí, plochy aj export IFC. Rovnaká voľba je v lište nástroja pred vložením otvoru, v type dverí a okien a v editore okna a dverí. Preklad nad otvorom zostáva rovný, nad jeho najvyšším bodom.
+
 ## Prevrátenie, ľavé/pravé a otváranie {#flip-hand-and-swing}
 
 Dvere majú **stranu závesov** (na ktorom ostení sú pánty) a **smer otvárania** (na ktorú stranu sa otvárajú). *Vlastnosti* uvádzajú napríklad *Zavesené vpravo, dnu*.

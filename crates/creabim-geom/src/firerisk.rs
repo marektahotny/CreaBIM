@@ -761,7 +761,7 @@ pub fn zones(model: &Model) -> Vec<ZoneRisk> {
                     if !creabim_core::polygon::contains(&shape.outline, mid) {
                         continue;
                     }
-                    let a = o.width * o.height;
+                    let a = o.area();
                     so += a;
                     so_h += a * o.height;
                     so_root += a * o.height.sqrt();

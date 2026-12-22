@@ -220,6 +220,7 @@ mod tests {
     ) -> Opening {
         Opening {
             niche_depth: None,
+            head: None,
             host,
             kind,
             offset,

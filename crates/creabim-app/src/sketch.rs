@@ -626,6 +626,7 @@ impl SketchDraft {
         };
         let o = creabim_core::Opening {
             niche_depth: None,
+            head: None,
             host,
             kind: creabim_core::OpeningKind::Hole,
             offset: u0,

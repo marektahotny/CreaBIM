@@ -332,7 +332,11 @@ pub(super) fn type_fields(ui: &mut egui::Ui, model: &Model, t: &mut ElementType)
                 }
             });
         }
-        TypeParams::Door(o) | TypeParams::Window(o) => {
+        p @ (TypeParams::Door(_) | TypeParams::Window(_)) => {
+            let door = matches!(p, TypeParams::Door(_));
+            let (TypeParams::Door(o) | TypeParams::Window(o)) = p else {
+                return label;
+            };
             if let Some(d) = &mut o.door {
                 // a door type with its joinery is typed by its leaf
                 let mut c = len_field(ui, "Leaf width", &mut d.nom_width, 0.3, 5.0);
@@ -367,6 +371,11 @@ pub(super) fn type_fields(ui: &mut egui::Ui, model: &Model, t: &mut ElementType)
             }
             if len_field(ui, "Sill", &mut o.sill, 0.0, 20.0) {
                 label = "Type sill";
+            }
+            if !crate::app::wallsui::head_fields(ui, &mut o.head, door, o.width, o.height)
+                .is_empty()
+            {
+                label = "Type head";
             }
             // a door type's frame as drawn: the jambs it types set the
             // structural opening, the leaf stays
