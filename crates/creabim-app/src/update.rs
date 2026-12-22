@@ -735,6 +735,9 @@ mod tests {
         assert_eq!(Version::parse("1.1-4"), Some(Version(1, 1, 4)));
         assert!(Version(1, 1, 4) > Version(1, 1, 3));
         assert_eq!(Version(1, 1, 4).shown(), "1.1-4");
+        assert_eq!(Version::parse("1.1-5"), Some(Version(1, 1, 5)));
+        assert!(Version(1, 1, 5) > Version(1, 1, 4));
+        assert_eq!(Version(1, 1, 5).shown(), "1.1-5");
     }
 
     #[test]
