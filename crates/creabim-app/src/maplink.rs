@@ -448,6 +448,11 @@ mod tests {
             .unwrap();
         app.map_put_in(files_of(&v), &dir, None);
         let model = app.doc.model();
+        assert!(
+            model.iter().any(|e| matches!(&e.kind,
+                ElementKind::View(v) if v.graphics.range.is_site())),
+            "a map brings the site plan"
+        );
         let site = model.site_level().expect("a site level");
         assert_eq!(model.get(site).unwrap().name, "3D terén");
         assert!(model.levels().all(|(e, _)| e.id != site), "not a storey");

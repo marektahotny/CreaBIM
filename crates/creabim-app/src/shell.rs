@@ -2193,6 +2193,29 @@ impl CreaBimApp {
             "site" if arg == "symbols" => {
                 self.site_symbols_open = true;
             }
+            // the site plan's drawing, made if missing, then its sheet
+            // opened (George 2026-12-21)
+            "site" if arg == "plan" => {
+                let Some((tx, sheet)) =
+                    creabim_geom::docset::site_plan_sheet(self.doc.model())
+                else {
+                    self.status = crate::i18n::tr("Add a level first: the site plan is made on it.");
+                    return;
+                };
+                let made = !tx.ops.is_empty();
+                if made {
+                    if let Err(e) = self.doc.commit(tx) {
+                        self.status = e.to_string();
+                        return;
+                    }
+                }
+                self.active_view = Some(sheet);
+                if made {
+                    self.status = crate::i18n::tr(
+                        "Site plan drawing made: the site plan, its legend and tables on a sheet. Ctrl+Z to undo.",
+                    );
+                }
+            }
             // the site plan's legend, made and laid on the site plan's
             // sheet if missing, then that sheet opened (George 2026-11-29)
             "site" if arg == "legend" => {
@@ -2200,7 +2223,7 @@ impl CreaBimApp {
                     creabim_geom::serviceslegend::ensure_site_legend(self.doc.model())
                 else {
                     self.status = crate::i18n::tr(
-                        "The project has no site plan yet: make it with the drawing set first.",
+                        "The project has no site plan yet: make it with the Site plan drawing button first.",
                     );
                     return;
                 };
