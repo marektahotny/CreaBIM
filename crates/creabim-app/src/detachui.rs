@@ -100,6 +100,19 @@ impl CreaBimApp {
     /// Detach `ids`, or have them follow again (`back`): one undo step.
     fn bond_change(&mut self, back: bool, ids: &[ElementId]) {
         let model = self.doc.model();
+        // one with a shape drawn by hand: from its sizes again
+        let drawn = [ids[0]]
+            .iter()
+            .filter(|_| back && ids.len() == 1)
+            .filter_map(|id| model.get(*id))
+            .find(|e| creabim_core::checks::own_shape(e).is_some());
+        if let Some(e) = drawn {
+            let tx = creabim_core::Transaction::new("Shape from its sizes")
+                .replace(e.clone(), creabim_core::checks::without_own_shape(e));
+            let r = self.doc.commit(tx);
+            self.report(r, "Its shape follows from its sizes again.");
+            return;
+        }
         let tx = if back {
             detach::rejoin(model, ids)
         } else {
@@ -176,7 +189,11 @@ impl CreaBimApp {
                                 .and_then(|l| model.get(l))
                                 .map_or(String::new(), |l| crate::i18n::tr(&l.name));
                             row.text(level);
+                            let shaped = e
+                                .filter(|_| h.from == Some(h.id))
+                                .and_then(creabim_core::checks::own_shape);
                             row.text(match h.from {
+                                _ if shaped.is_some() => t(shaped.unwrap_or_default()),
                                 _ if e.is_some_and(|e| {
                                     creabim_core::downroute::downpipe(e).is_some()
                                 }) =>

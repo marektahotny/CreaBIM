@@ -251,6 +251,9 @@ fn edge(s: &Stair, n: u32, inner: bool, inset: f64) -> Path {
 impl Stair {
     /// The tread-by-tread layout, for a stair that [`Stair::by_steps`].
     pub fn step_plan(&self, rise: f64) -> StepPlan {
+        if let Some(d) = &self.drawn {
+            return self.drawn_plan(d, rise);
+        }
         let n = riser_count(rise, self.max_riser).max(2);
         let r = rise / n as f64;
         let b = self.tread.max(0.05);
@@ -396,6 +399,9 @@ impl Stair {
     /// A stair laid out by steps: the path along one side over the
     /// nosings, `inset` in from the edge (heights above the base).
     pub(crate) fn step_side_path(&self, rise: f64, left: bool, inset: f64) -> Vec<DVec3> {
+        if let Some(d) = &self.drawn {
+            return self.drawn_side(d, rise, left, inset);
+        }
         let sp = self.step_plan(rise);
         let n = sp.risers as usize;
         let inner_side = left == sp.left;

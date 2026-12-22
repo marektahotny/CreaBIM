@@ -36,6 +36,7 @@ fn door_splits_wall_into_two_cut_pieces_with_a_swing() {
             fire_partial: false,
             fire_partial_off: false,
             no_fire_barriers: false,
+            shape: None,
             plinth_steps: Vec::new(),
         }),
     );
@@ -152,6 +153,7 @@ fn a_box_subtracted_from_a_wall_leaves_a_gap_in_the_plan() {
             fire_partial: false,
             fire_partial_off: false,
             no_fire_barriers: false,
+            shape: None,
             plinth_steps: Vec::new(),
         }),
     );

@@ -295,13 +295,14 @@ fn measured(
                 .map(|ends| crate::polygon::signed_area2(&ends.footprint(w)).abs() / 2.0)
                 .filter(|a| *a > 0.0 && w.thickness > 0.0)
                 .map_or(w.length(), |a| a / w.thickness);
-            let area = (along * w.height - openings).max(0.0);
+            let area = (along * w.height * crate::wallshape::area_factor(w) - openings).max(0.0);
             (
                 "Walls",
                 w.level,
                 Quantity {
                     area,
-                    volume: (area * w.thickness - niches).max(0.0),
+                    volume: (area * w.thickness * crate::wallshape::thickness_factor(w) - niches)
+                        .max(0.0),
                     length: w.length(),
                     count: 1,
                 },
@@ -511,12 +512,30 @@ fn measured(
             let n = layout.risers as f64;
             let going = (n - 1.0).max(0.0) * st.tread;
             let slope = (going * going + rise * rise).sqrt();
-            let volume = st.width * (st.waist * slope + 0.5 * layout.riser * st.tread * n);
+            let mut volume = st.width * (st.waist * slope + 0.5 * layout.riser * st.tread * n);
+            let (mut area, mut going) = (st.width * going, going);
+            // drawn steps: their own outlines
+            if let Some(d) = &st.drawn {
+                let sp = st.step_plan(rise);
+                let k = (1.0 + (sp.riser / sp.going.max(1e-6)).powi(2)).sqrt();
+                (area, volume) = (0.0, 0.0);
+                for (i, t) in sp.treads.iter().enumerate() {
+                    let a = crate::polygon::signed_area2(t).abs() / 2.0;
+                    area += a;
+                    // a landing is a level slab
+                    volume += if d.treads.get(i).is_some_and(|t| t.landing) {
+                        a * st.waist
+                    } else {
+                        a * (st.waist * k + 0.5 * sp.riser)
+                    };
+                }
+                going = sp.walk.windows(2).map(|w| w[0].distance(w[1])).sum();
+            }
             (
                 "Stairs",
                 st.level,
                 Quantity {
-                    area: st.width * going,
+                    area,
                     volume,
                     length: going,
                     count: 1,
@@ -628,7 +647,17 @@ pub fn lines(model: &Model) -> Vec<Line> {
             _ => None,
         };
         if let Some((_, asm)) = layered {
+            // a tapering wall's core is what gets thinner
+            let core = match &e.kind {
+                ElementKind::Wall(w) if e.free.is_none() => {
+                    let (lo, hi) = crate::walls::core_span(model, w);
+                    let less = w.thickness * (1.0 - crate::wallshape::thickness_factor(w));
+                    1.0 - less / (hi - lo).abs().max(1e-9)
+                }
+                _ => 1.0,
+            };
             for (i, l) in asm.layers.iter().enumerate() {
+                let core = if asm.is_core(i) { core } else { 1.0 };
                 if l.function == LayerFunction::AirGap && l.material.is_none() {
                     continue;
                 }
@@ -638,9 +667,9 @@ pub fn lines(model: &Model) -> Vec<Line> {
                     level: Some(level),
                     material: l.material,
                     layer: Some((i, l.function)),
-                    thickness: l.thickness,
+                    thickness: l.thickness * core,
                     quantity: Quantity {
-                        volume: whole.area * l.thickness * fill,
+                        volume: whole.area * l.thickness * fill * core,
                         ..whole
                     },
                     perimeter: 0.0,

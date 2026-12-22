@@ -293,7 +293,7 @@ pub enum Fit {
 /// [`StairRules::fit`] with the project's tables, when the stair is kept
 /// to the norm and the tables are read; true when it was.
 pub fn keep_to_norm(model: &crate::Model, s: &mut Stair, how: Fit) -> bool {
-    if !s.to_norm || s.ramp.is_some() {
+    if !s.to_norm || s.ramp.is_some() || s.drawn.is_some() {
         return false;
     }
     let tables = crate::room::project_tables(model);
@@ -427,7 +427,9 @@ pub fn check(s: &Stair, rise: f64, rules: &StairRules) -> Vec<StairFault> {
         out.push(StairFault::Tread { have: b, min });
     }
     if let Some(max) = rules.risers_max {
-        let most = if s.by_steps() {
+        let most = if let Some(d) = &s.drawn {
+            d.sizes().2
+        } else if s.by_steps() {
             lay.risers
         } else {
             lay.flights.iter().map(|f| f.risers).max().unwrap_or(0)
@@ -444,7 +446,7 @@ pub fn check(s: &Stair, rise: f64, rules: &StairRules) -> Vec<StairFault> {
                 out.push(StairFault::Narrow { have, min });
             }
         }
-        if let Some(need) = rules.walk_from_outer(s.width) {
+        if let Some(need) = rules.walk_from_outer(s.width).filter(|_| s.drawn.is_none()) {
             let have = s.width - s.walk_from_inner();
             if (have - need).abs() > 5e-4 {
                 out.push(StairFault::Walk { have, need });

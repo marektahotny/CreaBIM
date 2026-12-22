@@ -327,7 +327,7 @@ fn bearing_system(cx: &Ctx) -> Option<&'static str> {
         if !outer.contains(&e.id) {
             continue;
         }
-        let area = w.start.distance(w.end) * w.height;
+        let area = w.start.distance(w.end) * w.height * creabim_core::wallshape::area_factor(w);
         let mats: Vec<creabim_core::ElementId> = match creabim_core::assembly_of(m, e) {
             Some((_, a)) => a
                 .layers

@@ -9,7 +9,7 @@
 //! over a door or a radiator under a window is fine.
 
 use crate::objects::{self, Object, ObjectType};
-use crate::{ElementId, ElementKind, Model, Opening, OpeningKind, Wall};
+use crate::{Element, ElementId, ElementKind, Model, Opening, OpeningKind, Wall};
 use glam::DVec2;
 
 /// How far in front of a door, on the side it doesn't open to, is kept
@@ -448,6 +448,29 @@ pub struct HandEdited {
     pub missing: Vec<crate::freeform::Datum>,
 }
 
+/// What of `e`'s shape was drawn by hand instead of following from its
+/// sizes, in words; none when nothing was.
+pub fn own_shape(e: &Element) -> Option<&'static str> {
+    match &e.kind {
+        ElementKind::Wall(w) if w.shape.is_some() => Some("Own outline or lean"),
+        ElementKind::Roof(r) if r.planes.is_some() => Some("Own roof planes"),
+        ElementKind::Stair(s) if s.drawn.is_some() => Some("Drawn steps"),
+        _ => None,
+    }
+}
+
+/// `e` with its shape following from its sizes again.
+pub fn without_own_shape(e: &Element) -> Element {
+    let mut out = e.clone();
+    match &mut out.kind {
+        ElementKind::Wall(w) => w.shape = None,
+        ElementKind::Roof(r) => r.planes = None,
+        ElementKind::Stair(s) => s.drawn = None,
+        _ => {}
+    }
+    out
+}
+
 /// The elements detached from what they were made from
 /// ([`crate::detach`]), so nothing keeps them in step with it, and the
 /// free forms ([`crate::freeform`]).
@@ -465,7 +488,12 @@ pub fn hand_edited(model: &Model) -> Vec<HandEdited> {
                 from: None,
                 missing: crate::freeform::missing(e),
             });
-            detached.into_iter().chain(free)
+            let shaped = own_shape(e).map(|_| HandEdited {
+                id: e.id,
+                from: Some(e.id),
+                missing: vec![],
+            });
+            detached.into_iter().chain(shaped).chain(free)
         })
         .collect()
 }
@@ -476,6 +504,11 @@ pub fn hand_report(model: &Model, found: &[HandEdited]) -> Vec<String> {
     found
         .iter()
         .map(|h| match h.from {
+            Some(from)
+                if from == h.id && model.get(from).is_some_and(|e| own_shape(e).is_some()) =>
+            {
+                format!("{} is edited by hand: its shape was drawn", name(h.id))
+            }
             Some(from) if from == h.id => format!(
                 "{} is edited by hand: its fittings or members were chosen",
                 name(h.id)

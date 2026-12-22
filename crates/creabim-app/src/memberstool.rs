@@ -1204,6 +1204,56 @@ pub fn new_stair(
     s
 }
 
+/// What a stair of drawn steps still has of its own: its carrier and
+/// finishes, thickness, direction and rise.
+fn drawn_stair_rows(ui: &mut egui::Ui, model: &Model, s: &mut Stair) -> &'static str {
+    use crate::app::shapeui::{degrees, metres};
+    let mut label = stair_build_fields(ui, s);
+    if metres(ui, "Waist", &mut s.waist, 0.05, 0.6) {
+        label = "Stair waist"
+    }
+    if degrees(
+        ui,
+        "Direction",
+        &mut s.direction,
+        -360.0,
+        360.0,
+        "Which way the stair climbs in plan; turns it whole",
+    ) {
+        label = "Turn stair"
+    }
+    let mut fixed = s.height.is_some();
+    if crate::props::switch(ui, &mut fixed, "Fixed rise (else up to the next level)").changed() {
+        s.height = fixed.then(|| s.rise(model));
+        label = "Stair rise";
+    }
+    if let Some(h) = &mut s.height {
+        if metres(ui, "Stair rise", h, 0.1, 20.0) {
+            label = "Stair rise";
+        }
+    }
+    let rise = s.rise(model);
+    let lay = s.layout(rise);
+    crate::props::note(
+        ui,
+        format!(
+            "{} {} {}, {} {}, {} {}. 2h + b = {}.",
+            lay.risers,
+            crate::i18n::t("risers of"),
+            crate::units::len(lay.riser),
+            crate::i18n::t("rise"),
+            crate::units::len(rise),
+            crate::i18n::t("shortest going"),
+            crate::units::len(s.tread),
+            crate::units::len(2.0 * lay.riser + s.tread),
+        ),
+    );
+    if stair_norm_rows(ui, model, s, rise) {
+        label = "Stair to the norm";
+    }
+    label
+}
+
 /// The stair on `level` whose footprint holds `p`.
 fn stair_at(model: &Model, level: ElementId, p: DVec2) -> Option<ElementId> {
     model.iter().find_map(|e| match &e.kind {
@@ -1976,27 +2026,33 @@ pub fn properties(ui: &mut egui::Ui, model: &Model, kind: &mut ElementKind) -> &
             );
         }
         ElementKind::Roof(r) => {
+            // its planes set by hand: the whole roof's shape and pitch
+            // don't make them any more
+            let own = r.planes.is_some();
             // each shape with its own picture
-            crate::props::Combo::new("Shape")
-                .selected_text(crate::i18n::tw(r.shape.label()))
-                .show_ui(ui, |ui| {
-                    for s in RoofShape::ALL {
-                        let pick = crate::props::picture_option(
-                            ui,
-                            r.shape == s,
-                            s.label(),
-                            |p, rect, st| roof_glyph(p, rect, st, s),
-                        );
-                        if pick.clicked() && r.shape != s {
-                            r.shape = s;
-                            label = "Roof shape"
+            if !own {
+                crate::props::Combo::new("Shape")
+                    .selected_text(crate::i18n::tw(r.shape.label()))
+                    .show_ui(ui, |ui| {
+                        for s in RoofShape::ALL {
+                            let pick = crate::props::picture_option(
+                                ui,
+                                r.shape == s,
+                                s.label(),
+                                |p, rect, st| roof_glyph(p, rect, st, s),
+                            );
+                            if pick.clicked() && r.shape != s {
+                                r.shape = s;
+                                label = "Roof shape"
+                            }
                         }
-                    }
-                });
-            if r.shape != RoofShape::Flat && deg(ui, "Pitch", &mut r.pitch, 1.0, 75.0) {
+                    });
+            }
+            if !own && r.shape != RoofShape::Flat && deg(ui, "Pitch", &mut r.pitch, 1.0, 75.0) {
                 label = "Roof pitch"
             }
             if num(ui, "Overhang", &mut r.overhang, 0.0, 5.0) {
+                r.follow_planes();
                 label = "Roof overhang"
             }
             if num(ui, "Thickness", &mut r.thickness, 0.02, 2.0) {
@@ -2008,7 +2064,7 @@ pub fn properties(ui: &mut egui::Ui, model: &Model, kind: &mut ElementKind) -> &
             // where the eaves end: a steep pitch with a long overhang hangs
             // them down past the walls, which then look gone (seen
             // replaying a 55° hip with 2 m eaves over 3 m walls)
-            if r.shape != RoofShape::Flat && r.overhang > 0.0 {
+            if !own && r.shape != RoofShape::Flat && r.overhang > 0.0 {
                 let drop = r.overhang * r.pitch.to_radians().tan();
                 let floor = creabim_core::members::elevation(model, r.level);
                 let eave = r.base(model) - drop - floor;
@@ -2028,8 +2084,12 @@ pub fn properties(ui: &mut egui::Ui, model: &Model, kind: &mut ElementKind) -> &
                     weak(ui, text);
                 }
             }
+            let l = crate::app::shapeui::roof_rows(ui, r);
+            if !l.is_empty() {
+                label = l;
+            }
             let n = r.boundary.len();
-            if matches!(r.shape, RoofShape::Shed | RoofShape::Gable) && n > 0 {
+            if !own && matches!(r.shape, RoofShape::Shed | RoofShape::Gable) && n > 0 {
                 let what = if r.shape == RoofShape::Shed {
                     "Low edge"
                 } else {
@@ -2068,7 +2128,8 @@ pub fn properties(ui: &mut egui::Ui, model: &Model, kind: &mut ElementKind) -> &
             }
             // each edge's own slope: a gable end (štít) or its own pitch,
             // on any outline (the slopes meet as its straight skeleton)
-            if matches!(r.shape, RoofShape::Hip | RoofShape::Gable)
+            if !own
+                && matches!(r.shape, RoofShape::Hip | RoofShape::Gable)
                 && n >= 3
                 && crate::props::subsection(
                     ui,
@@ -2206,7 +2267,7 @@ pub fn properties(ui: &mut egui::Ui, model: &Model, kind: &mut ElementKind) -> &
                 }
             }
             // whole roof shapes from PREFA's chart, at one go
-            if matches!(r.shape, RoofShape::Hip | RoofShape::Gable) && n >= 3 {
+            if !own && matches!(r.shape, RoofShape::Hip | RoofShape::Gable) && n >= 3 {
                 if crate::props::action(
                     ui,
                     "Roof shape",
@@ -2358,6 +2419,14 @@ pub fn properties(ui: &mut egui::Ui, model: &Model, kind: &mut ElementKind) -> &
             }
         }
         ElementKind::Stair(s) => {
+            let l = crate::app::shapeui::stair_rows_if(ui, model, s);
+            if !l.is_empty() {
+                label = l;
+            }
+            if s.drawn.is_some() {
+                let l = drawn_stair_rows(ui, model, s);
+                return if l.is_empty() { label } else { l };
+            }
             let mut ramp = s.ramp.is_some();
             if crate::props::choice(
                 ui,

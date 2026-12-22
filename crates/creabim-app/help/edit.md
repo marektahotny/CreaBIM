@@ -31,6 +31,17 @@ Some elements keep part of their link to what they hang on:
 
 *Manage › Model checks › Elements edited by hand* lists every detached element. Click a name to show it, or make it follow again from there.
 
+## Shape a wall, roof or stair by its points {#own-shape}
+
+Try this before a free form: the element keeps its sizes, layers, joins and calculations, and only the shape you need becomes yours.
+
+- **Wall**: *Own outline of the top* and *Own outline of the base* in *Properties* give a straight wall points along its top or base: a gable, a slant, a broken line, steps. Drag them in a section, an elevation or 3D, or type where along the wall and how high each lies. *Lean* tips the whole wall; *Inner face* tips that face alone, so the wall gets thinner or thicker upwards. Its core tapers and the layers keep their thickness.
+- **Roof**: *Own planes* makes each slope a plane of its own. Pick one and set its low edge, pitch and direction, or cut it in two and lift one half. Drag its middle up or down, its corners in plan. *Join* moves shared corners to where the planes really meet.
+- **Stair**: *Own steps* gives every step and landing its own outline; drag the corners in plan or 3D, add corners, split or remove steps. The risers go on sharing the rise equally.
+- **Stair from lines**: draw the front edge of each step as a line, select the lines and pick *Stair from these lines* in the right-click menu. Then mark the landings in *Properties*.
+
+Switch the setting off, and the shape follows from the element's sizes again.
+
 ## Turn an element into a free form {#freeform}
 
 What sizes can't describe, such as a gable wall with a broken top, a roof plane at another height or a stair with an irregular landing, is shaped by hand. Select a wall, slab, roof, stair, column or beam and press *Turn into a free form* in *Properties*. It works on several picked elements at once.

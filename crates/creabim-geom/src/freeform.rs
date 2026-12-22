@@ -520,6 +520,11 @@ struct Tops {
 
 impl Tops {
     fn of(m: &EditMesh, steps: f64) -> Tops {
+        Tops::steeper(m, steps, 0.1)
+    }
+
+    /// [`Tops::of`], of the faces whose normals rise more than `least`.
+    fn steeper(m: &EditMesh, steps: f64, least: f64) -> Tops {
         let mut mesh = EditMesh {
             vertices: m.vertices.clone(),
             faces: wide_triangles(m).map(|t| t.to_vec()).collect(),
@@ -531,7 +536,7 @@ impl Tops {
             let [a, b, c] = [f[0], f[1], f[2]];
             let at = |i: u32| points[i as usize];
             let n = (at(b) - at(a)).cross(at(c) - at(a)).normalize_or_zero();
-            if n.z > 0.1 {
+            if n.z > least {
                 faces.push(([a, b, c], n));
             }
         }
@@ -683,10 +688,10 @@ pub struct SeenEdge {
 
 /// The edges of free form `e` seen from above, each place in plan once.
 pub fn seen_edges(model: &Model, e: &Element) -> Vec<SeenEdge> {
-    let Some(m) = placed(model, e) else {
-        return vec![];
-    };
-    let tops = Tops::of(&m, 0.0);
+    placed(model, e).map_or(vec![], |m| edges_of(&Tops::of(&m, 0.0)))
+}
+
+fn edges_of(tops: &Tops) -> Vec<SeenEdge> {
     let mut faces: HashMap<(u32, u32), Vec<DVec3>> = HashMap::new();
     let mut order: Vec<(u32, u32)> = vec![];
     for (f, _) in &tops.faces {
@@ -755,6 +760,10 @@ fn split(a: DVec3, b: DVec3, z: f64) -> (Part, Part) {
 /// The lines of free form `e` seen under the plan's cut at `z`, but those
 /// lying in the cut's own outline `cut`.
 pub fn below_cut(model: &Model, e: &Element, z: f64, cut: &[Vec<DVec2>]) -> Vec<PlanItem> {
+    lines_under(e.id, seen_edges(model, e), z, cut)
+}
+
+fn lines_under(id: ElementId, edges: Vec<SeenEdge>, z: f64, cut: &[Vec<DVec2>]) -> Vec<PlanItem> {
     let on_cut = |p: DVec2, q: DVec2| {
         cut.iter().any(|c| {
             (0..c.len()).any(|i| {
@@ -766,13 +775,13 @@ pub fn below_cut(model: &Model, e: &Element, z: f64, cut: &[Vec<DVec2>]) -> Vec<
             })
         })
     };
-    seen_edges(model, e)
+    edges
         .into_iter()
         .filter_map(|x| {
             let (a, b) = split(x.a, x.b, z).0?;
             let (a, b) = (a.truncate(), b.truncate());
             (a.distance(b) > 1e-6 && !on_cut(a, b)).then_some(PlanItem::Line {
-                id: e.id,
+                id,
                 pen: Pen::Projection,
                 a,
                 b,
@@ -937,4 +946,60 @@ pub fn wall_cut(model: &Model, e: &Element, w: &Wall, z: f64) -> Vec<(Option<Ban
         .into_iter()
         .flat_map(|(b, m)| crate::slice::slice(&m, z).into_iter().map(move |p| (b, p)))
         .collect()
+}
+
+/// Does a plan cut `v` over wall `w`'s base have to follow its own shape:
+/// it leans, or its outline passes the cut?
+pub fn cuts_shape(w: &Wall, v: f64) -> bool {
+    w.shape.as_deref().is_some_and(|s| {
+        s.leans() || s.top.iter().any(|p| p.y <= v + 1e-3) || s.base.iter().any(|p| p.y >= v - 1e-3)
+    })
+}
+
+/// A wall with a shape of its own as a plan cut at `z` shows it: the cut
+/// of each of its layers, its openings not cut, and what is seen of it
+/// under the cut.
+#[allow(clippy::type_complexity)]
+pub fn shaped_cut(
+    model: &Model,
+    e: &Element,
+    w: &Wall,
+    joins: &HashMap<ElementId, creabim_core::WallEnds>,
+    z: f64,
+) -> (Vec<(Option<Band>, Vec<DVec2>)>, Vec<PlanItem>) {
+    let base = model.level(w.level).map_or(0.0, |l| l.elevation);
+    let ends = joins.get(&e.id).cloned().unwrap_or_default();
+    let top = creabim_core::walls::wall_profile(model, w);
+    let t = w.thickness / 2.0;
+    let bands: Vec<Option<Band>> = match assembly::assembly_of(model, e) {
+        Some((_, a)) => assembly::wall_bands(a, w).into_iter().map(Some).collect(),
+        None => vec![None],
+    };
+    let cut = bands
+        .into_iter()
+        .filter(|b| b.is_none_or(|b| b.s1 - b.s0 > 1e-9))
+        .flat_map(|b| {
+            let (span, core, ext, vext) = b.map_or(((-t, t), false, [0.0; 2], [0.0; 2]), |b| {
+                ((b.s0, b.s1), b.core, b.ext, b.vext)
+            });
+            let m = crate::wall::wall_layer_mesh_v(
+                w,
+                base,
+                &[],
+                &ends,
+                top.as_ref(),
+                span,
+                core,
+                ext,
+                vext,
+            );
+            crate::slice::slice(&m, z).into_iter().map(move |p| (b, p))
+        })
+        .collect();
+    let mut under = vec![];
+    if let Some(m) = shape_of(model, e, joins) {
+        let edges = edges_of(&Tops::steeper(&to_edit(&m), 0.0, 1e-3));
+        under = lines_under(e.id, edges, z, &crate::slice::slice(&m, z));
+    }
+    (cut, under)
 }

@@ -623,6 +623,11 @@ pub struct Roof {
     /// or verge along them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub butts: Vec<usize>,
+    /// Its slopes as planes of their own, set by hand
+    /// ([`crate::roofplanes`]), instead of from its outline and pitch;
+    /// none for most roofs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planes: Option<Vec<RoofFace>>,
 }
 
 /// A roof's laths and counter-laths (latovanie, kontralaty), as George's
@@ -673,7 +678,7 @@ fn distance_to_outline(o: &[DVec2], p: DVec2) -> f64 {
 
 /// One flat piece of a roof's underside: its outline in plan and the plane
 /// `z = c + g · p` (relative to the roof's base).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RoofFace {
     pub outline: Vec<DVec2>,
     pub g: DVec2,
@@ -741,6 +746,7 @@ impl Roof {
             slopes: vec![],
             battens: None,
             butts: vec![],
+            planes: None,
         }
     }
 
@@ -850,6 +856,9 @@ impl Roof {
     /// hand pushed out or pulled in.
     pub fn layer_eaves(&self, layer: usize) -> Vec<DVec2> {
         let eaves = self.eave_outline();
+        if self.planes.is_some() {
+            return eaves;
+        }
         let by = crate::layer_edge_offsets(&self.layer_edges, layer, eaves.len());
         offset_edges(&eaves, &by)
     }
@@ -879,9 +888,19 @@ impl Roof {
                 if a.distance(b) <= 1e-6 {
                     continue;
                 }
+                // planes set by hand may pass at different heights: an edge
+                // of each then, not one fold
+                let own = self.planes.is_some();
+                let level = |z: f64, w: f64| !own || (z - w).abs() < 1e-3;
                 match seen.iter_mut().find(|(s, _)| {
-                    (s.a.distance(a) < 1e-6 && s.b.distance(b) < 1e-6)
-                        || (s.a.distance(b) < 1e-6 && s.b.distance(a) < 1e-6)
+                    (s.a.distance(a) < 1e-6
+                        && s.b.distance(b) < 1e-6
+                        && level(s.za, f.z(a))
+                        && level(s.zb, f.z(b)))
+                        || (s.a.distance(b) < 1e-6
+                            && s.b.distance(a) < 1e-6
+                            && level(s.za, f.z(b))
+                            && level(s.zb, f.z(a)))
                 }) {
                     Some((s, by)) => {
                         s.faces += 1;
@@ -951,6 +970,9 @@ impl Roof {
 
     /// The pieces of the underside over outline `eaves`.
     fn faces_over(&self, eaves: Vec<DVec2>) -> Vec<RoofFace> {
+        if let Some(own) = &self.planes {
+            return own.clone();
+        }
         let n = self.boundary.len();
         if n < 3 {
             return vec![];
@@ -1251,6 +1273,10 @@ pub struct Stair {
     /// followed by the riser height, going and count the norm wants.
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub to_norm: bool,
+    /// Its steps drawn by hand ([`crate::stairdraw`]) instead of laid out
+    /// from its sizes and form; none for most stairs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawn: Option<Box<crate::stairdraw::DrawnSteps>>,
 }
 
 fn default_well() -> f64 {
@@ -1608,6 +1634,7 @@ impl Stair {
             flats: false,
             lift: false,
             to_norm: true,
+            drawn: None,
         }
     }
 
@@ -1626,6 +1653,9 @@ impl Stair {
     /// Laid out tread by tread (winders, spirals) rather than in
     /// straight flights.
     pub fn by_steps(&self) -> bool {
+        if self.drawn.is_some() {
+            return true;
+        }
         match self.form() {
             StairShape::Spiral => true,
             StairShape::L | StairShape::U => self.winders,
@@ -2557,6 +2587,7 @@ pub fn validate(kind: &ElementKind) -> Result<(), String> {
                     r.pitch
                 ));
             }
+            crate::roofplanes::validate(r)?;
             crate::slab::check_holes(&r.holes)
         }
         ElementKind::Stair(s) => {
@@ -2571,6 +2602,9 @@ pub fn validate(kind: &ElementKind) -> Result<(), String> {
             }
             if !s.start.is_finite() {
                 return Err("stair start must be finite".into());
+            }
+            if let Some(d) = &s.drawn {
+                d.validate()?;
             }
             Ok(())
         }
@@ -2753,6 +2787,7 @@ pub fn transform(model: &Model, kind: &mut ElementKind, t: &Xform) -> Option<()>
                 *p = t.point2(*p);
             }
             r.base_offset += dz;
+            r.transform_planes(t);
             if crate::polygon::signed_area2(&r.boundary) < 0.0 {
                 // a mirror: run the outline the other way, keeping its eave
                 let n = r.boundary.len();
@@ -2769,6 +2804,11 @@ pub fn transform(model: &Model, kind: &mut ElementKind, t: &Xform) -> Option<()>
             if let (Xform::Stretch { factor, .. }, Some(l)) = (t, s.landing.as_mut()) {
                 if factor.x * factor.y < 0.0 {
                     l.left = !l.left;
+                }
+            }
+            if let (Xform::Stretch { factor, .. }, Some(d)) = (t, s.drawn.as_mut()) {
+                if factor.x * factor.y < 0.0 {
+                    d.mirror();
                 }
             }
         }
@@ -2871,6 +2911,18 @@ pub fn grips(model: &Model, e: &Element) -> Vec<Grip> {
         how: GripMove::Vertical,
     };
     match &e.kind {
+        // the points of a wall's own outline
+        ElementKind::Wall(w) => {
+            let z = crate::walls::base_z(model, w);
+            let d = w.direction();
+            crate::wallshape::points(w)
+                .into_iter()
+                .map(|p| Grip {
+                    at: (w.start + d * p.x * w.length()).extend(z + p.y),
+                    how: GripMove::Upright(d),
+                })
+                .collect()
+        }
         ElementKind::Column(c) => {
             let (z0, z1) = c.span(model);
             // the base grip moves it across the plan; the two upright
@@ -2898,6 +2950,18 @@ pub fn grips(model: &Model, e: &Element) -> Vec<Grip> {
         }
         ElementKind::Roof(r) => {
             let z = r.base(model);
+            // its own planes: their corners, then each one's height
+            if let Some(planes) = &r.planes {
+                return r
+                    .plane_corners()
+                    .into_iter()
+                    .map(|(p, h)| flat(p.extend(z + h)))
+                    .chain(planes.iter().map(|f| {
+                        let (p, h) = crate::roofplanes::middle(f);
+                        up(p.extend(z + h))
+                    }))
+                    .collect();
+            }
             let mut out: Vec<Grip> = r.boundary.iter().map(|p| flat(p.extend(z))).collect();
             let c = r.boundary.iter().copied().sum::<DVec2>() / r.boundary.len().max(1) as f64;
             out.push(up(c.extend(z + r.peak())));
@@ -2909,6 +2973,17 @@ pub fn grips(model: &Model, e: &Element) -> Vec<Grip> {
             let z = s.base(model);
             let f = lay.flights[0];
             let mut out = vec![flat(s.start.extend(z))];
+            // drawn steps: their corners, each on its lowest tread
+            if let Some(d) = &s.drawn {
+                let zs = d.heights();
+                out.extend(
+                    d.points()
+                        .into_iter()
+                        .zip(zs)
+                        .map(|(p, k)| flat(s.step_to_model(p).extend(z + k * lay.riser))),
+                );
+                return out;
+            }
             // the far side of the first flight sets its width
             out.push(Grip {
                 at: (f.start + f.dir.perp() * s.width / 2.0).extend(z),
@@ -3136,6 +3211,13 @@ pub fn drag_grip(
     let grips = grips(model, e);
     let g = *grips.get(i).ok_or("no such handle")?;
     match &mut e.kind {
+        ElementKind::Wall(w) => {
+            let at = *crate::wallshape::points(w).get(i).ok_or("no such handle")?;
+            let len = w.length().max(1e-9);
+            let along = d.truncate().dot(w.direction());
+            let by = DVec2::new(round(along, step) / len, round(d.z, step));
+            crate::wallshape::set_point(w, i, at + by);
+        }
         ElementKind::Column(c) => match i {
             0 => c.position = now.truncate(),
             1 => {
@@ -3190,6 +3272,14 @@ pub fn drag_grip(
             }
             p.validate()?;
         }
+        ElementKind::Roof(r) if r.planes.is_some() => {
+            let n = r.plane_corners().len();
+            if i < n {
+                r.move_plane_corner(i, now.truncate());
+            } else if let Some(f) = r.planes.as_mut().and_then(|p| p.get_mut(i - n)) {
+                f.c += round(d.z, step);
+            }
+        }
         ElementKind::Roof(r) => {
             let n = r.boundary.len();
             if i < n {
@@ -3208,6 +3298,13 @@ pub fn drag_grip(
         }
         ElementKind::Stair(s) => match i {
             0 => s.start = now.truncate(),
+            _ if s.drawn.is_some() => {
+                let to = s.step_to_local(now.truncate());
+                if let Some(d) = &mut s.drawn {
+                    d.move_point(i - 1, to);
+                }
+                s.follow_steps();
+            }
             1 => {
                 let GripMove::Along(dir) = g.how else {
                     return Ok(());
@@ -3510,6 +3607,7 @@ mod tests {
             slopes: vec![],
             battens: None,
             butts: vec![],
+            planes: None,
         };
         crate::set_layer_edge(&mut r.layer_edges, 0, 0, 0.1);
         let ys = |faces: &[RoofFace]| {

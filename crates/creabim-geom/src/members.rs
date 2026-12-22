@@ -606,6 +606,9 @@ pub fn roof_mesh(r: &Roof, base: f64) -> TriMesh {
 /// One layer of a layered roof: the part of the roof from `from` to `to`
 /// above its underside, measured upright.
 pub fn roof_layer_mesh(r: &Roof, base: f64, from: f64, to: f64, layer: Option<usize>) -> TriMesh {
+    if let Some(planes) = &r.planes {
+        return planes_layer_mesh(r, planes, base, from, to);
+    }
     if let Some(m) = varied_layer_mesh(r, base, from, to, layer) {
         return m;
     }
@@ -652,6 +655,90 @@ pub fn roof_layer_mesh(r: &Roof, base: f64, from: f64, to: f64, layer: Option<us
             let e = (pts[j] - pts[i]).normalize_or_zero();
             let out = if ccw { -e.perp() } else { e.perp() };
             m.add_quad([lo[i], lo[j], hi[j], hi[i]], out.extend(0.0));
+        }
+    }
+    m
+}
+
+/// One layer of a roof of its own planes: each its solid, closed by
+/// upright sides where the one next to it lies at another height. Planes
+/// that meet have one upright thickness, so their tops meet too; the
+/// slopes of the others are each as thick as the build-up says, square to
+/// them.
+fn planes_layer_mesh(
+    r: &Roof,
+    planes: &[members::RoofFace],
+    base: f64,
+    from: f64,
+    to: f64,
+) -> TriMesh {
+    let main = r.vertical_thickness() / r.thickness.max(1e-9);
+    let steep = |f: &members::RoofFace| (1.0 + f.g.length_squared()).sqrt();
+    let n = planes.len();
+    // which planes meet along an edge
+    let meets = |a: &members::RoofFace, b: &members::RoofFace| {
+        let on = |p: DVec2| {
+            let same = |q: &DVec2| q.distance(p) < 1e-4;
+            b.outline.iter().any(same) && (a.z(p) - b.z(p)).abs() < 1e-3
+        };
+        let m = a.outline.len();
+        (0..m).any(|i| on(a.outline[i]) && on(a.outline[(i + 1) % m]))
+    };
+    let mut group: Vec<usize> = (0..n).collect();
+    for i in 0..n {
+        for j in 0..n {
+            if i != j && meets(&planes[i], &planes[j]) {
+                let (a, b) = (group[i], group[j]);
+                group.iter_mut().filter(|g| **g == b).for_each(|g| *g = a);
+            }
+        }
+    }
+    let k: Vec<f64> = (0..n)
+        .map(|i| {
+            let own = steep(&planes[i]);
+            let alike = (0..n)
+                .filter(|j| group[*j] == group[i])
+                .all(|j| (steep(&planes[j]) - own).abs() < 1e-6);
+            if alike {
+                own
+            } else {
+                main
+            }
+        })
+        .collect();
+    let mut m = TriMesh::default();
+    for (i, f) in planes.iter().enumerate() {
+        let pts = &f.outline;
+        let tris = triangulate(pts);
+        let at = |p: DVec2, d: f64| p.extend(base + f.z(p) + d / main * k[i]);
+        let lo: Vec<DVec3> = pts.iter().map(|p| at(*p, from)).collect();
+        let hi: Vec<DVec3> = pts.iter().map(|p| at(*p, to)).collect();
+        let up = DVec3::new(-f.g.x, -f.g.y, 1.0);
+        m.add_polygon(&hi, &tris, up);
+        m.add_polygon(&lo, &tris, -up);
+        let ccw = crate::triangulate::signed_area2(pts) > 0.0;
+        let c = pts.len();
+        for a in 0..c {
+            let b = (a + 1) % c;
+            // none between two of one slope, meeting
+            let inside = planes.iter().enumerate().any(|(j, g)| {
+                let q = g.outline.len();
+                j != i
+                    && (k[j] - k[i]).abs() < 1e-9
+                    && (0..q).any(|x| {
+                        let (p, r) = (g.outline[x], g.outline[(x + 1) % q]);
+                        p.distance(pts[b]) < 1e-4
+                            && r.distance(pts[a]) < 1e-4
+                            && (g.z(p) - f.z(pts[b])).abs() < 1e-3
+                            && (g.z(r) - f.z(pts[a])).abs() < 1e-3
+                    })
+            });
+            if inside {
+                continue;
+            }
+            let e = (pts[b] - pts[a]).normalize_or_zero();
+            let out = if ccw { -e.perp() } else { e.perp() };
+            m.add_quad([lo[a], lo[b], hi[b], hi[a]], out.extend(0.0));
         }
     }
     m

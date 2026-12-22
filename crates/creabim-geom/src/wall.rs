@@ -1,7 +1,7 @@
 use crate::TriMesh;
 use creabim_core::walls::TopProfile;
 use creabim_core::{Opening, Wall, WallEnds};
-use glam::DVec3;
+use glam::{DVec2, DVec3};
 
 /// Rectangles in wall-local coordinates: `u` along the wall, `v` up from its base.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -184,10 +184,23 @@ pub fn wall_layer_mesh_v(
     let z0 = base_z + wall.base_offset;
     // an attached top comes down no lower than the heads of openings
     let floor = vs[vs.len().saturating_sub(2)].max(0.0) + 0.01;
-    let p = |u: f64, v: f64, w: f64| -> DVec3 {
+    let own = wall.shape.as_deref();
+    let (own_top, own_base) = (
+        own.is_some_and(|s| !s.top.is_empty()),
+        own.is_some_and(|s| !s.base.is_empty()),
+    );
+    let lean = top.and_then(|t| t.lean);
+    let place = |u: f64, w: f64, end_w: f64| -> DVec2 {
         // the end grid lines and gap sides follow the joins; a curved
         // wall is laid round its arc
-        let xy = ends.lay(wall, u, w, core, ext, &edges);
+        if wall.is_arc() {
+            ends.lay(wall, u, w, core, ext, &edges)
+        } else {
+            let u = ends.place_layer(wall, u, end_w, core, ext);
+            wall.start + d * u + n2 * w
+        }
+    };
+    let height = |xy: DVec2, v: f64| -> f64 {
         let z = match top {
             // a base standing on a sloped slab follows its top (George
             // 2026-12-10); off the slab it stays at its own height
@@ -200,19 +213,61 @@ pub fn wall_layer_mesh_v(
                     .iter()
                     .filter_map(|o| t.z_at(xy + d * *o))
                     .next();
-                near.map_or(z0 + h, |z| z.max(z0 + floor.min(h)))
+                // its own outline is as drawn
+                let floor = if own_top { 0.0 } else { floor.min(h) };
+                near.map_or(z0 + h, |z| z.max(z0 + floor))
+            }
+            // between its own base and top: a window's head or sill goes
+            // on past where the wall is lower
+            Some(t) if own_top || own_base => {
+                let mut z = z0 + v;
+                if own_top {
+                    z = t.z_at(xy).map_or(z, |top| z.min(top));
+                }
+                if own_base {
+                    z = t.base_at(xy).map_or(z, |base| z.max(base));
+                }
+                z
             }
             _ => z0 + v,
         };
         // a layer run on past the base or the top, or stopped short
-        let z = if v <= 1e-9 {
+        if v <= 1e-9 {
             z - vext[0]
         } else if v >= h - 1e-9 {
             z + vext[1]
         } else {
             z
+        }
+    };
+    let p = |u: f64, v: f64, w: f64| -> DVec3 {
+        let Some(l) = lean else {
+            let xy = place(u, w, w);
+            return xy.extend(height(xy, v));
         };
-        DVec3::new(xy.x, xy.y, z)
+        // it stands over another place at each height, and its height is
+        // of the place it is over
+        let mitred = l.mitred[usize::from(u > len / 2.0)];
+        let mut up = v;
+        let mut xy = DVec2::ZERO;
+        for _ in 0..8 {
+            let s = l.at(w, up);
+            xy = place(u, s, if mitred { s } else { w });
+            up = height(xy, v) - z0;
+        }
+        xy.extend(z0 + up)
+    };
+    // a leaning wall's faces are shaded as they lie
+    let faced = |q: &[DVec3; 4], n: DVec3| -> DVec3 {
+        if lean.is_none() {
+            return n;
+        }
+        let m = (q[2] - q[0]).cross(q[3] - q[1]).normalize_or(n);
+        if m.dot(n) < 0.0 {
+            -m
+        } else {
+            m
+        }
     };
     let along = DVec3::new(d.x, d.y, 0.0);
     let across = DVec3::new(n2.x, n2.y, 0.0);
@@ -235,16 +290,12 @@ pub fn wall_layer_mesh_v(
                     (along, across)
                 };
                 if !solid(i, j, k + 1) {
-                    m.add_quad(
-                        [p(ua, va, hi), p(ub, va, hi), p(ub, vb, hi), p(ua, vb, hi)],
-                        across,
-                    );
+                    let q = [p(ua, va, hi), p(ub, va, hi), p(ub, vb, hi), p(ua, vb, hi)];
+                    m.add_quad(q, faced(&q, across));
                 }
                 if !solid(i, j, k - 1) {
-                    m.add_quad(
-                        [p(ua, va, lo), p(ub, va, lo), p(ub, vb, lo), p(ua, vb, lo)],
-                        -across,
-                    );
+                    let q = [p(ua, va, lo), p(ub, va, lo), p(ub, vb, lo), p(ua, vb, lo)];
+                    m.add_quad(q, faced(&q, -across));
                 }
                 if !solid(i - 1, j, k) {
                     m.add_quad(
@@ -274,6 +325,29 @@ pub fn wall_layer_mesh_v(
         }
     }
     m
+}
+
+/// What stands in a leaning wall (a window, its reveals), drawn as in a
+/// plumb one, put where the wall is at each height; `z0` is its base.
+pub fn lean_mesh(m: &mut TriMesh, w: &Wall, lean: &creabim_core::wallshape::Lean, z0: f64) {
+    let (d, n) = (w.direction(), w.direction().perp());
+    for p in &mut m.positions {
+        let q = DVec2::new(f64::from(p[0]), f64::from(p[1])) - w.start;
+        let s = q.dot(n);
+        let at = w.start + d * q.dot(d) + n * lean.at(s, f64::from(p[2]) - z0);
+        *p = [at.x as f32, at.y as f32, p[2]];
+    }
+    for t in m.indices.chunks_exact(3) {
+        let [a, b, c] =
+            [t[0], t[1], t[2]].map(|i| glam::Vec3::from(m.positions[i as usize]).as_dvec3());
+        let f = (b - a).cross(c - a).normalize_or_zero().as_vec3();
+        for i in t {
+            let was = glam::Vec3::from(m.normals[*i as usize]);
+            if f != glam::Vec3::ZERO && was.dot(f) > 0.5 {
+                m.normals[*i as usize] = f.into();
+            }
+        }
+    }
 }
 
 /// Normal of a vertical end face running from `a` to `b` in plan, facing `towards`.

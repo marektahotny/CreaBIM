@@ -842,7 +842,7 @@ pub fn facades(model: &Model) -> Vec<Facade> {
             }
         };
         f.length += len;
-        f.area += len * w.height;
+        f.area += len * w.height * creabim_core::wallshape::area_factor(w);
         f.open += open;
     }
     let z = |f: &Facade| model.level(f.level).map_or(0.0, |l| l.elevation);
