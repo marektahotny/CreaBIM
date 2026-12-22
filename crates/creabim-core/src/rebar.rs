@@ -87,6 +87,38 @@ pub enum Shape {
     /// An L bar: its two legs, outer sizes (a ring beam's corner bar,
     /// lapped with the bars of both arms).
     Angle { a: f64, b: f64 },
+    /// A bar along the element, `length` over its bends, both its ends
+    /// bent up 90° by `hook` (outer sizes): a lintel's bottom bars that
+    /// anchor only with hooks (STN EN 1992-1-1 Figure 8.1 b).
+    Hooked { length: f64, hook: f64 },
+}
+
+/// Which ends a closer zone is at.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ZoneAt {
+    #[default]
+    Both,
+    /// The left end, a column's foot.
+    Start,
+    /// The right end, a column's top.
+    End,
+}
+
+impl ZoneAt {
+    pub const ALL: [ZoneAt; 3] = [ZoneAt::Both, ZoneAt::Start, ZoneAt::End];
+
+    fn is_both(&self) -> bool {
+        *self == ZoneAt::Both
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ZoneAt::Both => "Both ends",
+            ZoneAt::Start => "Start (a column's foot)",
+            ZoneAt::End => "End (a column's top)",
+        }
+    }
 }
 
 /// Stirrups closer at the ends (zhustenie strmeňov): from each end
@@ -96,6 +128,8 @@ pub enum Shape {
 pub struct Zone {
     pub length: f64,
     pub spacing: f64,
+    #[serde(default, skip_serializing_if = "ZoneAt::is_both")]
+    pub at: ZoneAt,
 }
 
 /// One bar mark of an element.
@@ -177,6 +211,9 @@ impl Bar {
             } => format!("W{}/{}x{}+{}", n(self.phi), n(width), n(height), n(hook)),
             Shape::Run { lap, .. } => format!("R{}+{}", n(self.phi), n(lap)),
             Shape::Angle { a, b } => format!("L{}/{}x{}", n(self.phi), n(a), n(b)),
+            Shape::Hooked { length, hook } => {
+                format!("U{}/{}+{}", n(self.phi), n(length), n(hook))
+            }
         }
     }
 
@@ -191,6 +228,7 @@ impl Bar {
             } => 2.0 * (width + height) + 2.0 * hook,
             Shape::Run { metres, .. } => metres * 1000.0,
             Shape::Angle { a, b } => a + b,
+            Shape::Hooked { length, hook } => length + 2.0 * hook,
         }
     }
 
@@ -405,22 +443,30 @@ pub fn stirrup_places(len: f64, cover: f64, spacing: f64, zones: &[Zone]) -> Vec
     if spacing <= 0.0 || len <= 2.0 * cover {
         return vec![];
     }
-    let half = len / 2.0;
-    let mut left = vec![cover];
-    for z in zones {
-        if z.spacing <= 0.0 {
-            continue;
+    // one end's stirrups inward, none past `most` from it
+    let side = |not: ZoneAt, most: f64| {
+        let mut out = vec![cover];
+        for z in zones.iter().filter(|z| z.at != not && z.spacing > 0.0) {
+            let start = *out.last().unwrap_or(&cover);
+            let end = (start + z.length).min(most);
+            let mut x = start + z.spacing;
+            while x <= end + 1e-6 {
+                out.push(x);
+                x += z.spacing;
+            }
         }
-        let start = *left.last().unwrap_or(&cover);
-        let end = (start + z.length).min(half);
-        let mut x = start + z.spacing;
-        while x <= end + 1e-6 {
-            left.push(x);
-            x += z.spacing;
-        }
-    }
+        out
+    };
+    let right = side(ZoneAt::Start, len / 2.0);
+    // a zone at the start alone may run on past the middle
+    let most = if zones.iter().any(|z| z.at == ZoneAt::Start) {
+        len - right.last().unwrap_or(&cover)
+    } else {
+        len / 2.0
+    };
+    let left = side(ZoneAt::End, most);
     let a = *left.last().unwrap_or(&cover);
-    let b = len - a;
+    let b = len - right.last().unwrap_or(&cover);
     let mut middle = vec![];
     if b - a > 1e-6 {
         let g = b - a;
@@ -446,7 +492,10 @@ pub fn stirrup_places(len: f64, cover: f64, spacing: f64, zones: &[Zone]) -> Vec
     let mut out = left.clone();
     out.extend(middle);
     if b - a > 1e-6 {
-        out.extend(left.iter().rev().map(|x| len - x));
+        out.extend(right.iter().rev().map(|x| len - x));
+    } else {
+        // both sides' zones met in one place
+        out.extend(right.iter().rev().skip(1).map(|x| len - x));
     }
     out
 }
@@ -454,6 +503,35 @@ pub fn stirrup_places(len: f64, cover: f64, spacing: f64, zones: &[Zone]) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_zone_at_the_start_alone_may_pass_the_middle() {
+        let z = |length, spacing, at| Zone {
+            length,
+            spacing,
+            at,
+        };
+        let p = stirrup_places(
+            3000.0,
+            50.0,
+            200.0,
+            &[
+                z(1800.0, 100.0, ZoneAt::Start),
+                z(200.0, 100.0, ZoneAt::End),
+            ],
+        );
+        assert_eq!((p[0], *p.last().unwrap()), (50.0, 2950.0));
+        assert!(p.windows(2).all(|w| w[1] > w[0] + 1.0));
+        let widest = |lo: f64, hi: f64| {
+            p.windows(2)
+                .filter(|w| w[0] >= lo - 1e-6 && w[1] <= hi + 1e-6)
+                .map(|w| w[1] - w[0])
+                .fold(0.0, f64::max)
+        };
+        assert!(widest(50.0, 1850.0) <= 100.0 + 1e-6);
+        assert!(widest(2750.0, 2950.0) <= 100.0 + 1e-6);
+        assert!(widest(0.0, 3000.0) > 150.0);
+    }
 
     #[test]
     fn masses_are_the_nominal_ones() {
@@ -565,6 +643,7 @@ mod tests {
         let z = [Zone {
             length: 500.0,
             spacing: 125.0,
+            at: ZoneAt::Both,
         }];
         let p = stirrup_places(2000.0, 25.0, 200.0, &z);
         assert_eq!(p.first(), Some(&25.0));

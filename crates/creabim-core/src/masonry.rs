@@ -3094,12 +3094,47 @@ pub fn ring_ends(model: &Model, id: ElementId, w: &Wall) -> (f64, f64) {
     (ends[0], ends[1])
 }
 
-/// How long the tie ring beam `b` is part of runs along its wall, m:
-/// from the first piece's end to the last's, the RC lintels merged with
-/// it carrying it on between them (STN EN 1992-1-1, 9.10.2.2: li is the
-/// wall's, not a cut piece's).
-pub fn tie_length(model: &Model, b: &Beam) -> f64 {
-    let whole = || -> Option<f64> {
+/// The bay li of the tie ring beam `b` is part of, m (STN EN 1992-1-1,
+/// 9.10.2.2): the tie runs along its wall from the first piece's end to
+/// the last's, the RC lintels merged with it carrying it on, and the ring
+/// beams joined into it from the side hold it on the way. The longest bay
+/// counts, on the safe side, not only the end ones.
+pub fn tie_bay(model: &Model, b: &Beam) -> f64 {
+    let run = tie_run(model, b);
+    let dir = (b.end - b.start).normalize_or_zero();
+    let len = run.0.distance(run.1);
+    let mut at = vec![0.0, len];
+    for e in model.iter() {
+        let ElementKind::Beam(r) = &e.kind else {
+            continue;
+        };
+        let d = (r.end - r.start).normalize_or_zero();
+        if e.name != RING_BEAM
+            || r.lintel.is_some()
+            || r.piece.is_some()
+            || r.level != b.level
+            || d.dot(dir).abs() > 0.5
+        {
+            continue;
+        }
+        let along = (run.1 - run.0).normalize_or_zero();
+        let side = |p: DVec2| (p - run.0).perp_dot(along);
+        let (s0, s1) = (side(r.start), side(r.end));
+        let reach = b.width / 2.0 + 0.15;
+        if s0.min(s1) > reach || s0.max(s1) < -reach {
+            continue;
+        }
+        // where its axis meets the tie's
+        let near = if s0.abs() < s1.abs() { r.start } else { r.end };
+        at.push((near - run.0).dot(along).clamp(0.0, len));
+    }
+    at.sort_by(f64::total_cmp);
+    at.windows(2).map(|w| w[1] - w[0]).fold(0.0, f64::max)
+}
+
+/// The ends of the tie ring beam `b` is part of, along its wall.
+fn tie_run(model: &Model, b: &Beam) -> (DVec2, DVec2) {
+    let whole = || -> Option<(DVec2, DVec2)> {
         let wid = ring_wall(model, b)?;
         let ElementKind::Wall(w) = &model.get(wid)?.kind else {
             return None;
@@ -3134,9 +3169,9 @@ pub fn tie_length(model: &Model, b: &Beam) -> f64 {
                 }
             }
         }
-        Some(hi - lo)
+        Some((w.start + d * lo, w.start + d * hi))
     };
-    whole().unwrap_or_else(|| b.length())
+    whole().unwrap_or((b.start, b.end))
 }
 
 /// Whether the cast lintel `b` meets a ring beam on its wall at one of
@@ -4385,6 +4420,29 @@ mod tests {
             let (r0, r1) = (a.min(c), a.max(c));
             assert!(r1 <= l0 + 1e-6 || r0 >= l1 - 1e-6, "{r0} {r1} / {l0} {l1}");
         }
+    }
+
+    /// A tie 10 m long with a ring beam joined in at 4 m: its bay is 6 m.
+    #[test]
+    fn a_ties_bay_ends_at_the_ring_beam_joined_in() {
+        let mut m = crate::starter::starter_house();
+        let level = m.levels().next().unwrap().0.id;
+        let mut put = |a: DVec2, b: DVec2| {
+            let mut beam = Beam::new(level, a, b);
+            beam.width = 0.25;
+            beam.depth = 0.25;
+            let e = Element::new(RING_BEAM, ElementKind::Beam(beam.clone()));
+            crate::Transaction::new("ring")
+                .insert(e)
+                .apply(&mut m)
+                .unwrap();
+            beam
+        };
+        let y = 100.0;
+        let tie = put(DVec2::new(0.0, y), DVec2::new(10.0, y));
+        put(DVec2::new(4.0, y + 0.125), DVec2::new(4.0, y + 5.0));
+        put(DVec2::new(8.0, y + 1.0), DVec2::new(8.0, y + 5.0));
+        assert!((tie_bay(&m, &tie) - 6.0).abs() < 1e-9);
     }
 
     /// A lintel only touching the ring beam merges with it too, though

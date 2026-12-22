@@ -77,6 +77,7 @@ pub struct ColNorm {
     pub as_min_ac: f64,
     pub as_max: f64,
     pub c_sin: f64,
+    pub c_const: f64,
     pub n_bal: f64,
     pub eps_c3: f64,
     /// MPa.
@@ -141,6 +142,7 @@ impl ColNorm {
         let as_min_n = d("As_min_col_N");
         let as_min_ac = d("As_min_col");
         let c_sin = d("c_curv_sin");
+        let c_const = d("c_curv_const");
         let n_bal = d("n_bal");
         let eps_c3 = v(T_STRAIN, concrete, "eps_c3") / 1000.0;
         let ecm = v(statics::T_CONCRETE, concrete, "Ecm") * 1000.0;
@@ -200,6 +202,7 @@ impl ColNorm {
             as_min_ac,
             as_max,
             c_sin,
+            c_const,
             n_bal,
             eps_c3,
             ecm,
@@ -441,7 +444,13 @@ impl Section<'_> {
     /// neutral axis `x` mm under the compressed face in direction `k`.
     fn forces(&self, k: usize, x: f64) -> (f64, f64) {
         let (eta, lam) = self.n.block();
-        let fc = eta * self.n.fcd;
+        // a zone narrowing towards the compressed face: 10 % less
+        // (3.1.7(3), the note)
+        let narrows = match self.shape {
+            Shape::Rect { .. } => 1.0,
+            Shape::Round { .. } => 0.9,
+        };
+        let fc = narrows * eta * self.n.fcd;
         let dd = self.shape.depth(k);
         let s = (lam * x).min(dd);
         let (mut nn, mut mm) = (0.0, 0.0);
@@ -643,10 +652,23 @@ impl BeamCheck {
     }
 }
 
+/// What a frame beam's serviceability takes: the quasi-permanent moments
+/// in the span and over the supports (≤ 0), kNm, its longest span between
+/// supports and its longest free end, m.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Service {
+    pub m_pos: f64,
+    pub m_neg: f64,
+    pub span: f64,
+    pub free: f64,
+}
+
 /// Designs a frame beam b × h (m) for M+ (span), M− (supports, ≤ 0) and
 /// V by design, kNm and kN: bending (3.1.7), As,min/As,max (9.2.1.1),
 /// the top at least β1 of the span's moment (9.2.1.2(1)), shear (6.2.2,
-/// 6.2.3) with ρw,min and sl,max (9.2.2).
+/// 6.2.3) with ρw,min and sl,max (9.2.2), the span over the depth (7.4.2,
+/// each span as a simple one, on the safe side) and cracks (7.3.3).
+#[allow(clippy::too_many_arguments)]
 pub fn check_beam(
     n: &Norm,
     s: &Settings,
@@ -655,8 +677,9 @@ pub fn check_beam(
     m_pos: f64,
     m_neg: f64,
     v_ed: f64,
+    serv: &Service,
 ) -> BeamCheck {
-    use crate::rclintel::{area, bending, pick_bars};
+    use crate::rclintel::{area, bending, crack_items, pick_bars, slender_item};
     let (bm, hm) = (b * 1000.0, h * 1000.0);
     let phi_w = s.stirrup;
     let c_w = phi_w.max(n.cmin_dur).max(10.0) + n.dc_dev;
@@ -685,7 +708,7 @@ pub fn check_beam(
     };
     let m_top = (-m_neg).max(n.beta1 * m_pos);
     let (bottom, d, req_b, amin) = layer(m_pos);
-    let (top, d_t, req_t, _) = layer(m_top);
+    let (top, d_t, req_t, amin_t) = layer(m_top);
     let (eta, lambda) = n.block();
     let m_rd = |bars: (usize, f64), d: f64| {
         let a = area(bars.0, bars.1);
@@ -725,20 +748,55 @@ pub fn check_beam(
         ));
     }
     let as_b = area(bottom.0, bottom.1);
+    let as_t = area(top.0, top.1);
+    if serv.span > 1e-6 && req_b.is_finite() {
+        items.push(slender_item(
+            n,
+            " v poli",
+            n.k_simple,
+            serv.span,
+            bm,
+            d,
+            req_b.max(amin),
+            as_b,
+        ));
+    }
+    if serv.free > 1e-6 && req_t.is_finite() {
+        items.push(slender_item(
+            n,
+            " konzoly",
+            n.k_cantilever,
+            serv.free,
+            bm,
+            d_t,
+            req_t.max(amin_t),
+            as_t,
+        ));
+    }
+    let side = c_w + phi_w;
+    if m_pos > 1e-6 && req_b.is_finite() {
+        let share = serv.m_pos / m_pos;
+        items.extend(crack_items(n, " v poli", (bm, hm, d), bottom, req_b, side, share).0);
+    }
+    if m_neg < -1e-6 && req_t.is_finite() {
+        // the top bars may be there for β1 alone: their stress by M−
+        let own = bending(n, bm, d_t, -m_neg).0;
+        let share = serv.m_neg / m_neg;
+        items.extend(crack_items(n, " nad podporou", (bm, hm, d_t), top, own, side, share).0);
+    }
     items.push((
         "As,min (9.2.1.1(1))".into(),
         format!("As,min = {} mm² ≤ As = {} mm²", f1(amin), f1(as_b)),
         amin / as_b,
     ));
-    // shear
-    let vrdc = {
-        let k = (1.0 + (200.0 / d).sqrt()).min(2.0);
-        let rho = (as_b / (bm * d)).min(n.rho_l_max);
-        (n.crd_c * k * (100.0 * rho * n.fck).cbrt()).max(n.vmin * k.powf(1.5) * n.fck.sqrt())
-            * bm
-            * d
-            / 1000.0
+    // shear; by a support bent the other way the top bars are the pulled
+    // ones (Asl, fig. 6.3): the weaker of the two layers
+    let (as_v, d) = if -m_neg > 1e-9 {
+        (as_b.min(as_t), d.min(d_t))
+    } else {
+        (as_b, d)
     };
+    let vrdc = concrete_shear(n, bm, d, as_v);
     let z = 0.9 * d;
     let nu1 = n.nu1_a * (1.0 - n.fck / n.nu1_fck);
     let vrd_max = |cot: f64| n.alpha_cw * bm * z * nu1 * n.fcd / (cot + 1.0 / cot) / 1000.0;
@@ -1035,7 +1093,86 @@ struct FCol {
     own: f64,
     /// Its bars typed by hand, checked instead of designing them.
     typed: Option<Layout>,
+    /// How deep its starter bars may stand in the footing under it, mm:
+    /// the footing alone, to the cover on its underside.
+    embed: Option<f64>,
 }
+
+/// VRd,c, kN, of a section `b` wide with the pulled bars `as_l` at depth
+/// `d` (6.2.a, 6.2.b), without the good of a pressing force.
+fn concrete_shear(n: &Norm, b: f64, d: f64, as_l: f64) -> f64 {
+    let k = (1.0 + (200.0 / d).sqrt()).min(2.0);
+    let rho = (as_l / (b * d)).min(n.rho_l_max);
+    (n.crd_c * k * (100.0 * rho * n.fck).cbrt()).max(n.vmin * k.powf(1.5) * n.fck.sqrt()) * b * d
+        / 1000.0
+}
+
+/// The column's shear `v` in each direction, kN (6.2.2, 6.2.3): by the
+/// concrete alone or by its links `(φ, s)`, two legs; the bars' axes `a`
+/// under the faces. A round one by the square drawn in it.
+fn column_shear(
+    n: &Norm,
+    shape: &Shape,
+    lay: &Layout,
+    a: f64,
+    (phw, s): (f64, f64),
+    v: [f64; 2],
+) -> (String, String, f64) {
+    let one = crate::rclintel::area(1, lay.phi);
+    let check = |k: usize| -> (f64, f64, f64) {
+        let (b, d, pulled) = match shape {
+            Shape::Rect { .. } => (
+                shape.depth(1 - k),
+                shape.depth(k) - a,
+                lay.along.0.min(lay.along.1),
+            ),
+            Shape::Round { d } => {
+                let side = d / std::f64::consts::SQRT_2;
+                (side, (d + side) / 2.0 - a, (lay.n / 4).max(1))
+            }
+        };
+        let d = d.max(1.0);
+        let alone = concrete_shear(n, b, d, pulled as f64 * one);
+        if v[k] <= alone {
+            return (v[k], alone, v[k] / alone);
+        }
+        let z = 0.9 * d;
+        let nu1 = n.nu1_a * (1.0 - n.fck / n.nu1_fck);
+        let strut = |cot: f64| n.alpha_cw * b * z * nu1 * n.fcd / (cot + 1.0 / cot) / 1000.0;
+        let mut cot = n.cot_max;
+        while cot > n.cot_min + 1e-9 && strut(cot) < v[k] {
+            cot = (cot - 0.05).max(n.cot_min);
+        }
+        let links = crate::rclintel::area(2, phw) / s * z * n.fyd * cot / 1000.0;
+        let rd = links.min(strut(cot));
+        (v[k], rd, v[k] / rd)
+    };
+    let (y, z) = (check(0), check(1));
+    (
+        "Šmyk (6.2.2, 6.2.3)".into(),
+        format!(
+            "VEd = {} kN ≤ VRd = {} kN; VEd = {} kN ≤ VRd = {} kN v druhom smere",
+            f2(y.0),
+            f2(y.1),
+            f2(z.0),
+            f2(z.1)
+        ),
+        y.2.max(z.2),
+    )
+}
+
+/// The least relative flexibility of a fixed end (5.8.3.2(3), the note).
+const FOOT_K: f64 = 0.1;
+
+/// Under this mechanical reinforcement ratio ω creep is not left out
+/// (5.8.4(4), the note).
+const CREEP_OMEGA: f64 = 0.25;
+
+/// A column's longer side is at most this many times the shorter (9.5.1).
+const SLIM_SIDES: f64 = 4.0;
+
+/// The check of the starter bars' anchorage: not the section's.
+const STARTERS_ITEM: &str = "Zakotvenie čakačiek v základe (8.4.4)";
 
 /// The frame of the RC beams and columns: built once, each model of the
 /// beams' ends in walls solved for G, Q and S.
@@ -1051,6 +1188,38 @@ struct Built {
     /// Columns tied to a wall through the frame (braced).
     braced: Vec<bool>,
     ends: Vec<[String; 2]>,
+}
+
+/// Beam `b`'s longest span between supports and its longest free end, m:
+/// `ends` name what each end is joined to (nothing: free), the columns
+/// under it hold it on the way.
+fn spans(b: &FBeam, ends: &[String; 2], cols: &[FCol]) -> (f64, f64) {
+    let len = b.a.distance(b.b);
+    let d = (b.b - b.a).normalize_or_zero();
+    let mut at: Vec<f64> = cols
+        .iter()
+        .filter(|c| (c.top - b.base).abs() < 0.6)
+        .filter_map(|c| {
+            let t = (c.pos - b.a).dot(d);
+            let off = (c.pos - b.a).perp_dot(d).abs();
+            (t > -0.05 && t < len + 0.05 && off <= b.width / 2.0 + 0.15)
+                .then_some(t.clamp(0.0, len))
+        })
+        .collect();
+    if !ends[0].is_empty() {
+        at.push(0.0);
+    }
+    if !ends[1].is_empty() {
+        at.push(len);
+    }
+    at.sort_by(f64::total_cmp);
+    let (Some(first), Some(last)) = (at.first(), at.last()) else {
+        return (0.0, 0.0);
+    };
+    let span = at.windows(2).map(|w| w[1] - w[0]).fold(0.0, f64::max);
+    let free = first.max(len - last);
+    // a hand's width over a column is no cantilever
+    (span, if free > 0.3 { free } else { 0.0 })
 }
 
 fn build(
@@ -1381,6 +1550,14 @@ pub fn check_columns(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Se
                 .rebar
                 .as_ref()
                 .and_then(|x| typed_layout(&x.bars, &Shape::of(&c.profile))),
+            embed: crate::rcbars::footing_under(model, c)
+                .zip(crate::statics::value(
+                    tables,
+                    T_COLUMN,
+                    "ground_cover",
+                    "value",
+                ))
+                .map(|(f, cover)| f.depth * 1000.0 - cover),
         });
     }
     // the RC beams
@@ -1438,6 +1615,8 @@ pub fn check_columns(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Se
                 continue;
             }
             let mut cases_out = vec![];
+            let mut serv = Service::default();
+            (serv.span, serv.free) = spans(bm, &built.ends[bi], &cols);
             for (mi, model_sols) in sol.iter().enumerate() {
                 if built.wall_ends.is_empty() && mi == 1 {
                     break;
@@ -1450,14 +1629,18 @@ pub fn check_columns(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Se
                             let x = l * i as f64 / 20.0;
                             let mut my = 0.0;
                             let mut vz = 0.0;
+                            let mut quasi = 0.0;
                             for k in 0..3 {
                                 let fo = model_sols[k].forces(m, x);
+                                quasi += qp[k] * fo.my;
                                 my += set[k] * fo.my;
                                 vz += set[k] * fo.vz;
                             }
                             mp = mp.max(my);
                             mn = mn.min(my);
                             vmax = vmax.max(vz.abs());
+                            serv.m_pos = serv.m_pos.max(quasi);
+                            serv.m_neg = serv.m_neg.min(quasi);
                         }
                     }
                 }
@@ -1468,7 +1651,7 @@ pub fn check_columns(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Se
             let v = cases_out.iter().map(|c| c.3).fold(0.0, f64::max);
             let check = Some(
                 Norm::of(tables, &s.concrete, &s.col_exposure_out)
-                    .map(|n| check_beam(&n, s, bm.width, bm.depth, mp, mn, v))
+                    .map(|n| check_beam(&n, s, bm.width, bm.depth, mp, mn, v, &serv))
                     .map_err(|m| m.join(", ")),
             );
             out.beams.push(FrameBeam {
@@ -1601,6 +1784,13 @@ pub fn proposals(
         if col.rebar.is_some() {
             continue;
         }
+        // only its starter bars fail: the footing's matter
+        if c.items
+            .iter()
+            .all(|i| i.2 <= 1.0 + 1e-9 || i.0 == STARTERS_ITEM)
+        {
+            continue;
+        }
         let mm = |v: f64| format!("{:.0}", v * 1000.0);
         let label = |p: &Profile| match p {
             Profile::Rectangle { width, depth } => format!("{} × {} mm", mm(*width), mm(*depth)),
@@ -1724,8 +1914,13 @@ fn check_column(
     let ac = shape.area();
     let mut notes = vec![];
     // effective length: braced l0 ≤ l (5.15 with any restraint), taken l;
-    // a free cantilever 2·l (fig. 5.7 b)
-    let l0 = if braced { l } else { 2.0 * l };
+    // a free cantilever by (5.16) with k2 = ∞ at its top and the least
+    // k1 = 0,1 at its foot, full fixity being rare (5.8.3.2(3), the note)
+    let l0 = if braced {
+        l
+    } else {
+        l * (1.0 + FOOT_K / (1.0 + FOOT_K)) * 2.0
+    };
     notes.extend(wind.notes.iter().cloned());
     if braced {
         notes.push(format!(
@@ -1734,8 +1929,10 @@ fn check_column(
         ));
     } else {
         notes.push(format!(
-            "nestužený stĺp: l0 = 2·l = {} m (obr. 5.7 b, votknutá päta)",
-            f2(l0)
+            "nestužený stĺp: l0 = {}·l = {} m (5.16, k1 = {} vo votknutej päte, voľný koniec hore)",
+            f2(l0 / l),
+            f2(l0),
+            f1(FOOT_K)
         ));
         if !s.col_base_fixed {
             notes.push(
@@ -1795,18 +1992,16 @@ fn check_column(
         let c_w = phw.max(n.cmin_dur).max(10.0) + n.dc_dev;
         let a = (c_w + phw).max(phi.max(n.cmin_dur).max(10.0) + n.dc_dev) + phi / 2.0;
         // the bars fit with their clear spacing
-        let fits = match shape {
+        let gap = match shape {
             Shape::Rect { b, h } => {
                 let (nx, ny) = lay.along;
                 let sx = (b - 2.0 * a) / (nx - 1) as f64 - phi;
                 let sy = (h - 2.0 * a) / (ny - 1) as f64 - phi;
-                b - 2.0 * a > 0.0 && h - 2.0 * a > 0.0 && sx >= gap_need(phi) && sy >= gap_need(phi)
+                sx.min(sy)
             }
-            Shape::Round { d } => {
-                let r = d / 2.0 - a;
-                r > 0.0 && std::f64::consts::TAU * r / lay.n as f64 - phi >= gap_need(phi)
-            }
+            Shape::Round { d } => std::f64::consts::TAU * (d / 2.0 - a) / lay.n.max(1) as f64 - phi,
         };
+        let fits = gap >= gap_need(phi);
         // the bars typed by hand are checked as they are
         if !fits && col.typed.is_none() {
             continue;
@@ -1824,6 +2019,7 @@ fn check_column(
         let mut worst: Option<Worst> = None;
         // the least steel (9.5.2) goes with the largest force
         let mut n_max = 0.0f64;
+        let mut v_max = [0.0f64; 2];
         // the wind blows in one direction at a time
         let blows: Vec<(&[f64; 4], usize)> = sets
             .iter()
@@ -1846,8 +2042,12 @@ fn check_column(
                 let mut m2 = [0.0; 2];
                 let mut m0e = [0.0; 2];
                 let mut m02 = [0.0; 2];
+                let mut c_curv = [cn.c_sin; 2];
                 let mut lim = f64::INFINITY;
                 let mut phi_ef = 0.0;
+                // the shear, kN: the frame's from the ends' moments, the
+                // wind's w·l/2 = 4·Mw/l (w·l = 2·Mw/l of a cantilever)
+                let mut v = [0.0; 2];
                 for k in 0..2 {
                     let mb = (0..3).map(|j| set[j] * u[j].m[k][0]).sum::<f64>();
                     let mt = (0..3).map(|j| set[j] * u[j].m[k][1]).sum::<f64>();
@@ -1862,10 +2062,16 @@ fn check_column(
                     } else {
                         0.0
                     };
+                    // both ends bent to the same side: nearer a constant
+                    // moment, the lower c (5.8.8.2(4))
+                    if m1a > 1e-9 {
+                        c_curv[k] = cn.c_const;
+                    }
                     // the wind's own moment, whichever way it blows: at
                     // the ends as in the middle, on the safe side
                     let mw = if k == *dir { set[3] * wind.m[k] } else { 0.0 };
                     m02[k] = m2a + mw;
+                    v[k] = (mt - mb).abs() / l + if braced { 4.0 } else { 2.0 } * mw / l;
                     m0e[k] = (cn.m0e_a * m2a + cn.m0e_b * m1a).max(cn.m0e_b * m2a) + mw;
                     let dd = shape.depth(k);
                     lam[k] = l0 * 1000.0 / shape.radius(k);
@@ -1873,7 +2079,10 @@ fn check_column(
                     // M0Eqp/M0Ed is taken as Nqp/NEd
                     let mut pe = phi_inf * nqp / ned;
                     let m0 = m0e[k] + ned * ei / 1000.0;
-                    if phi_inf <= cn.creep_phi_max
+                    // nor with little steel, where creep and the second
+                    // order would both be left out (5.8.4(4), the note)
+                    if omega >= CREEP_OMEGA
+                        && phi_inf <= cn.creep_phi_max
                         && lam[k] <= cn.creep_l_max
                         && m0 / ned * 1000.0 >= dd
                     {
@@ -1893,9 +2102,14 @@ fn check_column(
                         let kr = ((nu - nn) / (nu - cn.n_bal)).min(1.0);
                         let beta = cn.bphi_a + n.fck / cn.bphi_fck - lam[k] / cn.bphi_l;
                         let kphi = (1.0 + beta * pe).max(1.0);
-                        let e2 = kr * kphi * r0 * (l0 * 1000.0).powi(2) / cn.c_sin; // mm
+                        let e2 = kr * kphi * r0 * (l0 * 1000.0).powi(2) / c_curv[k]; // mm
                         m2[k] = ned * e2 / 1000.0;
                     }
+                }
+                // the leaning and the second order on top, no less than
+                // π·M2/l of a sine's curvature
+                for k in 0..2 {
+                    v_max[k] = v_max[k].max(v[k] + ned * theta + 4.0 * m2[k] / l);
                 }
                 // imperfection in one direction at a time (5.8.9(2)),
                 // the least eccentricity e0 with it (6.1(4))
@@ -2072,6 +2286,18 @@ fn check_column(
             ),
             0.0,
         ));
+        items.push(column_shear(&n, &shape, &lay, a, (phw, s_mid), v_max));
+        if col.typed.is_some() {
+            items.push((
+                "Svetlá medzera prútov (8.2(2))".into(),
+                format!("{:.0} mm ≥ {:.0} mm", gap.max(0.0), gap_need(phi)),
+                if gap > 0.0 {
+                    gap_need(phi) / gap
+                } else {
+                    f64::INFINITY
+                },
+            ));
+        }
         if !wind.text.is_empty() {
             items.push((
                 "Vietor (STN EN 1991-1-4)".into(),
@@ -2141,6 +2367,41 @@ fn check_column(
         s.col_cement,
         f2(c.phi_ef)
     ));
+    // the starter bars in the footing: pressed, so without their bend
+    // (8.4.1(3)), their stress by the column's use
+    if let Some(low) = col.embed {
+        let (phi, phw) = (c.layout.phi, c.links.0);
+        let used = c.items.first().map_or(1.0, |i| i.2) + c.ned * 1000.0 / (ac * n.fcd);
+        let sigma = n.fyd * used.min(1.0);
+        let lb_rqd = phi / 4.0 * sigma / n.bond(phi, n.eta1);
+        let lbd = lb_rqd.max(10.0 * phi).max(100.0);
+        let room = low - phw;
+        c.items.push((
+            STARTERS_ITEM.into(),
+            format!(
+                "σsd = {:.0} MPa, lbd = {:.0} mm ≤ {:.0} mm v základe",
+                sigma,
+                lbd,
+                room.max(0.0)
+            ),
+            if room > 0.0 {
+                lbd / room
+            } else {
+                f64::INFINITY
+            },
+        ));
+        if lbd > room + 1e-9 {
+            c.notes.push(
+                "čakačky sa do hĺbky základu nezakotvia – prehĺbte základ alebo zadajte tenšie prúty"
+                    .into(),
+            );
+        }
+    }
+    if shape.largest() > SLIM_SIDES * shape.least() + 1e-6 {
+        c.notes.push(format!(
+            "pozor: dlhšia strana je viac ako {SLIM_SIDES:.0}-násobok kratšej, pravidlá pre stĺpy (9.5.1) neplatia – posúďte ho ako stenu (9.6)"
+        ));
+    }
     c.notes.push(format!(
         "krytie cnom = {:.0} mm ({}, S{})",
         c.cnom, exposure, n.class
@@ -2187,6 +2448,7 @@ mod tests {
                         ("As_min_col_N", "0,10"),
                         ("As_min_col", "0,002"),
                         ("c_curv_sin", "10"),
+                        ("c_curv_const", "8"),
                         ("n_bal", "0,4"),
                     ],
                 );
@@ -2325,6 +2587,7 @@ mod tests {
             in_wall: false,
             own: 0.0,
             typed: None,
+            embed: None,
         };
         let unit = [[
             EndForces {
@@ -2402,6 +2665,7 @@ mod tests {
             in_wall: true,
             own: 0.0,
             typed: None,
+            embed: None,
         };
         let unit = [[
             EndForces {
@@ -2428,8 +2692,181 @@ mod tests {
         // the designed bars typed by hand give the same; too few fail
         col.typed = Some(windy.layout);
         assert_eq!(run(&col, 20.0).items[0], windy.items[0]);
+        // the wind's shear 1,5·4·20/3 = 40 kN and the leaning of 5 kN:
+        // more than the concrete's, the links carry it
+        let shear = windy
+            .items
+            .iter()
+            .find(|i| i.0.starts_with("Šmyk"))
+            .unwrap();
+        assert!(shear.1.contains("VEd = 40,0"), "{shear:?}");
+        assert!(shear.2 > 0.2 && shear.2 < 1.0, "{shear:?}");
         col.typed = Some(calm.layout);
         assert!(!run(&col, 20.0).ok());
+        // more bars than the section holds side by side
+        let gap = |c: &ColumnCheck| c.items.iter().find(|i| i.0.contains("8.2(2)")).unwrap().2;
+        assert!(gap(&run(&col, 0.0)) < 1.0);
+        col.typed = Some(Layout {
+            phi: 25.0,
+            n: 20,
+            along: (6, 6),
+        });
+        assert!(gap(&run(&col, 0.0)) > 1.0);
+        // the starter bars need their anchorage in the footing
+        col.typed = None;
+        col.embed = Some(660.0);
+        let deep = run(&col, 20.0);
+        assert!(deep.ok(), "{deep:?}");
+        assert_eq!(deep.layout, windy.layout);
+        col.embed = Some(90.0);
+        let thin = run(&col, 20.0);
+        let item = thin.items.last().unwrap();
+        assert!(item.0 == STARTERS_ITEM && item.2 > 1.0, "{item:?}");
+    }
+
+    /// A free top: l0 = 2·(1 + 0,1/1,1)·l = 2,18·l; a wall-like section is
+    /// told of.
+    #[test]
+    fn a_free_columns_length_counts_a_foot_not_quite_fixed() {
+        let t = combination_tables();
+        let s = Settings {
+            concrete: "C25/30".into(),
+            concrete_exposure: "XC1".into(),
+            col_exposure_out: "XC1".into(),
+            ..Default::default()
+        };
+        let cn = ColNorm::of(&t, "C25/30").unwrap();
+        let (_, qp) = combos(&t, "A", "snow_up_to_1000").unwrap();
+        let col = FCol {
+            id: ElementId::new(),
+            name: "Stĺp S3".into(),
+            pos: DVec2::ZERO,
+            rotation: 0.0,
+            shape: Shape::Rect {
+                b: 200.0,
+                h: 1000.0,
+            },
+            bottom: 0.0,
+            top: 3.0,
+            in_wall: false,
+            own: 0.0,
+            typed: None,
+            embed: None,
+        };
+        let push = EndForces {
+            n: 20.0,
+            ..Default::default()
+        };
+        let unit = [[push, EndForces::default(), EndForces::default()]];
+        let c = check_column(
+            &t,
+            &s,
+            &cn,
+            &col,
+            3.0,
+            false,
+            false,
+            &unit,
+            &[[1.35, 0.0, 0.0, 0.0]],
+            qp,
+            &Wind::default(),
+        )
+        .unwrap();
+        // λ = 3000·2,1818/(1000/√12)
+        assert!((c.lambda[0].min(c.lambda[1]) - 22.67).abs() < 0.05, "{c:?}");
+        assert!(c.notes.iter().any(|n| n.contains("9.5.1")));
+    }
+
+    /// A frame beam's spans and free ends, and its deflection and cracks.
+    #[test]
+    fn a_frame_beam_is_checked_for_deflection_and_cracks() {
+        let col = |x: f64| FCol {
+            id: ElementId::new(),
+            name: "S".into(),
+            pos: DVec2::new(x, 0.0),
+            rotation: 0.0,
+            shape: Shape::Rect { b: 250.0, h: 250.0 },
+            bottom: 0.0,
+            top: 2.75,
+            in_wall: false,
+            own: 0.0,
+            typed: None,
+            embed: None,
+        };
+        let beam = FBeam {
+            id: ElementId::new(),
+            name: "P".into(),
+            a: DVec2::ZERO,
+            b: DVec2::new(6.0, 0.0),
+            z: 2.875,
+            top: 3.0,
+            base: 2.75,
+            width: 0.25,
+            depth: 0.25,
+            load: Default::default(),
+        };
+        let ends = ["veniec".to_string(), String::new()];
+        let (span, free) = spans(&beam, &ends, &[col(4.5)]);
+        assert!((span - 4.5).abs() < 1e-9 && (free - 1.5).abs() < 1e-9);
+        let n = Norm::of(&combination_tables(), "C25/30", "XC1").unwrap();
+        let run = |span: f64, free: f64| {
+            let serv = Service {
+                m_pos: 10.0,
+                m_neg: -6.0,
+                span,
+                free,
+            };
+            check_beam(
+                &n,
+                &Settings::default(),
+                0.25,
+                0.25,
+                20.0,
+                -12.0,
+                20.0,
+                &serv,
+            )
+        };
+        let of = |c: &BeamCheck, what: &str| {
+            c.items
+                .iter()
+                .find(|i| i.0.starts_with(what))
+                .map(|i| i.2)
+                .unwrap()
+        };
+        let ok = run(3.0, 0.5);
+        assert!(ok.ok(), "{ok:?}");
+        assert!(of(&ok, "Trhliny bez výpočtu nad podporou") > 0.0);
+        // three times the span, and 7/leff over 7 m
+        let long = run(9.0, 0.5);
+        let k = of(&long, "Ohybová štíhlosť v poli") / of(&ok, "Ohybová štíhlosť v poli");
+        assert!((k - 3.0 * 9.0 / 7.0).abs() < 1e-6 && !long.ok());
+        let arm = run(3.0, 5.0);
+        assert!(of(&arm, "Ohybová štíhlosť konzoly") > 1.0, "{arm:?}");
+    }
+
+    /// The compressed zone of a circle narrows to its edge: 0,9·η·fcd.
+    #[test]
+    fn a_round_columns_concrete_is_taken_down_by_a_tenth() {
+        let t = combination_tables();
+        let cn = ColNorm::of(&t, "C25/30").unwrap();
+        let n = Norm::of(&t, "C25/30", "XC1").unwrap();
+        let force = |shape: Shape, area: f64| {
+            let s = Section {
+                n: &n,
+                c: &cn,
+                shape,
+                bars: vec![],
+                bar_area: 113.0,
+            };
+            s.forces(0, 1e6).0 / (area * n.fcd)
+        };
+        let round = force(
+            Shape::Round { d: 300.0 },
+            std::f64::consts::PI * 150.0 * 150.0,
+        );
+        let rect = force(Shape::Rect { b: 300.0, h: 300.0 }, 9e4);
+        assert!((round / rect - 0.9).abs() < 2e-3, "{round} {rect}");
     }
 
     #[test]

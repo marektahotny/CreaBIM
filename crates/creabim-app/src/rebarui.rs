@@ -272,6 +272,13 @@ fn edit_bar(ui: &mut egui::Ui, id: creabim_core::ElementId, i: usize, bar: &mut 
             });
             changed |= mm(ui, "Lap", lap, 0.0, 3000.0, 10.0);
         }
+        Shape::Hooked { length, hook } => {
+            if mm(ui, "Length", length, 50.0, 24000.0, 50.0) {
+                *length = rebar::ceil50(*length);
+                changed = true;
+            }
+            changed |= mm(ui, "Hook", hook, 50.0, 600.0, 10.0);
+        }
         Shape::Angle { a, b } => {
             for (label, v) in [("Leg a", a), ("Leg b", b)] {
                 if mm(ui, label, v, 50.0, 6000.0, 50.0) {
@@ -306,6 +313,17 @@ fn edit_bar(ui: &mut egui::Ui, id: creabim_core::ElementId, i: usize, bar: &mut 
                 1000.0,
                 25.0,
             );
+            crate::props::row(ui, "Closer zone at", |ui| {
+                egui::ComboBox::from_id_salt(("rebar.zone", id, i, z))
+                    .selected_text(tr(zone.at.label()))
+                    .show_ui(ui, |ui| {
+                        for at in rebar::ZoneAt::ALL {
+                            changed |= ui
+                                .selectable_value(&mut zone.at, at, tr(at.label()))
+                                .changed();
+                        }
+                    });
+            });
             if ui.small_button(tr("Remove the zone")).clicked() {
                 drop = Some(z);
             }
@@ -322,6 +340,7 @@ fn edit_bar(ui: &mut egui::Ui, id: creabim_core::ElementId, i: usize, bar: &mut 
             bar.zones.push(rebar::Zone {
                 length: 500.0,
                 spacing: (*s - 50.0).max(50.0),
+                at: Default::default(),
             });
             changed = true;
         }
