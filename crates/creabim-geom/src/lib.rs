@@ -79,6 +79,7 @@ pub mod mesh;
 pub mod objects;
 pub mod occupancy;
 pub mod opening;
+pub mod openprint;
 pub mod paper;
 pub mod parcels;
 pub mod parts;

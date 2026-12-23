@@ -27,7 +27,8 @@ pub struct Figures {
     pub above: usize,
     pub below: usize,
     /// What the walls of the first storey above ground enclose, the
-    /// walls with it, m² (measured on a fine grid: within a per cent).
+    /// walls with it, m² (measured on a fine grid: within a per cent);
+    /// without walls the envelope of its columns ([`crate::openprint`]).
     pub built_up: f64,
     /// All rooms' floor areas, m², and each storey's.
     pub floor_area: f64,
@@ -42,6 +43,9 @@ pub struct Figures {
     pub cubature: Cubature,
     /// Hard landscape of the site, m².
     pub paved: f64,
+    /// How much of it lies under a building on columns, so counted in
+    /// `built_up` already, m².
+    pub paved_under: f64,
     /// The plot's area from the project information, m².
     pub plot: Option<f64>,
     /// The ground at the building against the project's zero, m: its
@@ -50,6 +54,11 @@ pub struct Figures {
 }
 
 impl Figures {
+    /// The ground built on or paved, each square metre once, m².
+    pub fn covered(&self) -> f64 {
+        self.built_up + (self.paved - self.paved_under).max(0.0)
+    }
+
     /// Built-up area over the plot's (index zastavanosti).
     pub fn coverage(&self) -> Option<f64> {
         self.plot.filter(|p| *p > 0.0).map(|p| self.built_up / p)
@@ -59,13 +68,14 @@ impl Figures {
     pub fn green(&self) -> Option<f64> {
         self.plot
             .filter(|p| *p > 0.0)
-            .map(|p| (p - self.built_up - self.paved).max(0.0) / p)
+            .map(|p| (p - self.covered()).max(0.0) / p)
     }
 }
 
 /// The ground at the building against the project's zero: the lowest
 /// and highest height of the terrain at the ends of the ground storey's
-/// walls. None without a terrain under them.
+/// walls (of its columns where it has no walls). None without a terrain
+/// under them.
 pub fn ground_at_building(model: &Model) -> Option<(f64, f64)> {
     use creabim_core::site::{surface_height, SiteForm};
     let walls: Vec<&creabim_core::Wall> = model
@@ -78,8 +88,16 @@ pub fn ground_at_building(model: &Model) -> Option<(f64, f64)> {
     let ground = levels::sorted(model)
         .into_iter()
         .filter(|(id, ..)| walls.iter().any(|w| w.level == *id))
-        .find(|(.., l)| l.elevation >= -0.8)?
-        .0;
+        .find(|(.., l)| l.elevation >= -0.8)
+        .map(|l| l.0);
+    let at: Vec<glam::DVec2> = match ground {
+        Some(ground) => walls
+            .iter()
+            .filter(|w| w.level == ground)
+            .flat_map(|w| [w.start, w.end])
+            .collect(),
+        None => open_print(model)?.corners(),
+    };
     let mut range: Option<(f64, f64)> = None;
     for e in model.iter() {
         let ElementKind::Site(s) = &e.kind else {
@@ -95,11 +113,7 @@ pub fn ground_at_building(model: &Model) -> Option<(f64, f64)> {
             continue;
         };
         let base = model.level(s.level).map_or(0.0, |l| l.elevation);
-        for p in walls
-            .iter()
-            .filter(|w| w.level == ground)
-            .flat_map(|w| [w.start, w.end])
-        {
+        for &p in &at {
             if !creabim_core::polygon::contains(boundary, p) {
                 continue;
             }
@@ -372,6 +386,7 @@ pub fn figures(model: &Model) -> Figures {
             f.height = f.height.max(l.elevation + w.base_offset + w.height);
         }
     }
+    let open = open_print(model);
     f.built_up = figures_built_up(model);
     f.cubature = cubature(model);
     f.volume = f.cubature.total();
@@ -383,6 +398,9 @@ pub fn figures(model: &Model) -> Figures {
             {
                 let a = |p: &[glam::DVec2]| creabim_core::polygon::signed_area2(p).abs() / 2.0;
                 f.paved += a(boundary) - holes.iter().map(|h| a(h)).sum::<f64>();
+                if let Some(o) = &open {
+                    f.paved_under += o.shared_with(boundary, holes);
+                }
             }
         }
     }
@@ -641,14 +659,27 @@ pub fn report(model: &Model) -> Vec<Chapter> {
 
     let mut capacity = vec![
         format!(
-            "Zastavaná plocha (obrys stien 1. NP z modelu): {}",
+            "Zastavaná plocha ({} z modelu): {}",
+            if open_print(model).is_some() {
+                "obrys po vonkajšom líci stĺpov"
+            } else {
+                "obrys stien 1. NP"
+            },
             m2(f.built_up)
         ),
         match f.plot {
             Some(p) => format!("Plocha pozemku (z katastra): {}", m2(p)),
             None => format!("Plocha pozemku (z katastra): {FILL}"),
         },
-        format!("Spevnené plochy: {}", m2(f.paved)),
+        if f.paved_under > 0.005 {
+            format!(
+                "Spevnené plochy: {} (z toho pod stavbou {})",
+                m2(f.paved),
+                m2(f.paved_under)
+            )
+        } else {
+            format!("Spevnené plochy: {}", m2(f.paved))
+        },
         match (f.coverage(), f.green()) {
             (Some(c), Some(g)) => format!(
                 "Index zastavanosti: {}, koeficient zelene: {}",
@@ -989,12 +1020,35 @@ pub fn figures_schedule(model: &Model) -> crate::schedule::Schedule {
     }
 }
 
-/// The built-up area: what the walls of the first storey above ground
-/// (1. NP) enclose, the walls with it, m².
+/// The first storey above ground (1. NP) that has walls.
+fn first_walled(model: &Model) -> Option<creabim_core::ElementId> {
+    levels::sorted(model)
+        .into_iter()
+        .map(|l| l.0)
+        .filter(|id| {
+            model
+                .iter()
+                .any(|e| matches!(&e.kind, ElementKind::Wall(w) if w.level == *id))
+        })
+        .find(|id| room::storey_number(model, *id) >= 1)
+}
+
+/// What a building without walls above ground covers by its columns: a
+/// steel shelter, an open hall. None for a building with walls.
+pub fn open_print(model: &Model) -> Option<crate::openprint::OpenPrint> {
+    if first_walled(model).is_some() {
+        return None;
+    }
+    crate::openprint::of_columns(model)
+}
+
 /// The outer size of the first storey above ground, m: the width and
 /// depth of what its walls enclose, at their outer faces, along the
-/// plan's axes.
+/// plan's axes; without walls the outer size of its columns.
 pub fn ground_extent(model: &Model) -> Option<(f64, f64)> {
+    if let Some(open) = open_print(model) {
+        return open.extent();
+    }
     let walls: Vec<&creabim_core::Wall> = model
         .iter()
         .filter_map(|e| match &e.kind {
@@ -1002,15 +1056,9 @@ pub fn ground_extent(model: &Model) -> Option<(f64, f64)> {
             _ => None,
         })
         .collect();
-    let first = levels::sorted(model)
-        .into_iter()
-        .filter(|(id, ..)| walls.iter().any(|w| w.level == *id))
-        .find(|(id, ..)| room::storey_number(model, *id) >= 1)?;
-    let here: Vec<&creabim_core::Wall> = walls
-        .iter()
-        .filter(|w| w.level == first.0)
-        .copied()
-        .collect();
+    let first = first_walled(model)?;
+    let here: Vec<&creabim_core::Wall> =
+        walls.iter().filter(|w| w.level == first).copied().collect();
     let fp = Footprint::of(&here)?;
     let half = fp.cell / 2.0;
     let (lo, hi) = fp.cells().fold(
@@ -1020,7 +1068,13 @@ pub fn ground_extent(model: &Model) -> Option<(f64, f64)> {
     (hi.x >= lo.x).then_some((hi.x - lo.x + 2.0 * half, hi.y - lo.y + 2.0 * half))
 }
 
+/// The built-up area: what the walls of the first storey above ground
+/// (1. NP) enclose, the walls with it, or, without walls, the envelope
+/// of its columns, m².
 fn figures_built_up(model: &Model) -> f64 {
+    if let Some(open) = open_print(model) {
+        return open.area();
+    }
     let walls: Vec<&creabim_core::Wall> = model
         .iter()
         .filter_map(|e| match &e.kind {
@@ -1028,18 +1082,11 @@ fn figures_built_up(model: &Model) -> f64 {
             _ => None,
         })
         .collect();
-    let Some(first) = levels::sorted(model)
-        .into_iter()
-        .filter(|(id, ..)| walls.iter().any(|w| w.level == *id))
-        .find(|(id, ..)| room::storey_number(model, *id) >= 1)
-    else {
+    let Some(first) = first_walled(model) else {
         return 0.0;
     };
-    let here: Vec<&creabim_core::Wall> = walls
-        .iter()
-        .filter(|w| w.level == first.0)
-        .copied()
-        .collect();
+    let here: Vec<&creabim_core::Wall> =
+        walls.iter().filter(|w| w.level == first).copied().collect();
     enclosed(&here)
 }
 
