@@ -54,6 +54,7 @@ pub fn load_schedule(model: &Model) -> Schedule {
     let s = settings(model);
     let t = tables(model);
     let td = statics::take_down(model, &s, &t);
+    let by = statics::Assessment::new(model, &t, &s);
     let cat = s.default_use.split('_').next().unwrap_or("A").to_string();
     let snow = if td.altitude > 1000.0 {
         "snow_above_1000"
@@ -99,7 +100,7 @@ pub fn load_schedule(model: &Model) -> Schedule {
                     o(r.base.q),
                     o(r.base.s),
                     r.base
-                        .design(&t, &cat, snow)
+                        .design(by.tables(r.id), &cat, snow)
                         .map_or_else(|| "doplní sa z normy".to_string(), |d| comma(d, 2)),
                     note,
                 ],
@@ -146,6 +147,7 @@ pub fn truss_schedule(model: &Model) -> Schedule {
     let s = settings(model);
     let t = tables(model);
     let td = statics::take_down(model, &s, &t);
+    let by = statics::Assessment::new(model, &t, &s);
     let snow = if td.altitude > 1000.0 {
         "snow_above_1000"
     } else {
@@ -221,7 +223,7 @@ pub fn truss_schedule(model: &Model) -> Schedule {
                         || "doplní sa z normy".to_string(),
                         |w| format!("+{} / {}", comma(w.push, 2), comma(w.lift, 2)),
                     ),
-                    r.and_then(|r| r.r.design(&t, "H", snow))
+                    r.and_then(|r| r.r.design(by.tables(tr.id), "H", snow))
                         .map_or_else(|| "doplní sa z normy".to_string(), |d| comma(d, 2)),
                     if first {
                         notes.join("; ")

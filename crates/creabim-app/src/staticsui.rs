@@ -392,15 +392,24 @@ impl CreaBimApp {
                 let on_roof = creabim_core::hanger::hangers(model)
                     .iter()
                     .any(|h| !td.beams.iter().any(|b| b.id == h.member));
-                let rc = on_roof.then(|| self.roof_check_now().1);
+                let roof = on_roof.then(|| self.roof_check_now());
+                let rc = roof.as_ref().map(|r| r.1.clone());
                 let rows =
                     creabim_services::hangercheck::check(model, &st.s, &tables, &td, rc.as_ref());
+                // a hanger put in place of one that fails is a new one
+                let new = st.s.for_new();
+                let rc_new = match &roof {
+                    Some((s, ..)) if st.s.existing => {
+                        Some(creabim_services::roofcheck::check(model, &new, s, &tables))
+                    }
+                    _ => rc,
+                };
                 let props = creabim_services::hangercheck::proposals(
                     model,
-                    &st.s,
+                    &new,
                     &tables,
                     &td,
-                    rc.as_ref(),
+                    rc_new.as_ref(),
                     &rows,
                 );
                 st.hangers = Some((rev, st.s.clone(), tk, rows));
@@ -463,7 +472,7 @@ impl CreaBimApp {
         let mut write_floor = false;
         let mut floor_pdf = false;
         let mut place = false;
-        let found = statics::results(&td, &tables, &st.s).with_settings(&st.s);
+        let found = statics::results(self.doc.model(), &td, &tables, &st.s).with_settings(&st.s);
         let written = self.is_written(&found);
         let mut write_now = false;
         let mut open = true;
@@ -474,6 +483,7 @@ impl CreaBimApp {
         let mut lay_out = false;
         let area = self.mat.area.unwrap_or_else(|| ctx.content_rect());
         let model = self.doc.model();
+        let by = statics::Assessment::new(model, &tables, &st.s);
         super::shell::window(t("Statics: loads and take-down"))
             .id(egui::Id::new("statics"))
             .open(&mut open)
@@ -513,19 +523,19 @@ impl CreaBimApp {
                         truss_page(ui, model, &td, &tables, &st.s, &mut st.layout, &mut st.layout_roof, &mut pick, &mut lay_out)
                     }
                     3 => {
-                        lines(ui, "statics.walls", &td.walls, &tables, &st.s, &td, &mut pick);
+                        lines(ui, "statics.walls", &td.walls, &by, &st.s, &td, &mut pick);
                         if !td.beams.is_empty() {
                             ui.add_space(8.0);
                             ui.strong(t("Beams"));
-                            lines(ui, "statics.beams", &td.beams, &tables, &st.s, &td, &mut pick);
+                            lines(ui, "statics.beams", &td.beams, &by, &st.s, &td, &mut pick);
                         }
                         if !td.columns.is_empty() {
                             ui.add_space(8.0);
                             ui.strong(t("Columns"));
-                            points(ui, "statics.columns", &td.columns, &tables, &st.s, &td, &mut pick);
+                            points(ui, "statics.columns", &td.columns, &by, &st.s, &td, &mut pick);
                         }
                     }
-                    4 => lines(ui, "statics.lintels", &td.lintels, &tables, &st.s, &td, &mut pick),
+                    4 => lines(ui, "statics.lintels", &td.lintels, &by, &st.s, &td, &mut pick),
                     5 => {
                         let footing_props: Vec<_> = check_props
                             .iter()
@@ -539,10 +549,10 @@ impl CreaBimApp {
                             .collect();
                         proposals_ui(ui, &footing_props, &mut take, &mut pick_many);
                         ui.strong(t("Strip footings"));
-                        lines(ui, "statics.footings", &td.footings, &tables, &st.s, &td, &mut pick);
+                        lines(ui, "statics.footings", &td.footings, &by, &st.s, &td, &mut pick);
                         ui.add_space(8.0);
                         ui.strong(t("Pad footings"));
-                        points(ui, "statics.pads", &td.pads, &tables, &st.s, &td, &mut pick);
+                        points(ui, "statics.pads", &td.pads, &by, &st.s, &td, &mut pick);
                         footing_note(ui, &td, &st.s);
                     }
                     CHECKS_PAGE => {
@@ -790,6 +800,7 @@ fn choose(
 const HELP_SITE: &str = "Where the building is: the project's latitude and longitude (Project › Information), else its S-JTSK point from the map downloader. The button takes the snow and wind zones from the zone maps of the national annexes at that point.";
 const HELP_SNOW_ZONE: &str = "The zone of the snow map of STN EN 1991-1-3/NA (1–5). sk = a + A/b, A = the altitude of the site (NA.2.8, tab. NA.1). Near the border of two zones read it in the national annex's map.";
 const HELP_SNOW_REGION: &str = "The region of the map of exceptional snow of STN EN 1991-1-3/NA (C.15-NA, 1–4). sAd = Cesl·sk with Cesl by tab. NA.3; the roof's snow of the accidental situation is μ1·Ce·Ct·sAd (4.3). It is checked with the partial factors of the accidental situation of STN EN 1990. Where the map shows no value choose that it is not considered.";
+const HELP_EXISTING: &str = "By which equation of STN EN 1990 the ultimate loads are combined (STN EN 1990/NA1/Z1:2024, NA.2.4): new structures by (6.10), the assessment of existing ones by (6.10a) and (6.10b), the worse of the two. In a renovation only the elements marked as existing (or demolished) are taken so; a frame with a new member counts as new. Proposed larger sizes are always checked as new.";
 const HELP_ALTITUDE: &str = "The altitude A of the site in m above sea level, for the snow sk = a + A/b and the wind zone. By default the project's ±0,000 (Project › Information); set it by hand when the terrain at the building differs.";
 const HELP_WIND_ZONE: &str = "Wind zone (CSS 01/2026 III-5.3): 1 = vb,0 24 m/s and 2 = 26 m/s by the map of STN EN 1991-1-4/NA; 3 = 700–1300 m above sea level (30 m/s), 4 = above 1300 m (33 m/s). Above 700 m in rugged terrain the map asks for a special assessment.";
 const HELP_CE: &str = "Exposure coefficient Ce (STN EN 1991-1-3, tab. 5.1). Windswept 0,8: flat open land exposed on all sides, with little or no shelter from terrain, buildings or trees. Normal 1,0: the wind does not blow the snow off the roof much, because of the terrain, other buildings or trees. Sheltered 1,2: the building is much lower than the terrain around it or surrounded by high trees or higher buildings.";
@@ -876,6 +887,41 @@ fn site_zones(maps: &zonemap::ZoneMaps, lat: f64, lon: f64, altitude: f64) -> Si
         wind: vb0.as_ref().map(|h| zonemap::wind_zone(h.zone, altitude)),
         vb0,
     }
+}
+
+/// New or existing (George 2026-12-23): the equation of STN EN 1990 the
+/// elements are checked by.
+fn structure_row(
+    ui: &mut egui::Ui,
+    s: &mut Settings,
+    tables: &[ParamTable],
+    model: &creabim_core::Model,
+) {
+    use creabim_core::reno;
+    let t = crate::i18n::tr;
+    ui.vertical(|ui| {
+        ui.horizontal(|ui| {
+            ui.radio_value(&mut s.existing, false, t("new"))
+                .on_hover_text(t(HELP_EXISTING));
+            ui.radio_value(&mut s.existing, true, t("existing (assessed)"))
+                .on_hover_text(t(HELP_EXISTING));
+        });
+        let said = match (s.existing, reno::in_use(model)) {
+            (false, false) => None,
+            (false, true) => Some("The project is a renovation: choose existing to check what stands now by (6.10a) and (6.10b)."),
+            (true, false) => Some("All elements by (6.10a) and (6.10b)."),
+            (true, true) => Some("A renovation: the elements marked as existing by (6.10a) and (6.10b), the new ones as new structures."),
+        };
+        if let Some(said) = said {
+            ui.add(egui::Label::new(egui::RichText::new(t(said)).weak()).wrap());
+        }
+        if s.existing && statics::value(tables, statics::T_COMBINATION, "xi", "value").is_none() {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                t("ξ of the equation (6.10b) is missing in the norm values"),
+            );
+        }
+    });
 }
 
 fn site_row(
@@ -1003,6 +1049,10 @@ fn inputs(
         .num_columns(2)
         .spacing([12.0, 6.0])
         .show(ui, |ui| {
+            ui.label(t("The structure"))
+                .on_hover_text(t(HELP_EXISTING));
+            structure_row(ui, s, tables, model);
+            ui.end_row();
             ui.label(t("Site of the building"))
                 .on_hover_text(t(HELP_SITE));
             site_row(ui, s, tables, model, altitude);
@@ -1470,7 +1520,7 @@ fn lines(
     ui: &mut egui::Ui,
     id: &str,
     rows: &[statics::LineRow],
-    tables: &[ParamTable],
+    by: &statics::Assessment,
     s: &Settings,
     td: &TakeDown,
     pick: &mut Option<ElementId>,
@@ -1521,7 +1571,7 @@ fn lines(
             row.text(f2(r.base.g));
             row.text(opt(r.base.q));
             row.text(opt(r.base.s));
-            row.cell(|ui| match r.base.design(tables, &cat, snow) {
+            row.cell(|ui| match r.base.design(by.tables(r.id), &cat, snow) {
                 Some(d) => {
                     ui.label(f2(d));
                 }
@@ -1548,7 +1598,7 @@ fn points(
     ui: &mut egui::Ui,
     id: &str,
     rows: &[statics::PointRow],
-    tables: &[ParamTable],
+    by: &statics::Assessment,
     s: &Settings,
     td: &TakeDown,
     pick: &mut Option<ElementId>,
@@ -1603,7 +1653,7 @@ fn points(
             row.text(f2(r.base.g));
             row.text(opt(r.base.q));
             row.text(opt(r.base.s));
-            row.cell(|ui| match r.base.design(tables, &cat, snow) {
+            row.cell(|ui| match r.base.design(by.tables(r.id), &cat, snow) {
                 Some(d) => {
                     ui.label(f2(d));
                 }
@@ -2545,7 +2595,7 @@ fn truss_page(
     } else {
         "snow_up_to_1000"
     };
-    let _ = s;
+    let by = statics::Assessment::new(model, tables, s);
     // one line a support
     let lines: Vec<(usize, usize)> = td
         .trusses
@@ -2645,7 +2695,7 @@ fn truss_page(
                             ui.weak(t("from the norm"));
                         }
                     });
-                    row.cell(|ui| match r.r.design(tables, "H", snow) {
+                    row.cell(|ui| match r.r.design(by.tables(tr.id), "H", snow) {
                         Some(d) => {
                             ui.label(f2(d));
                         }

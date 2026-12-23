@@ -14070,5 +14070,13 @@
   "Statics: ψ1, ψ2 of snow by the altitude": "Statika: ψ1, ψ2 sněhu podle nadmořské výšky",
   "Statics: snow and wind on light halls": "Statika: sníh a vítr na lehkých halách",
   "Statics: accidental combination": "Statika: mimořádná kombinace",
-  "Exceptional snow Cesl (STN EN 1991-1-3/NA)": "Mimořádný sníh Cesl (STN EN 1991-1-3/NA)"
+  "Exceptional snow Cesl (STN EN 1991-1-3/NA)": "Mimořádný sníh Cesl (STN EN 1991-1-3/NA)",
+  "The structure": "Konstrukce",
+  "existing (assessed)": "stávající (posuzuje se)",
+  "The project is a renovation: choose existing to check what stands now by (6.10a) and (6.10b).": "Projekt je rekonstrukce: volbou „stávající“ se to, co dnes stojí, posoudí podle (6.10a) a (6.10b).",
+  "All elements by (6.10a) and (6.10b).": "Všechny prvky podle (6.10a) a (6.10b).",
+  "A renovation: the elements marked as existing by (6.10a) and (6.10b), the new ones as new structures.": "Rekonstrukce: prvky označené jako stávající podle (6.10a) a (6.10b), nové jako nové konstrukce.",
+  "ξ of the equation (6.10b) is missing in the norm values": "v hodnotách norem chybí ξ rovnice (6.10b)",
+  "By which equation of STN EN 1990 the ultimate loads are combined (STN EN 1990/NA1/Z1:2024, NA.2.4): new structures by (6.10), the assessment of existing ones by (6.10a) and (6.10b), the worse of the two. In a renovation only the elements marked as existing (or demolished) are taken so; a frame with a new member counts as new. Proposed larger sizes are always checked as new.": "Podle které rovnice STN EN 1990 se kombinují zatížení v mezním stavu únosnosti (STN EN 1990/NA1/Z1:2024, NA.2.4): nové konstrukce podle (6.10), hodnocení stávajících podle (6.10a) a (6.10b), rozhoduje horší z nich. Při rekonstrukci se tak berou jen prvky označené jako stávající (nebo bourané); rám s novým prvkem se bere jako nový. Navrhované větší rozměry se vždy posuzují jako nové.",
+  "new": "nová"
 }

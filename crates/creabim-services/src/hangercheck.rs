@@ -11,7 +11,7 @@
 //! own kmod). Downwards F1 against R1, upwards F2 against R2.
 
 use crate::roofcheck::{self, RoofCheck};
-use crate::statics::{self, Load, TakeDown};
+use crate::statics::{self, Assessment, Load, TakeDown};
 use creabim_core::fireparams::ParamTable;
 use creabim_core::framing;
 use creabim_core::hanger::{self, Hanger, HangerSpec};
@@ -102,12 +102,13 @@ pub fn check(
     take: &TakeDown,
     roof: Option<&RoofCheck>,
 ) -> Vec<Row> {
+    let by = Assessment::new(model, tables, ss);
     let names = marks(model);
     let name_of = |id: ElementId| names.get(&id).cloned().unwrap_or_else(|| "prvok".into());
     let gamma = statics::value(tables, statics::T_TIMBER_GAMMA, "connections", "value");
     hanger::hangers(model)
         .into_iter()
-        .map(|h| one(model, ss, tables, take, roof, &h, gamma, &name_of))
+        .map(|h| one(model, ss, &by, take, roof, &h, gamma, &name_of))
         .collect()
 }
 
@@ -125,6 +126,7 @@ pub fn proposals(
     rows: &[Row],
 ) -> Vec<crate::resize::Proposal> {
     use crate::resize::Proposal;
+    let by = Assessment::new(model, tables, ss);
     let names = marks(model);
     let name_of = |id: ElementId| names.get(&id).cloned().unwrap_or_else(|| "prvok".into());
     let gamma = statics::value(tables, statics::T_TIMBER_GAMMA, "connections", "value");
@@ -176,7 +178,7 @@ pub fn proposals(
                 spec: spec.clone(),
                 ..h.clone()
             };
-            let r = one(model, ss, tables, take, roof, &h2, gamma, &name_of);
+            let r = one(model, ss, &by, take, roof, &h2, gamma, &name_of);
             if r.ok() == Some(true) {
                 p.to = Some(format!(
                     "{}, {} pribitie, {}",
@@ -205,7 +207,7 @@ pub fn proposals(
 fn one(
     model: &Model,
     ss: &statics::Settings,
-    tables: &[ParamTable],
+    by: &Assessment,
     take: &TakeDown,
     roof: Option<&RoofCheck>,
     h: &Hanger,
@@ -233,6 +235,9 @@ fn one(
         lines: vec![],
         waits: vec![],
     };
+    // between two members standing now it is an existing one
+    let existing = by.all_existing(h.header.into_iter().chain([h.member]));
+    let tables = by.pick(existing);
     let Some(header) = h.header else {
         row.waits.push(
             "koniec neprilieha k boku iného dreveného prvku – papuča nemá na čom visieť".into(),
@@ -308,7 +313,11 @@ fn one(
                 }
                 if let Some(v) = var {
                     match kmod(tables, ss.service_class, v) {
-                        Some((k, c)) => forces.push((fd, k, format!("kombinácia 6.10 ({c})"))),
+                        Some((k, c)) => forces.push((
+                            fd,
+                            k,
+                            format!("kombinácia {} ({c})", statics::equation(tables)),
+                        )),
                         None => row.waits.push(format!("kmod zaťaženia {v}")),
                     }
                 }

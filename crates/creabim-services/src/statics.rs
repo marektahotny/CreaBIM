@@ -26,6 +26,7 @@ use creabim_core::framing;
 use creabim_core::masonry;
 use creabim_core::members::RoofShape;
 use creabim_core::polygon;
+use creabim_core::reno;
 use creabim_core::results::{CalcValue as V, ResultSet, Unit};
 use creabim_core::truss;
 use creabim_core::{ElementId, ElementKind, Model};
@@ -754,6 +755,10 @@ pub struct Settings {
     pub deck_kind: String,
     pub deck_grade: String,
     pub deck_t: f64,
+    /// The structure stands already and is assessed, not designed: its
+    /// elements by the equations (6.10a) and (6.10b) of STN EN 1990 (STN
+    /// EN 1990/NA1/Z1:2024, NA.2.4; George 2026-12-23), see [`Assessment`].
+    pub existing: bool,
     /// Grid step the slabs are sampled at, m.
     pub step: f64,
 }
@@ -794,8 +799,112 @@ impl Default for Settings {
             deck_kind: String::new(),
             deck_grade: "C24".into(),
             deck_t: 22.0,
+            existing: false,
             step: 0.1,
         }
+    }
+}
+
+impl Settings {
+    /// The settings for a member still to be made (a proposed size): a new
+    /// one, by the equation of new structures.
+    pub fn for_new(&self) -> Settings {
+        Settings {
+            existing: false,
+            ..self.clone()
+        }
+    }
+}
+
+/// Which equation of STN EN 1990, 6.4.3.2 each element is checked by. The
+/// SK annex (NA1/Z1:2024, NA.2.4) takes (6.10), and (6.10a) with (6.10b)
+/// where an existing structure is assessed: with [`Settings::existing`]
+/// that is every element, or in a renovation ([`reno::in_use`]) only those
+/// that stand now – what is built new stays by (6.10).
+pub struct Assessment<'a> {
+    model: &'a Model,
+    tables: &'a [ParamTable],
+    /// The tables with the equations of existing structures; none when
+    /// nothing is assessed as existing.
+    old: Option<Vec<ParamTable>>,
+    /// Only the elements marked as standing now.
+    staged: bool,
+}
+
+impl<'a> Assessment<'a> {
+    pub fn new(model: &'a Model, tables: &'a [ParamTable], s: &Settings) -> Self {
+        let old = s.existing.then(|| {
+            let mut out = tables.to_vec();
+            if let Some(t) = out.iter_mut().find(|t| t.id == T_COMBINATION) {
+                if let Some(i) = t.column("value") {
+                    for r in t.rows.iter_mut().filter(|r| r[0] == "expression") {
+                        if let Some(c) = r.get_mut(i) {
+                            *c = "6.10ab".into();
+                        }
+                    }
+                }
+            }
+            out
+        });
+        Self {
+            model,
+            tables,
+            old,
+            staged: s.existing && reno::in_use(model),
+        }
+    }
+
+    /// Is the element assessed as an existing one?
+    pub fn existing(&self, id: ElementId) -> bool {
+        self.old.is_some()
+            && (!self.staged || self.model.get(id).is_some_and(|e| !reno::state(e).is_new()))
+    }
+
+    /// Are they all existing? A frame with one new member is a new one, on
+    /// the safe side: (6.10) never gives less than (6.10a) and (6.10b).
+    pub fn all_existing(&self, ids: impl IntoIterator<Item = ElementId>) -> bool {
+        self.old.is_some() && ids.into_iter().all(|id| self.existing(id))
+    }
+
+    /// The tables an existing (or new) element is checked with.
+    pub fn pick(&self, existing: bool) -> &[ParamTable] {
+        match &self.old {
+            Some(t) if existing => t,
+            _ => self.tables,
+        }
+    }
+
+    /// The tables this element is checked with.
+    pub fn tables(&self, id: ElementId) -> &[ParamTable] {
+        self.pick(self.existing(id))
+    }
+
+    /// What to say of an element (or frame) checked so; none while the
+    /// project assesses nothing as existing.
+    pub fn note(&self, existing: bool) -> Option<String> {
+        self.old.as_ref()?;
+        Some(
+            if existing {
+                "existujúca konštrukcia: kombinácie podľa rovníc (6.10a) a (6.10b) – STN EN 1990/NA1/Z1:2024, NA.2.4"
+            } else {
+                "nová konštrukcia (alebo jej časť je nová): kombinácie podľa rovnice, ktorá platí pre nové konštrukcie – STN EN 1990/NA1/Z1:2024, NA.2.4"
+            }
+            .into(),
+        )
+    }
+}
+
+/// The equation of the ultimate combinations set in the tables, as it is
+/// written: "6.10", "6.10a/b".
+pub fn equation(tables: &[ParamTable]) -> &'static str {
+    let ab = tables
+        .iter()
+        .find(|t| t.id == T_COMBINATION)
+        .is_some_and(|t| t.cell("expression", "value").trim() == "6.10ab");
+    if ab {
+        "6.10a/b"
+    } else {
+        "6.10"
     }
 }
 
@@ -4191,7 +4300,8 @@ fn run_down(model: &Model, s: &Settings, tables: &[ParamTable], snow: bool) -> (
 }
 
 /// The take-down as results, on each element: what it carries.
-pub fn results(t: &TakeDown, tables: &[ParamTable], s: &Settings) -> ResultSet {
+pub fn results(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) -> ResultSet {
+    let by = Assessment::new(model, tables, s);
     let mut set = ResultSet::new(
         "statics",
         "Roznos zaťaženia",
@@ -4223,7 +4333,7 @@ pub fn results(t: &TakeDown, tables: &[ParamTable], s: &Settings) -> ResultSet {
         if let Some(sn) = r.base.s {
             v.push(V::num("sk", "Sneh sk", sn, Unit::KNm));
         }
-        match r.base.design(tables, &cat, snow) {
+        match r.base.design(by.tables(r.id), &cat, snow) {
             Some(d) => v.push(V::num("ed", "Návrhové Ed", d, Unit::KNm)),
             None => v.push(V::text("ed", "Návrhové Ed", "doplní sa z normy")),
         }
@@ -4248,7 +4358,7 @@ pub fn results(t: &TakeDown, tables: &[ParamTable], s: &Settings) -> ResultSet {
         if let Some(sn) = r.base.s {
             v.push(V::num("sk", "Sneh Sk", sn, Unit::KN));
         }
-        match r.base.design(tables, &cat, snow) {
+        match r.base.design(by.tables(r.id), &cat, snow) {
             Some(d) => v.push(V::num("ed", "Návrhové Ed", d, Unit::KN)),
             None => v.push(V::text("ed", "Návrhové Ed", "doplní sa z normy")),
         }

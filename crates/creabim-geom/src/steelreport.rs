@@ -230,14 +230,15 @@ pub fn pdf_with(
     };
     let mut d = Doc::new(head, setup);
     d.heading("1. Podklady a predpoklady");
-    d.para(
+    let base = format!(
         "Konštrukcia je vypočítaná ako priestorový prútový model metódou deformačnou (lineárne, \
          pružne, teória 1. rádu): osi prútov z modelu, uzly v ich priesečníkoch (excentricity \
          zanedbané), konce prútov a päty stĺpov podľa vlastností prvkov (kĺb / votknutie), \
          zavetrovacie tyče len osová sila. Zaťaženie strechy sa delí na nosníky, ktoré nesú \
-         krytinu, podľa najbližšieho nosníka v pôdoryse. Kombinácie podľa STN EN 1990 (6.10).",
-        2.7,
+         krytinu, podľa najbližšieho nosníka v pôdoryse. Kombinácie podľa STN EN 1990 ({}).",
+        r.equation
     );
+    d.para(&base, 2.7);
     for n in &r.notes {
         d.para(&format!("• {n}"), 2.6);
     }
