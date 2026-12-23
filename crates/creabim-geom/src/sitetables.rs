@@ -73,16 +73,22 @@ pub fn area_data(model: &Model) -> AreaData {
             m2(p)
         }
     });
-    let areas = vec![
+    let mut areas = vec![
         (tr("Area of the plots owned"), plot),
         (tr("Total usable area"), m2(usable)),
         (tr("Built-up area"), m2(f.built_up)),
-        (
-            tr("Built-up area incl. paved areas"),
-            m2(f.built_up + f.paved),
-        ),
+        (tr("Built-up area incl. paved areas"), m2(f.covered())),
         (tr("Enclosed volume"), format!("{} m³", num(f.volume, 2))),
     ];
+    // a shelter often stands on its paving: say how much of the paving is
+    // under it, so the sum below reads right (George 2026-12-23)
+    if f.paved > 0.0 && crate::summary::open_print(model).is_some() {
+        let mut rows = vec![(tr("Paved areas"), m2(f.paved))];
+        if f.paved_under > 0.005 {
+            rows.push((tr("of it under the building"), m2(f.paved_under)));
+        }
+        areas.splice(3..3, rows);
+    }
     let index = |v: Option<f64>| v.map_or(DOTS.to_string(), |v| num(v, 2));
     let indices = vec![
         (tr("Built-up index"), index(f.coverage())),

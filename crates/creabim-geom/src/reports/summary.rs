@@ -927,11 +927,18 @@ pub fn doc(cx: &Ctx) -> Doc {
     if usable > 0.0 {
         rows.push(("Úžitková plocha".into(), m2(usable)));
     }
-    rows.push(("Spevnené plochy".into(), m2(f.paved)));
+    rows.push((
+        "Spevnené plochy".into(),
+        if f.paved_under > 0.005 {
+            format!("{} (z toho pod stavbou {})", m2(f.paved), m2(f.paved_under))
+        } else {
+            m2(f.paved)
+        },
+    ));
     if let Some(plot) = f.plot {
         rows.push((
             "Plocha zelene (dopočítaná)".into(),
-            m2((plot - f.built_up - f.paved).max(0.0)),
+            m2((plot - f.covered()).max(0.0)),
         ));
     }
     rows.push((
