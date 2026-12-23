@@ -1497,9 +1497,11 @@ impl TakeDown {
             .map(|(a, own)| (a, own.as_deref().unwrap_or(self)))
     }
 
-    /// The exceptional snow on the ground sAd = Cesl·sk, kN/m².
-    pub fn s_ad(&self) -> Option<f64> {
-        Some(self.accidental.as_ref()?.0.cesl * self.sk?)
+    /// The exceptional snow on the ground sAd = Cesl·sk, kN/m²; none
+    /// where the region is not set or the map has none. It needs no
+    /// factor of STN EN 1990.
+    pub fn s_ad(&self, tables: &[ParamTable], s: &Settings) -> Option<f64> {
+        Some(value(tables, T_SNOW_EXCEPTIONAL, s.snow_region.trim(), "Cesl")? * self.sk?)
     }
 
     pub fn rows(&self) -> impl Iterator<Item = &LineRow> {
@@ -6202,7 +6204,7 @@ pub(crate) mod tests {
         );
         st.snow_region = "1".into();
         let td = take_down(&m, &st, &t);
-        assert!((td.s_ad().unwrap() - 0.6).abs() < 1e-9);
+        assert!((td.s_ad(&t, &st).unwrap() - 0.6).abs() < 1e-9);
         let sum =
             |td: &TakeDown| -> f64 { td.trusses.iter().map(|r| r.total.s.unwrap_or(0.0)).sum() };
         // H 0,55 over s 0,24: no snow in the persistent take-down, the

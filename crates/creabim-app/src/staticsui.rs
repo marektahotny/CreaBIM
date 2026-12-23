@@ -1071,12 +1071,13 @@ fn inputs(
             ui.label(if s.snow_region == statics::NO_REGION {
                 t("not considered")
             } else {
-                match td.s_ad() {
+                match td.s_ad(tables, s) {
                     Some(v) => format!(
                         "{} kN/m²  (sAd = Cesl·sk, STN EN 1991-1-3/NA1, tab. NA.3)",
                         f2(v)
                     ),
                     None if s.snow_region.is_empty() => t("set the region"),
+                    None if td.sk.is_none() => t("set the snow zone"),
                     None => t("the norm's value is missing"),
                 }
             });

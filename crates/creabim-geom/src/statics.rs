@@ -123,7 +123,7 @@ pub fn load_schedule(model: &Model) -> Schedule {
                 comma(td.altitude, 0)
             )]]
             .into_iter()
-            .chain(td.s_ad().map(|v| {
+            .chain(td.s_ad(&t, &s).map(|v| {
                 vec![format!(
                     "{} sAd = {} kN/m²",
                     tr("Exceptional snow on the ground"),
