@@ -356,7 +356,7 @@ fn frames_page(ui: &mut egui::Ui, st: &mut RoofCheckState, rc: &RoofCheck) {
             .show_ui(ui, |ui| {
                 for i in combos {
                     let c = &fr.combos[i];
-                    let kind = if c.uls { t("ULS") } else { t("SLS") };
+                    let kind = super::steelframeui::situation(c.uls, c.accidental);
                     ui.selectable_value(&mut st.combo, i, format!("{} {kind}: {}", i + 1, c.name));
                 }
             });
@@ -593,7 +593,7 @@ fn deformed_shape(
             ink,
         );
     }
-    let kind = if c.uls { t("ULS") } else { t("SLS") };
+    let kind = super::steelframeui::situation(c.uls, c.accidental);
     painter.text(
         rect.left_top() + Vec2::new(8.0, 8.0),
         egui::Align2::LEFT_TOP,
@@ -736,6 +736,7 @@ fn reactions_page(ui: &mut egui::Ui, rc: &RoofCheck) {
         Col::num("Rz H", "kN"),
         Col::num("Rz,d", "kN"),
         Col::num("Rz,d min", "kN"),
+        Col::num("Rz,A", "kN"),
         Col::num("Rx,d", "kN"),
         Col::num("Rz,d", "kN/m"),
     ];
@@ -754,12 +755,13 @@ fn reactions_page(ui: &mut egui::Ui, rc: &RoofCheck) {
             row.text(f2(r.rz[roofcheck::H]));
             row.text(r.rz_d.map_or("—".into(), f2));
             row.text(r.rz_min.map_or("—".into(), f2));
+            row.text(r.rz_a.map_or("—".into(), f2));
             row.text(r.rx_d.map_or("—".into(), f2));
             row.text(r.per_m.map_or("—".into(), f2));
         },
         None,
     );
-    ui.weak(t("Characteristic by load case (G1 self-weight, G2 permanent, S snow, H roof imposed load) and the worst of the ultimate combinations, upward +; the least below 0 lifts the support (anchor it); per m: over the frame's width."));
+    ui.weak(t("Characteristic by load case (G1 self-weight, G2 permanent, S snow, H roof imposed load) and the worst of the ultimate combinations, upward +; the least below 0 lifts the support (anchor it); Rz,A the greatest of the accidental combinations (exceptional snow); per m: over the frame's width."));
 }
 
 fn sources_page(ui: &mut egui::Ui, rc: &RoofCheck) {

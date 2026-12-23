@@ -57,6 +57,16 @@ const PAGES: [&str; 7] = [
 ];
 
 /// Two places, a nought without its sign.
+/// The limit state of a combination, with the accidental situation named.
+pub(crate) fn situation(uls: bool, accidental: bool) -> String {
+    let t = crate::i18n::tr;
+    match (uls, accidental) {
+        (_, true) => t("ULS accidental"),
+        (true, _) => t("ULS"),
+        _ => t("SLS"),
+    }
+}
+
 fn f2(v: f64) -> String {
     crate::i18n::num(if v.abs() < 0.005 { 0.0 } else { v }, 2)
 }
@@ -313,6 +323,10 @@ fn settings(ui: &mut egui::Ui, s: &mut Settings, r: &SteelFrame) {
                 }
             });
             ui.end_row();
+            ui.label(t("Light single-storey hall"));
+            ui.checkbox(&mut s.light_hall, t("γ and ψ0 of STN EN 1991-1-3/NA1, NA.2.10"))
+                .on_hover_text(t("The frame of a single-storey hall with a light roof: its own γ and ψ0 of the snow and the wind acting together, where they make up more than half of the characteristic effects (persistent and transient situations)"));
+            ui.end_row();
             ui.label(t("Wind on the roof"));
             ui.horizontal_wrapped(|ui| {
                 ui.checkbox(&mut s.wind, t("by STN EN 1991-1-4/NA"))
@@ -441,7 +455,7 @@ fn scheme_page(ui: &mut egui::Ui, st: &mut SteelFrameState, r: &SteelFrame) {
             .show_ui(ui, |ui| {
                 for i in combos {
                     let c = &r.combos[i];
-                    let kind = if c.uls { t("ULS") } else { t("SLS") };
+                    let kind = situation(c.uls, c.accidental);
                     ui.selectable_value(&mut st.combo, i, format!("{} {kind}: {}", i + 1, c.name));
                 }
             });
@@ -791,7 +805,7 @@ fn loads_page(ui: &mut egui::Ui, r: &SteelFrame) {
         .show(ui, |ui| {
             for (i, c) in r.combos.iter().enumerate() {
                 ui.label(format!("{}", i + 1));
-                ui.label(if c.uls { t("ULS") } else { t("SLS") });
+                ui.label(situation(c.uls, c.accidental));
                 ui.label(&c.name);
                 ui.end_row();
             }

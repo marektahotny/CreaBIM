@@ -83,10 +83,20 @@ pub const T_CONCRETE_COVER: &str = "stat_concrete_cover";
 /// The roofers' rules George took for snow and wind (CSS 01/2026).
 pub const T_SNOW_ZONES: &str = "snow_zones";
 pub const T_WIND_ZONES: &str = "wind_zones";
+/// Cesl of the regions of exceptional snow, STN EN 1991-1-3/NA1, tab.
+/// NA.3 (map C.15-NA): sAd = Cesl·sk.
+pub const T_SNOW_EXCEPTIONAL: &str = "snow_exceptional";
+/// ψ1 and ψ2 of the snow by the altitude, STN EN 1991-1-3/NA1, NA.2.10.
+pub const T_SNOW_PSI: &str = "stat_snow_psi";
+/// The snow and wind on frames of single-storey halls with light roofs,
+/// STN EN 1991-1-3/NA1, NA.2.10.
+pub const T_SNOW_LIGHT: &str = "stat_snow_light_roof";
+/// The accidental combination of STN EN 1990 (6.4.3.3, tab. A1.3 + NA).
+pub const T_ACCIDENTAL: &str = "stat_accidental";
 pub const T_ROOF_LOADS: &str = "roof_loads";
 
 /// Every table the statics reads.
-pub const TABLES: [&str; 32] = [
+pub const TABLES: [&str; 36] = [
     T_COMBINATION,
     T_PSI,
     T_IMPOSED,
@@ -107,6 +117,10 @@ pub const TABLES: [&str; 32] = [
     T_REBAR,
     T_CONCRETE_COVER,
     T_SNOW_ZONES,
+    T_SNOW_EXCEPTIONAL,
+    T_SNOW_PSI,
+    T_SNOW_LIGHT,
+    T_ACCIDENTAL,
     T_WIND_ZONES,
     T_ROOF_LOADS,
     crate::roofcheck::T_TIMBER_COEF,
@@ -249,6 +263,44 @@ pub fn template() -> Vec<ParamTable> {
                 ("Ce_windswept", "Ce krajina vystavená vetru"),
                 ("Ce_sheltered", "Ce chránená krajina"),
                 ("Ct", "Ct tepelný súčiniteľ"),
+            ],
+        ),
+        t(
+            T_SNOW_PSI,
+            "STN EN 1991-1-3/NA1, NA.2.10",
+            &["key", "value", "text"],
+            &[
+                ("psi1_coef", "ψ1 = coef·√(1 − (A0 − A)²/A0²): coef"),
+                ("psi1_alt", "ψ1: A0 [m n. m.]"),
+                ("psi1_max", "ψ1 najviac"),
+                ("psi2_coef", "ψ2 = coef·√(A/A1 − 1): coef"),
+                ("psi2_alt", "ψ2: A1 [m]"),
+                ("psi2_max", "ψ2 najviac"),
+                ("alt_max", "platí do nadmorskej výšky [m n. m.]"),
+            ],
+        ),
+        t(
+            T_SNOW_LIGHT,
+            "STN EN 1991-1-3/NA1, NA.2.10",
+            &["key", "value", "text"],
+            &[
+                ("gamma_S", "γS sneh"),
+                ("psi0_S", "ψ0 sneh"),
+                ("gamma_W", "γW vietor"),
+                ("psi0_W", "ψ0 vietor"),
+                ("ratio", "podiel premenných zaťažení, nad ktorým platí"),
+            ],
+        ),
+        t(
+            T_ACCIDENTAL,
+            "STN EN 1990 + NA, 6.4.3.3, tab. A1.3",
+            &["key", "value", "text"],
+            &[
+                ("gamma_G", "súčiniteľ stáleho zaťaženia"),
+                (
+                    "lead",
+                    "hlavné premenné zaťaženie so súčiniteľom: psi1 alebo psi2",
+                ),
             ],
         ),
         t(
@@ -618,6 +670,10 @@ pub struct Settings {
     /// The snow zone (snehová oblasť) from the map, a key of
     /// [`T_SNOW_ZONES`]; empty none.
     pub snow_zone: String,
+    /// The region of exceptional snow from the map C.15-NA, a key of
+    /// [`T_SNOW_EXCEPTIONAL`]; [`NO_REGION`] where the map has none,
+    /// empty not set yet.
+    pub snow_region: String,
     /// The wind zone, a key of [`T_WIND_ZONES`]; empty none.
     pub wind_zone: String,
     /// Height above sea level of the site, m; none takes the project's.
@@ -706,6 +762,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             snow_zone: String::new(),
+            snow_region: String::new(),
             wind_zone: String::new(),
             altitude: None,
             exposure: "Ce_normal".into(),
@@ -804,6 +861,100 @@ impl Load {
             _ => None,
         }
     }
+}
+
+/// [`Settings::snow_region`] of a site where the map C.15-NA has no
+/// exceptional snow.
+pub const NO_REGION: &str = "0";
+
+/// The accidental design situation of exceptional snow (STN EN 1991-1-3,
+/// 4.3 + NA1; STN EN 1990, 6.4.3.3): γG·G + Cesl·S + ψ·(the others). The
+/// snow on the roof is the persistent situation's times Cesl, even and
+/// drifted alike.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Accidental {
+    pub region: String,
+    pub cesl: f64,
+    pub gamma_g: f64,
+    /// ψ of the rooms' imposed load, of the wind: as the leading of the
+    /// variable loads, and with another leading (ψ2).
+    pub q: [f64; 2],
+    pub w: [f64; 2],
+}
+
+impl Accidental {
+    /// The combinations as factors of G, Q, S and the wind W: each
+    /// variable load leading in turn.
+    pub fn sets(&self) -> Vec<[f64; 4]> {
+        let mut out = vec![[self.gamma_g, self.q[0], self.cesl, self.w[1]]];
+        let wind = [self.gamma_g, self.q[1], self.cesl, self.w[0]];
+        if self.w[0] > 0.0 && wind != out[0] {
+            out.push(wind);
+        }
+        out
+    }
+
+    /// The design value of loads without wind, none while one is.
+    pub fn design(&self, l: &Load) -> Option<f64> {
+        Some(self.gamma_g * l.g + self.q[0] * l.q? + self.cesl * l.s?)
+    }
+}
+
+/// The accidental situation of the site: `Ok(None)` where the map has no
+/// exceptional snow or no snow zone is set at all, `Err` names what is
+/// missing. `cat` is the imposed load's category.
+pub fn accidental(
+    tables: &[ParamTable],
+    s: &Settings,
+    cat: &str,
+) -> Result<Option<Accidental>, String> {
+    let region = s.snow_region.trim();
+    if region == NO_REGION {
+        return Ok(None);
+    }
+    if region.is_empty() {
+        if s.snow_zone.trim().is_empty() {
+            return Ok(None);
+        }
+        return Err(
+            "región mimoriadneho snehu (mapa C.15-NA) nie je zadaný v Statika › Vstupy".into(),
+        );
+    }
+    let need = |id: &str, k: &str, c: &str| {
+        value(tables, id, k, c).ok_or_else(|| format!("{id}: {k} – doplní sa z normy"))
+    };
+    let lead = tables
+        .iter()
+        .find(|t| t.id == T_ACCIDENTAL)
+        .map(|t| t.cell("lead", "value").trim().to_string())
+        .filter(|l| l == "psi1" || l == "psi2")
+        .ok_or_else(|| {
+            format!("{T_ACCIDENTAL}: ψ hlavného premenného zaťaženia – doplní sa z normy")
+        })?;
+    Ok(Some(Accidental {
+        region: region.into(),
+        cesl: need(T_SNOW_EXCEPTIONAL, region, "Cesl")?,
+        gamma_g: need(T_ACCIDENTAL, "gamma_G", "value")?,
+        q: [need(T_PSI, cat, &lead)?, need(T_PSI, cat, "psi2")?],
+        w: [need(T_PSI, "wind", &lead)?, need(T_PSI, "wind", "psi2")?],
+    }))
+}
+
+/// The tables with some values of table `id` replaced: (row, column,
+/// value).
+pub fn with_values(tables: &[ParamTable], id: &str, set: &[(&str, &str, f64)]) -> Vec<ParamTable> {
+    let mut out = tables.to_vec();
+    if let Some(t) = out.iter_mut().find(|t| t.id == id) {
+        for (key, col, v) in set {
+            let Some(i) = t.column(col) else { continue };
+            for r in t.rows.iter_mut().filter(|r| r[0] == *key) {
+                if let Some(c) = r.get_mut(i) {
+                    *c = v.to_string();
+                }
+            }
+        }
+    }
+    out
 }
 
 /// One layer's or member's share of a self-weight, kN/m² (or kN/m).
@@ -1328,6 +1479,10 @@ pub struct TakeDown {
     /// Snow on the ground, kN/m², when the zone is set.
     pub sk: Option<f64>,
     pub altitude: f64,
+    /// The accidental situation of exceptional snow, when the site has
+    /// one, and the loads it is taken with where they are not these: the
+    /// roofs whose load H went down here carry their snow there.
+    pub accidental: Option<(Accidental, Option<Box<TakeDown>>)>,
     /// The roofs' wind, and why there is none where it is missing.
     pub wind: Vec<WindRow>,
     pub wind_missing: Vec<String>,
@@ -1335,6 +1490,20 @@ pub struct TakeDown {
 }
 
 impl TakeDown {
+    /// The accidental situation and the loads to take it with.
+    pub fn accidental(&self) -> Option<(&Accidental, &TakeDown)> {
+        self.accidental
+            .as_ref()
+            .map(|(a, own)| (a, own.as_deref().unwrap_or(self)))
+    }
+
+    /// The exceptional snow on the ground sAd = Cesl·sk, kN/m²; none
+    /// where the region is not set or the map has none. It needs no
+    /// factor of STN EN 1990.
+    pub fn s_ad(&self, tables: &[ParamTable], s: &Settings) -> Option<f64> {
+        Some(value(tables, T_SNOW_EXCEPTIONAL, s.snow_region.trim(), "Cesl")? * self.sk?)
+    }
+
     pub fn rows(&self) -> impl Iterator<Item = &LineRow> {
         self.walls
             .iter()
@@ -1448,7 +1617,29 @@ pub fn snow_psi_key(altitude: f64) -> &'static str {
     }
 }
 
-/// Snow on the ground, kN/m²: sk = a + A / b (CSS 01/2026 tab. 5.1).
+/// ψ1 ("psi1") or ψ2 ("psi2") of the snow at the site's altitude A by STN
+/// EN 1991-1-3/NA1, NA.2.10: ψ1 = 0,5·√(1 − (1500 − A)²/1500²), ψ2 =
+/// 0,012·√(A/15 − 1), the coefficients from the tables; ψ0, and tables
+/// from before without them, by STN EN 1990 tab. A1.1.
+pub fn snow_psi(tables: &[ParamTable], altitude: f64, col: &str) -> Option<f64> {
+    let v = |k: &str| value(tables, T_SNOW_PSI, k, "value");
+    let of_na = || {
+        let a = altitude.clamp(0.0, v("alt_max")?);
+        let (root, coef, max) = match col {
+            "psi1" => {
+                let a0 = v("psi1_alt")?;
+                let x = 1.0 - ((a0 - a) / a0).powi(2);
+                (x, v("psi1_coef")?, v("psi1_max")?)
+            }
+            "psi2" => (a / v("psi2_alt")? - 1.0, v("psi2_coef")?, v("psi2_max")?),
+            _ => return None,
+        };
+        Some((coef * root.max(0.0).sqrt()).min(max))
+    };
+    of_na().or_else(|| value(tables, T_PSI, snow_psi_key(altitude), col))
+}
+
+/// Snow on the ground, kN/m²: sk = a + A / b (STN EN 1991-1-3/NA1, NA.2.8; CSS 01/2026 tab. 5.1).
 pub fn ground_snow(tables: &[ParamTable], zone: &str, altitude: f64) -> Option<f64> {
     if zone.trim().is_empty() {
         return None;
@@ -1908,8 +2099,30 @@ fn nearest_truss(
     best.map(|b| (b.0, b.1))
 }
 
-/// The loads of the model, run down from the roof to the footings.
+/// The loads of the model, run down from the roof to the footings, with
+/// the accidental situation of exceptional snow.
 pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown {
+    let (mut out, swapped) = run_down(model, s, tables, false);
+    let cat = s.default_use.split('_').next().unwrap_or("A");
+    match accidental(tables, s, cat) {
+        // H is never taken with the snow and has ψ = 0: the accidental
+        // snow comes on those roofs too (STN EN 1991-1-1, 3.3.2(1))
+        Ok(Some(a)) => {
+            let own = swapped.then(|| Box::new(run_down(model, s, tables, true).0));
+            out.accidental = Some((a, own));
+        }
+        Ok(None) => {}
+        Err(e) if out.areas.iter().any(|a| a.roof) => out
+            .warnings
+            .push(format!("Mimoriadny sneh sa neposudzuje: {e}.")),
+        Err(_) => {}
+    }
+    out
+}
+
+/// [`take_down`]'s loads; `snow`: the roofs carry their snow even where
+/// their load H is larger. True with them when H went down somewhere.
+fn run_down(model: &Model, s: &Settings, tables: &[ParamTable], snow: bool) -> (TakeDown, bool) {
     let mut out = TakeDown {
         warnings: free_form_warnings(model),
         ..TakeDown::default()
@@ -2402,7 +2615,7 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
                                                            // 6.3.4.2(1): "related to the projected area of the roof")
         let roof_q = roof_h(tables, pitch);
         let (q_roof, s_roof) = match (roof_q, roof_s) {
-            (Some(h), Some(sn)) if h > sn + 1e-9 => {
+            (Some(h), Some(sn)) if h > sn + 1e-9 && !snow => {
                 row.qk = Some(h);
                 h_over_snow.push((e.id, h, sn));
                 out.warnings.push(format!(
@@ -3973,7 +4186,8 @@ pub fn take_down(model: &Model, s: &Settings, tables: &[ParamTable]) -> TakeDown
             no_density.join(", ")
         ));
     }
-    out
+    let h_governs = !h_over_snow.is_empty();
+    (out, h_governs)
 }
 
 /// The take-down as results, on each element: what it carries.
@@ -5912,5 +6126,92 @@ pub(crate) mod tests {
         assert_eq!(mu1(&t, 5.0), Some(1.0));
         assert_eq!(mu1(&t, 15.0), Some(0.5));
         assert_eq!(mu1(&t, 25.0), None);
+    }
+
+    /// Made-up numbers in the norm's places (the method only).
+    fn accidental_tables() -> Vec<ParamTable> {
+        fireparams::parse(
+            "#table snow_exceptional\n#columns zone\tCesl\n1\t2\n\
+             #table stat_accidental\n#columns key\tvalue\ngamma_G\t1\nlead\tpsi1\n\
+             #table stat_psi\n#columns key\tpsi0\tpsi1\tpsi2\nA\t0,7\t0,6\t0,4\nwind\t0,6\t0,25\t0\nsnow_up_to_1000\t0,5\t0,1\t0\n",
+        )
+    }
+
+    #[test]
+    fn the_snows_psi_1_and_2_follow_the_altitude() {
+        let mut t = accidental_tables();
+        // a table of before: the row of STN EN 1990
+        assert_eq!(snow_psi(&t, 100.0, "psi1"), Some(0.1));
+        t.extend(fireparams::parse(
+            "#table stat_snow_psi\n#columns key\tvalue\npsi1_coef\t0,8\npsi1_alt\t1000\npsi1_max\t0,7\npsi2_coef\t0,1\npsi2_alt\t10\npsi2_max\t0,3\nalt_max\t1000\n",
+        ));
+        // 0,8·√(1 − 0,8²) = 0,48; 0,1·√(50/10 − 1) = 0,2
+        assert!((snow_psi(&t, 200.0, "psi1").unwrap() - 0.48).abs() < 1e-9);
+        assert!((snow_psi(&t, 50.0, "psi2").unwrap() - 0.2).abs() < 1e-9);
+        // the limits, and nothing under the root below 0
+        assert_eq!(snow_psi(&t, 990.0, "psi1"), Some(0.7));
+        assert_eq!(snow_psi(&t, 990.0, "psi2"), Some(0.3));
+        assert_eq!(snow_psi(&t, 5.0, "psi2"), Some(0.0));
+        assert_eq!(snow_psi(&t, 200.0, "psi0"), Some(0.5));
+    }
+
+    #[test]
+    fn the_accidental_situation_needs_a_region_and_the_norm() {
+        let t = accidental_tables();
+        let mut s = Settings::default();
+        // no snow zone at all: nothing to say
+        assert_eq!(accidental(&t, &s, "A").map(|a| a.is_some()), Ok(false));
+        s.snow_zone = "2".into();
+        assert!(accidental(&t, &s, "A").unwrap_err().contains("región"));
+        s.snow_region = NO_REGION.into();
+        assert_eq!(accidental(&t, &s, "A").map(|a| a.is_some()), Ok(false));
+        s.snow_region = "1".into();
+        assert!(accidental(&template(), &s, "A").is_err());
+        let a = accidental(&t, &s, "A").unwrap().unwrap();
+        assert_eq!(a.sets(), vec![[1.0, 0.6, 2.0, 0.0], [1.0, 0.4, 2.0, 0.25]]);
+        let l = Load {
+            g: 10.0,
+            q: Some(5.0),
+            s: Some(3.0),
+        };
+        // 10 + 0,6·5 + 2·3
+        assert_eq!(a.design(&l), Some(19.0));
+    }
+
+    #[test]
+    fn exceptional_snow_is_carried_where_the_maintenance_load_governs() {
+        let m = with_trusses(v05_house(false));
+        let (mut t, mut st) = roof_tables();
+        let own = fireparams::parse(
+            "#table stat_imposed\n#columns key\tqk\tQk\tpsi\ttext\nH_flat\t0,75\t1,0\tH\t\nH_steep\t0,40\t1,0\tH\t\n\
+             #table snow_zones\n#columns zone\ta\tb\n2\t0,3\t505\n\
+             #table stat_snow_shape\n#columns key\talpha_from\talpha_to\tmu1_from\tmu1_to\n1\t0\t30\t0,8\t0,8\n\
+             #table stat_snow_exposure\n#columns key\tvalue\nCe_normal\t1,0\nCt\t1,0\n",
+        )
+        .into_iter()
+        .chain(accidental_tables())
+        .collect::<Vec<_>>();
+        t.retain(|x| !own.iter().any(|o| o.id == x.id));
+        t.extend(own);
+        st.snow_zone = "2".into();
+        st.altitude = Some(0.0);
+        let td = take_down(&m, &st, &t);
+        assert!(td.accidental().is_none());
+        assert!(
+            td.warnings.iter().any(|w| w.contains("Mimoriadny sneh")),
+            "{:?}",
+            td.warnings
+        );
+        st.snow_region = "1".into();
+        let td = take_down(&m, &st, &t);
+        assert!((td.s_ad(&t, &st).unwrap() - 0.6).abs() < 1e-9);
+        let sum =
+            |td: &TakeDown| -> f64 { td.trusses.iter().map(|r| r.total.s.unwrap_or(0.0)).sum() };
+        // H 0,55 over s 0,24: no snow in the persistent take-down, the
+        // whole of it in the accidental one
+        assert!(sum(&td) < 1e-9);
+        let (a, at) = td.accidental().unwrap();
+        assert_eq!(a.cesl, 2.0);
+        assert!(sum(at) > 0.0);
     }
 }

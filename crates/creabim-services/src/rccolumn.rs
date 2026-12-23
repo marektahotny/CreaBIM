@@ -927,7 +927,12 @@ pub fn is_rc(model: &Model, material: Option<ElementId>) -> bool {
 
 /// The STN EN 1990 factors (γ·ψ) of G, Q, S in each combination to
 /// check: each variable leading in turn; the quasi-permanent factors.
-pub fn combos(tables: &[ParamTable], cat: &str, snow: &str) -> Option<(Vec<[f64; 3]>, [f64; 3])> {
+pub fn combos(
+    tables: &[ParamTable],
+    cat: &str,
+    altitude: f64,
+) -> Option<(Vec<[f64; 3]>, [f64; 3])> {
+    let snow = statics::snow_psi_key(altitude);
     let c = |k: &str| value(tables, statics::T_COMBINATION, k, "value");
     let t = tables.iter().find(|t| t.id == statics::T_COMBINATION)?;
     let expr = t.cell("expression", "value").trim().to_string();
@@ -935,7 +940,7 @@ pub fn combos(tables: &[ParamTable], cat: &str, snow: &str) -> Option<(Vec<[f64;
     let p0q = value(tables, statics::T_PSI, cat, "psi0")?;
     let p0s = value(tables, statics::T_PSI, snow, "psi0")?;
     let p2q = value(tables, statics::T_PSI, cat, "psi2")?;
-    let p2s = value(tables, statics::T_PSI, snow, "psi2")?;
+    let p2s = statics::snow_psi(tables, altitude, "psi2")?;
     let sets = match expr.as_str() {
         "6.10" => vec![[gg, gq, gq * p0s], [gg, gq * p0q, gq]],
         "6.10ab" => {
@@ -1581,8 +1586,159 @@ fn solve(b: &Built, cs: &[Case; 3]) -> Result<Vec<Vec<Solution>>, String> {
     Ok(out)
 }
 
-/// Checks the RC columns and solves the frame of the RC beams on them.
+/// What one pass over the columns and beams is told besides the model.
+#[derive(Default)]
+struct Pass<'a> {
+    /// The accidental situation in place of the persistent one.
+    accidental: Option<&'a statics::Accidental>,
+    /// The bars of columns to check instead of designing them.
+    bars: Vec<(ElementId, Layout)>,
+    /// M+, M− and V the beams are to carry too, kNm and kN.
+    beams: Vec<(ElementId, [f64; 3])>,
+}
+
+/// Checks the RC columns and solves the frame of the RC beams on them:
+/// the persistent situation and, where the site has exceptional snow,
+/// the accidental one with its γc and γs (2.4.2.4, tab. 2.1N).
 pub fn check_columns(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settings) -> Columns {
+    let own = || pass(model, td, tables, s, &Pass::default());
+    let Some((a, ta)) = td.accidental() else {
+        return own();
+    };
+    let snow = |l: &statics::Load| l.s.is_some_and(|s| s > 1e-9);
+    if !ta.columns.iter().any(|r| snow(&r.base)) && !ta.beams.iter().any(|r| snow(&r.base)) {
+        return own();
+    }
+    let g = |k: &str| value(tables, statics::T_CONCRETE_GAMMA, k, "value");
+    let (Some(gc), Some(gs), Some(gs0), Some(gc0)) = (
+        g("gamma_c_acc"),
+        g("gamma_s_acc"),
+        g("gamma_s"),
+        g("gamma_c"),
+    ) else {
+        let mut out = own();
+        out.missing
+            .push("γc, γs mimoriadnej situácie (stat_concrete_gamma)".into());
+        return out;
+    };
+    let t2 = statics::with_values(
+        tables,
+        statics::T_CONCRETE_GAMMA,
+        &[("gamma_c", "value", gc), ("gamma_s", "value", gs)],
+    );
+    let acc = |bars: Vec<(ElementId, Layout)>| {
+        let p = Pass {
+            accidental: Some(a),
+            bars,
+            ..Default::default()
+        };
+        pass(model, ta, &t2, s, &p)
+    };
+    // the beams by the envelope of both: the accidental M over what the
+    // materials take more, V whole (on the safe side)
+    let free = acc(vec![]);
+    let gain = (gs0 / gs).min(gc0 / gc).max(1.0);
+    let beams: Vec<(ElementId, [f64; 3])> = free
+        .beams
+        .iter()
+        .map(|b| {
+            let of = |f: fn(&(String, f64, f64, f64)) -> f64| b.cases.iter().map(f);
+            let mp = of(|c| c.1).fold(0.0, f64::max) / gain;
+            let mn = of(|c| c.2).fold(0.0, f64::min) / gain;
+            (b.id, [mp, mn, of(|c| c.3).fold(0.0, f64::max)])
+        })
+        .collect();
+    let mut out = pass(
+        model,
+        td,
+        tables,
+        s,
+        &Pass {
+            beams: beams.clone(),
+            ..Default::default()
+        },
+    );
+    let bars_of = |c: &Columns| -> Vec<(ElementId, Layout)> {
+        let one =
+            |x: &(ElementId, Result<ColumnCheck, String>)| Some((x.0, x.1.as_ref().ok()?.layout));
+        c.columns.iter().filter_map(one).collect()
+    };
+    // the columns: the persistent design's bars in the accidental
+    // situation, else the accidental design's bars in both
+    let found = |c: &Columns, id: ElementId| {
+        c.columns
+            .iter()
+            .find(|x| x.0 == id)
+            .and_then(|x| x.1.clone().ok())
+    };
+    let kept = acc(bars_of(&out));
+    let fails = |c: &Columns| {
+        c.columns
+            .iter()
+            .any(|x| x.1.as_ref().is_ok_and(|c| !c.ok()))
+    };
+    let mut retried = None;
+    if fails(&kept) {
+        let p = Pass {
+            bars: bars_of(&free),
+            ..Default::default()
+        };
+        retried = Some(pass(model, td, tables, s, &p));
+    }
+    for (id, c) in out.columns.iter_mut() {
+        let Ok(c) = c else { continue };
+        let Some(mut worst) = found(&kept, *id) else {
+            continue;
+        };
+        if !worst.ok() {
+            if let (Some(p), Some(q)) = (
+                retried.as_ref().and_then(|r| found(r, *id)),
+                found(&free, *id),
+            ) {
+                if p.ok() && q.ok() {
+                    *c = p;
+                    worst = q;
+                    c.notes
+                        .push("výstuž určila mimoriadna situácia so snehom".into());
+                }
+            }
+        }
+        let by = worst
+            .items
+            .iter()
+            .max_by(|x, y| x.2.total_cmp(&y.2))
+            .map_or(String::new(), |i| format!("; najviac {}: {}", i.0, i.1));
+        c.items.push((
+            "Mimoriadna situácia so snehom (STN EN 1990, 6.4.3.3)".into(),
+            format!(
+                "Cesl = {}, γc = {}, γs = {}: NEd = {} kN{by}",
+                f2(a.cesl),
+                f2(gc),
+                f2(gs),
+                f1(worst.ned)
+            ),
+            worst.utilisation(),
+        ));
+    }
+    for b in out.beams.iter_mut() {
+        let Some((_, m)) = beams.iter().find(|x| x.0 == b.id) else {
+            continue;
+        };
+        if let Some(Ok(c)) = &mut b.check {
+            c.notes.push(format!(
+                "mimoriadna situácia so snehom (Cesl = {}) je v návrhu: M+ {} kNm, M− {} kNm, VEd {} kN (momenty prepočítané na γ trvalej situácie)",
+                f2(a.cesl),
+                f2(m[0]),
+                f2(m[1]),
+                f2(m[2])
+            ));
+        }
+    }
+    out
+}
+
+/// One situation's pass of [`check_columns`].
+fn pass(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settings, p: &Pass) -> Columns {
     let mut out = Columns::default();
     let cn = match ColNorm::of(tables, &s.concrete) {
         Ok(c) => c,
@@ -1593,12 +1749,22 @@ pub fn check_columns(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Se
     };
     let cat = s.default_use.split('_').next().unwrap_or("A").to_string();
     let snow = crate::statics::snow_psi_key(td.altitude);
-    let Some((sets, qp)) = combos(tables, &cat, snow) else {
+    let Some((sets, qp)) = combos(tables, &cat, td.altitude) else {
         out.missing
             .push("γ, ψ (STN EN 1990) chýbajú v tabuľkách".into());
         return out;
     };
-    let wind_sets = wind_combos(tables, &sets, &cat, snow);
+    let wind_sets = match p.accidental {
+        None => wind_combos(tables, &sets, &cat, snow),
+        Some(a) => Some(a.sets().into_iter().filter(|x| x[3] > 0.0).collect()),
+    };
+    let sets = match p.accidental {
+        None => sets,
+        Some(a) => {
+            let x = a.sets()[0];
+            vec![[x[0], x[1], x[2]]]
+        }
+    };
     // the RC columns
     let mut cols = vec![];
     for r in &td.columns {
@@ -1623,7 +1789,8 @@ pub fn check_columns(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Se
             typed: c
                 .rebar
                 .as_ref()
-                .and_then(|x| typed_layout(&x.bars, &Shape::of(&c.profile))),
+                .and_then(|x| typed_layout(&x.bars, &Shape::of(&c.profile)))
+                .or_else(|| p.bars.iter().find(|x| x.0 == r.id).map(|x| x.1)),
             embed: crate::rcbars::footing_under(model, c)
                 .zip(crate::statics::value(
                     tables,
@@ -1720,9 +1887,11 @@ pub fn check_columns(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Se
                 }
                 cases_out.push((MODELS[mi].to_string(), mp, mn, vmax));
             }
-            let mp = cases_out.iter().map(|c| c.1).fold(0.0, f64::max);
-            let mn = cases_out.iter().map(|c| c.2).fold(0.0, f64::min);
-            let v = cases_out.iter().map(|c| c.3).fold(0.0, f64::max);
+            let more = p.beams.iter().find(|x| x.0 == bm.id);
+            let more = more.map_or([0.0; 3], |x| x.1);
+            let mp = cases_out.iter().map(|c| c.1).fold(more[0], f64::max);
+            let mn = cases_out.iter().map(|c| c.2).fold(more[1], f64::min);
+            let v = cases_out.iter().map(|c| c.3).fold(more[2], f64::max);
             let check = Some(
                 Norm::of(tables, &s.concrete, &s.col_exposure_out)
                     .map(|n| {
@@ -1932,11 +2101,17 @@ pub fn proposals(
             };
             let k = prof.area() / a0;
             let mut td2 = td.clone();
-            if let Some(r) = td2.columns.iter_mut().find(|r| r.id == *id) {
-                r.base.g += r.own * (k - 1.0);
-                r.own *= k;
-                r.area *= k;
+            let grow = |t: &mut TakeDown| {
+                if let Some(r) = t.columns.iter_mut().find(|r| r.id == *id) {
+                    r.base.g += r.own * (k - 1.0);
+                    r.own *= k;
+                    r.area *= k;
+                }
+            };
+            if let Some((_, Some(t))) = &mut td2.accidental {
+                grow(t);
             }
+            grow(&mut td2);
             let cc2 = check_columns(&m, &td2, tables, s);
             if let Some((_, Ok(c2))) = cc2.columns.iter().find(|x| x.0 == *id) {
                 if c2.ok() {
@@ -2699,7 +2874,7 @@ mod tests {
             ..Default::default()
         };
         let cn = ColNorm::of(&t, "C25/30").unwrap();
-        let (sets, qp) = combos(&t, "A", "snow_up_to_1000").unwrap();
+        let (sets, qp) = combos(&t, "A", 300.0).unwrap();
         let sets: Vec<[f64; 4]> = sets.iter().map(|x| [x[0], x[1], x[2], 0.0]).collect();
         let col = |l: f64| FCol {
             id: ElementId::new(),
@@ -2778,7 +2953,7 @@ mod tests {
             ..Default::default()
         };
         let cn = ColNorm::of(&t, "C25/30").unwrap();
-        let (_, qp) = combos(&t, "A", "snow_up_to_1000").unwrap();
+        let (_, qp) = combos(&t, "A", 300.0).unwrap();
         let mut col = FCol {
             id: ElementId::new(),
             name: "Stĺp S2".into(),
@@ -2861,7 +3036,7 @@ mod tests {
             ..Default::default()
         };
         let cn = ColNorm::of(&t, "C25/30").unwrap();
-        let (_, qp) = combos(&t, "A", "snow_up_to_1000").unwrap();
+        let (_, qp) = combos(&t, "A", 300.0).unwrap();
         let col = FCol {
             id: ElementId::new(),
             name: "Stĺp S3".into(),

@@ -788,7 +788,8 @@ fn choose(
 }
 
 const HELP_SITE: &str = "Where the building is: the project's latitude and longitude (Project › Information), else its S-JTSK point from the map downloader. The button takes the snow and wind zones from the zone maps of the national annexes at that point.";
-const HELP_SNOW_ZONE: &str = "The zone of the snow map of STN EN 1991-1-3/NA (1–5). sk = a + A/b, A = the altitude of the site (CSS 01/2026 tab. 5.1). Near the border of two zones read it in the national annex's map.";
+const HELP_SNOW_ZONE: &str = "The zone of the snow map of STN EN 1991-1-3/NA (1–5). sk = a + A/b, A = the altitude of the site (NA.2.8, tab. NA.1). Near the border of two zones read it in the national annex's map.";
+const HELP_SNOW_REGION: &str = "The region of the map of exceptional snow of STN EN 1991-1-3/NA (C.15-NA, 1–4). sAd = Cesl·sk with Cesl by tab. NA.3; the roof's snow of the accidental situation is μ1·Ce·Ct·sAd (4.3). It is checked with the partial factors of the accidental situation of STN EN 1990. Where the map shows no value choose that it is not considered.";
 const HELP_ALTITUDE: &str = "The altitude A of the site in m above sea level, for the snow sk = a + A/b and the wind zone. By default the project's ±0,000 (Project › Information); set it by hand when the terrain at the building differs.";
 const HELP_WIND_ZONE: &str = "Wind zone (CSS 01/2026 III-5.3): 1 = vb,0 24 m/s and 2 = 26 m/s by the map of STN EN 1991-1-4/NA; 3 = 700–1300 m above sea level (30 m/s), 4 = above 1300 m (33 m/s). Above 700 m in rugged terrain the map asks for a special assessment.";
 const HELP_CE: &str = "Exposure coefficient Ce (STN EN 1991-1-3, tab. 5.1). Windswept 0,8: flat open land exposed on all sides, with little or no shelter from terrain, buildings or trees. Normal 1,0: the wind does not blow the snow off the roof much, because of the terrain, other buildings or trees. Sheltered 1,2: the building is much lower than the terrain around it or surrounded by high trees or higher buildings.";
@@ -932,18 +933,33 @@ fn site_row(
         let has = |id: &str, k: &str| statics::keys(tables, id).iter().any(|x| x.0 == k);
         let snow = z.sk.as_ref().map(|h| h.zone.to_string()).filter(|k| has(statics::T_SNOW_ZONES, k));
         let wind = z.wind.map(|w| w.to_string()).filter(|k| has(statics::T_WIND_ZONES, k));
+        let region = z
+            .sad
+            .as_ref()
+            .map(|h| {
+                if h.value == "N/A" {
+                    statics::NO_REGION.to_string()
+                } else {
+                    h.zone.to_string()
+                }
+            })
+            .filter(|k| k == statics::NO_REGION || has(statics::T_SNOW_EXCEPTIONAL, k));
         let same = snow.as_ref().is_none_or(|k| *k == s.snow_zone)
+            && region.as_ref().is_none_or(|k| *k == s.snow_region)
             && wind.as_ref().is_none_or(|k| *k == s.wind_zone);
         if ui
             .add_enabled(
-                !same && (snow.is_some() || wind.is_some()),
+                !same && (snow.is_some() || region.is_some() || wind.is_some()),
                 egui::Button::new(t("Fill in by the site")),
             )
-            .on_hover_text(t("Sets the snow zone and the wind zone from the maps at the site (the wind zone rises with the altitude)"))
+            .on_hover_text(t("Sets the snow zone, the region of exceptional snow and the wind zone from the maps at the site (the wind zone rises with the altitude)"))
             .clicked()
         {
             if let Some(k) = snow {
                 s.snow_zone = k;
+            }
+            if let Some(k) = region {
+                s.snow_region = k;
             }
             if let Some(k) = wind {
                 s.wind_zone = k;
@@ -1029,8 +1045,41 @@ fn inputs(
             ui.end_row();
             ui.label(t("Snow on the ground sk"));
             ui.label(match td.sk {
-                Some(v) => format!("{} kN/m²  (sk = a + A/b, CSS 01/2026 tab. 5.1)", f2(v)),
+                Some(v) => format!("{} kN/m²  (sk = a + A/b, STN EN 1991-1-3/NA1, tab. NA.1)", f2(v)),
                 None => t("set the snow zone"),
+            });
+            ui.end_row();
+            ui.label(t("Region of exceptional snow (map C.15-NA)"))
+                .on_hover_text(t(HELP_SNOW_REGION));
+            let regions: Vec<(String, String)> =
+                std::iter::once((statics::NO_REGION.to_string(), t("not considered")))
+                    .chain(
+                        zones(statics::T_SNOW_EXCEPTIONAL)
+                            .into_iter()
+                            .map(|(k, _)| (k, String::new())),
+                    )
+                    .collect();
+            choose(
+                ui,
+                "statics.snow_region",
+                &mut s.snow_region,
+                &regions,
+                Some("not set"),
+            );
+            ui.end_row();
+            ui.label(t("Exceptional snow on the ground sAd"));
+            ui.label(if s.snow_region == statics::NO_REGION {
+                t("not considered")
+            } else {
+                match td.s_ad(tables, s) {
+                    Some(v) => format!(
+                        "{} kN/m²  (sAd = Cesl·sk, STN EN 1991-1-3/NA1, tab. NA.3)",
+                        f2(v)
+                    ),
+                    None if s.snow_region.is_empty() => t("set the region"),
+                    None if td.sk.is_none() => t("set the snow zone"),
+                    None => t("the norm's value is missing"),
+                }
             });
             ui.end_row();
             ui.label(t("Wind zone")).on_hover_text(t(HELP_WIND_ZONE));

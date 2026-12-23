@@ -28,7 +28,9 @@
 use crate::frame2d::DIVISIONS;
 use crate::frame2d::{self, Case, LineLoad, Member, Node, NodeLoad, PointLoad, Solution};
 use crate::resize::{self, Proposal};
-use crate::statics::{self, value, T_COMBINATION, T_PSI, T_TIMBER, T_TIMBER_DEFLECTION};
+use crate::statics::{
+    self, value, Accidental, T_COMBINATION, T_PSI, T_TIMBER, T_TIMBER_DEFLECTION,
+};
 use crate::statics::{T_TIMBER_DURATION, T_TIMBER_GAMMA, T_TIMBER_KDEF, T_TIMBER_KMOD};
 use crate::wind::{self, RoofWind};
 use creabim_core::fireparams::ParamTable;
@@ -313,6 +315,9 @@ pub struct Combo {
     pub factors: [f64; NC],
     /// Ultimate (únosnosť) or serviceability (použiteľnosť).
     pub uls: bool,
+    /// Of the accidental situation (exceptional snow): γM and kmod of
+    /// accidental loads.
+    pub accidental: bool,
     /// kmod of its shortest load; none while a table lacks it.
     pub kmod: Option<f64>,
     pub kmod_class: String,
@@ -425,6 +430,9 @@ pub struct Reaction {
     /// lifted (kotviť).
     pub rz_min: Option<f64>,
     pub rx_d: Option<f64>,
+    /// The largest Rz of the accidental combinations (exceptional snow),
+    /// apart from the others: its γM are others.
+    pub rz_a: Option<f64>,
     /// Per m of the support (the reaction over the frame's width), kN/m.
     pub per_m: Option<f64>,
 }
@@ -857,6 +865,7 @@ fn reactions_of(f: &Frame) -> Vec<Reaction> {
             rz_d: None,
             rz_min: None,
             rx_d: None,
+            rz_a: None,
             per_m: None,
         };
         let sols: Vec<Option<Solution>> = f.cases.iter().map(|c| f.fe.solve(c)).collect();
@@ -869,6 +878,12 @@ fn reactions_of(f: &Frame) -> Vec<Reaction> {
         for c in f.combos.iter().filter(|c| c.uls) {
             let z = c.sol.reactions[sp.node][1];
             let x = c.sol.reactions[sp.node][0];
+            if c.accidental {
+                if r.rz_a.is_none_or(|v| z.abs() > v.abs()) {
+                    r.rz_a = Some(z);
+                }
+                continue;
+            }
             if r.rz_d.is_none_or(|v| z.abs() > v.abs()) {
                 r.rz_d = Some(z);
             }
@@ -1143,6 +1158,26 @@ fn cross_cases(f: &Frame, cx: &Ctx) -> Vec<Case> {
     cases
 }
 
+/// How the accidental situation of exceptional snow is taken, for the
+/// notes; `timber` with its γM and duration class.
+pub(crate) fn accidental_note(tables: &[ParamTable], a: &Accidental, timber: bool) -> String {
+    let mut t = format!(
+        "Mimoriadna návrhová situácia – výnimočné zaťaženie snehom (STN EN 1991-1-3, 4.3 + NA1): sAd = Cesl·sk, región {} → Cesl = {}, sneh na streche s = μ·Ce·Ct·sAd, rovnomerný aj naviaty; kombinácia {}·G + Cesl·S + ψ·(vietor {})",
+        a.region,
+        f2(a.cesl),
+        f2(a.gamma_g),
+        f2(a.w[0])
+    );
+    if timber {
+        let gm = value(tables, T_TIMBER_GAMMA, "accidental", "value");
+        t += &format!(
+            "; γM = {}, trieda trvania zaťaženia mimoriadna",
+            gm.map_or("—".into(), f2)
+        );
+    }
+    t + ". Miestne účinky (kap. 6 normy) sa s mimoriadnym snehom neposudzujú (NA.2.7)."
+}
+
 /// kmod of a load's duration class, by the tables.
 fn kmod(tables: &[ParamTable], service: u8, load: &str) -> (Option<f64>, String) {
     let t = tables.iter().find(|t| t.id == T_TIMBER_DURATION);
@@ -1168,6 +1203,7 @@ fn combos(
     service: u8,
     drift: bool,
     snow_key: &str,
+    acc: Option<&Accidental>,
 ) -> (Vec<Combo>, Vec<String>) {
     let mut waits = vec![];
     let c = |k: &str| value(tables, T_COMBINATION, k, "value");
@@ -1241,6 +1277,7 @@ fn combos(
                         name: name(&f),
                         factors: f,
                         uls: true,
+                        accidental: false,
                         kmod: km.0,
                         kmod_class: km.1,
                         sol: s,
@@ -1310,6 +1347,42 @@ fn combos(
             source(tables, T_COMBINATION)
         )),
     }
+    // exceptional snow (STN EN 1991-1-3, 4.3; STN EN 1990, 6.4.3.3): each
+    // arrangement of the snow times Cesl, with the wind by its ψ
+    if let Some(a) = acc.filter(|_| !snows.is_empty()) {
+        let (km, class) = kmod(tables, service, "accidental");
+        if km.is_none() {
+            waits.push(format!(
+                "trieda trvania mimoriadneho zaťaženia a jej kmod ({})",
+                source(tables, T_TIMBER_DURATION)
+            ));
+        }
+        let psi_w = a.w[0];
+        for &k in &snows {
+            let mut with = vec![None];
+            if psi_w > 0.0 {
+                with.extend(winds.iter().map(|w| Some(*w)));
+            }
+            for w in with {
+                let mut f = factors([a.gamma_g, a.gamma_g, 0.0, 0.0, 0.0]);
+                f[k] = a.cesl;
+                if let Some(w) = w {
+                    f[w] = psi_w;
+                }
+                if let Some(s) = sol(&f) {
+                    out.push(Combo {
+                        name: format!("{} (mimoriadna)", name(&f)),
+                        factors: f,
+                        uls: true,
+                        accidental: true,
+                        kmod: km,
+                        kmod_class: class.clone(),
+                        sol: s,
+                    });
+                }
+            }
+        }
+    }
     if expr.is_empty() && gs.is_some() {
         waits.push("výraz kombinácie 6.10 / 6.10ab (STN EN 1990 + NA)".into());
     }
@@ -1343,6 +1416,7 @@ fn combos(
                 name: name(&f),
                 factors: f,
                 uls: false,
+                accidental: false,
                 kmod: None,
                 kmod_class: String::new(),
                 sol: s,
@@ -1423,6 +1497,7 @@ fn point_combos(
             name: format!("{:.2}·G1 + {:.2}·G2 + {:.2}·Qk ({at})", kg, kg, gq).replace('.', ","),
             factors: f,
             uls: true,
+            accidental: false,
             kmod: km,
             kmod_class: class.clone(),
             sol,
@@ -1605,6 +1680,13 @@ fn check_member(f: &Frame, k: usize, tables: &[ParamTable], s: &Settings, _servi
         c.waits
             .push(format!("γM ({})", source(tables, T_TIMBER_GAMMA)));
     }
+    let gm_acc = value(tables, T_TIMBER_GAMMA, "accidental", "value");
+    if gm_acc.is_none() && f.combos.iter().any(|x| x.accidental) {
+        c.waits.push(format!(
+            "γM mimoriadnej kombinácie ({})",
+            source(tables, T_TIMBER_GAMMA)
+        ));
+    }
     let km = coef(tables, "km");
     let kcr = coef(tables, "kcr");
     // lengths: each finite member's, the member's whole
@@ -1655,6 +1737,11 @@ fn check_member(f: &Frame, k: usize, tables: &[ParamTable], s: &Settings, _servi
                 ));
             }
             continue;
+        };
+        let gm = match (combo.accidental, gm_acc) {
+            (false, _) => gm,
+            (true, Some(g)) => g,
+            (true, None) => continue,
         };
         let fmd = kmod * khv * st.fm / gm;
         let ftd = kmod * khv * st.ft / gm;
@@ -1765,6 +1852,7 @@ fn check_member(f: &Frame, k: usize, tables: &[ParamTable], s: &Settings, _servi
                     g.combo = combo.name.clone();
                     g.at = at0 + stn.s;
                     g.kmod = Some(kmod);
+                    g.gamma_m = Some(gm);
                     g.n = stn.n;
                     g.v = stn.v;
                     g.m = stn.m;
@@ -1801,7 +1889,7 @@ fn deflection(
     k: usize,
     tables: &[ParamTable],
     service: u8,
-    snow_key: &str,
+    altitude: f64,
 ) -> Vec<(String, Option<f64>, String, String)> {
     let m = &f.members[k];
     let mut out = vec![];
@@ -1813,7 +1901,7 @@ fn deflection(
     }
     let e = e_mean(tables, &m.grade);
     let kdef = value(tables, T_TIMBER_KDEF, &format!("solid_{service}"), "value");
-    let psi2 = value(tables, T_PSI, snow_key, "psi2");
+    let psi2 = statics::snow_psi(tables, altitude, "psi2");
     // SK NA tab. 7.2: "prvky krovov – väznice, krokvy" (roof_member);
     // a table without that row falls back to the plain beam
     let lim = |col: &str| {
@@ -1996,7 +2084,20 @@ pub fn check(
     let gg = value(tables, T_COMBINATION, "gamma_G_sup", "value");
     let gq = value(tables, T_COMBINATION, "gamma_Q", "value");
     // the snow's ψ by the site's altitude (STN EN 1990 + NA1, tab. A1.1)
-    let snow_key = statics::snow_psi_key(statics::site_altitude(model, ss));
+    let altitude = statics::site_altitude(model, ss);
+    let snow_key = statics::snow_psi_key(altitude);
+    // the roofs' imposed load H has ψ 0: only the wind goes with the snow
+    let acc = match statics::accidental(tables, ss, "H") {
+        Ok(a) => a,
+        Err(e) => {
+            out.notes
+                .push(format!("Mimoriadny sneh sa neposudzuje: {e}."));
+            None
+        }
+    };
+    if let Some(a) = &acc {
+        out.notes.push(accidental_note(tables, a, true));
+    }
     // the planes of the rafters
     let rafters: Vec<usize> = (0..all.len())
         .filter(|&i| all[i].role == Role::Rafter)
@@ -2348,6 +2449,7 @@ pub fn check(
             ss.service_class,
             cx.drift.is_some(),
             snow_key,
+            acc.as_ref(),
         );
         for w in waits {
             if !out.waits.contains(&w) {
@@ -2389,7 +2491,17 @@ pub fn check(
         f.name = format!("Väzba V{}", i + 1);
     }
     // the purlins on their posts, loaded by the rafters
-    let mut purlin_frames = purlins(&all, &each, &mut used, tables, ss, s, rho, snow_key);
+    let mut purlin_frames = purlins(
+        &all,
+        &each,
+        &mut used,
+        tables,
+        ss,
+        s,
+        rho,
+        snow_key,
+        acc.as_ref(),
+    );
     let (mut np, mut nt) = (0, 0);
     for f in purlin_frames.iter_mut() {
         // the trimmers by their own numbers, the purlins by P1, P2…
@@ -2411,7 +2523,7 @@ pub fn check(
                 continue;
             }
             let mut c = check_member(f, k, tables, s, ss.service_class);
-            let d = deflection(f, k, tables, ss.service_class, snow_key);
+            let d = deflection(f, k, tables, ss.service_class, altitude);
             for l in d {
                 if let Some(r) = l.1 {
                     c.util = Some(c.util.map_or(r, |u| u.max(r)));
@@ -2520,6 +2632,7 @@ fn purlins(
     s: &Settings,
     rho: Option<f64>,
     snow_key: &str,
+    acc: Option<&Accidental>,
 ) -> Vec<Frame> {
     let mut out = vec![];
     for (pi, p) in all.iter().enumerate() {
@@ -2773,7 +2886,7 @@ fn purlins(
             .map(|c| c.wind_names.clone())
             .unwrap_or_default();
         let drift = sols[3].is_some();
-        let (cs, _) = combos(&sols, tables, ss.service_class, drift, snow_key);
+        let (cs, _) = combos(&sols, tables, ss.service_class, drift, snow_key, acc);
         f.combos = cs;
         // the roof's point load Qk on a rafter right over the purlin
         // gives it whole: at each rafter on its own (6.3.4.2(3)P)

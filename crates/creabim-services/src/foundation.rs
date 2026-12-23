@@ -869,6 +869,8 @@ pub fn check(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settings) 
         geo: Geo,
         /// per m (strip) or whole (pad), kN
         load: Load,
+        /// the loads of the accidental situation
+        acc: Option<Load>,
         /// m² per m (strip), m² (pad)
         unit_area: f64,
     }
@@ -884,6 +886,9 @@ pub fn check(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settings) 
             unit_area: geo.b,
             geo,
             load: row.base,
+            acc: td
+                .accidental()
+                .and_then(|(_, t)| Some(t.footings.iter().find(|x| x.id == row.id)?.base)),
         });
     }
     for row in td.pads.iter().filter(|p| p.kind == PointKind::Pad) {
@@ -897,6 +902,9 @@ pub fn check(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settings) 
             unit_area: geo.b * geo.l,
             geo,
             load: row.base,
+            acc: td
+                .accidental()
+                .and_then(|(_, t)| Some(t.pads.iter().find(|x| x.id == row.id)?.base)),
         });
     }
     if fs.is_empty() {
@@ -1001,12 +1009,41 @@ pub fn check(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settings) 
             ),
         ));
         let vd = vk.design(tables, &cat, snow);
+        // exceptional snow, against the bearing of the persistent
+        // situation (on the safe side)
+        let va = td.accidental().zip(f.acc).and_then(|((a, _), l)| {
+            let v = a.design(&Load { g: l.g + fill, ..l })?;
+            (l.s? > 1e-9).then_some((a, v))
+        });
+        let vd = match (vd, va) {
+            (Some(v), Some((_, x))) => Some(v.max(x)),
+            (v, _) => v,
+        };
         let area = f.unit_area;
         let sigma_d = vd.map(|v| v / area);
         let sigma_k = sum(&vk) / area;
         match (vd, sigma_d) {
             (Some(v), Some(sd)) => {
-                lines.push(("Vd (STN EN 1990, 6.10)".into(), format!("{} {unit}", f2(v))));
+                if let Some((a, x)) = va {
+                    lines.push((
+                        "Vd mimoriadna situácia so snehom".into(),
+                        format!(
+                            "{} {unit} (Cesl = {}, STN EN 1990, 6.4.3.3){}",
+                            f2(x),
+                            f2(a.cesl),
+                            if x >= v - 1e-9 {
+                                " – rozhoduje, únosnosť s γR trvalej situácie"
+                            } else {
+                                " – nerozhoduje"
+                            }
+                        ),
+                    ));
+                }
+                let by = match va {
+                    Some((_, x)) if x >= v - 1e-9 => "Vd (STN EN 1990, 6.4.3.3)",
+                    _ => "Vd (STN EN 1990, 6.10)",
+                };
+                lines.push((by.into(), format!("{} {unit}", f2(v))));
                 lines.push(("σd = Vd / A (3)".into(), format!("{} kPa", f2(sd))));
             }
             _ => lines.push(("Vd".into(), "doplní sa z normy (γ, ψ – STN EN 1990)".into())),

@@ -431,7 +431,13 @@ pub fn pdf_with(
         .map(|(i, c)| {
             vec![
                 format!("{}", i + 1),
-                if c.uls { "MSÚ".into() } else { "MSP".into() },
+                if c.accidental {
+                    "MSÚ mimoriadna".into()
+                } else if c.uls {
+                    "MSÚ".into()
+                } else {
+                    "MSP".into()
+                },
                 c.name.clone(),
             ]
         })

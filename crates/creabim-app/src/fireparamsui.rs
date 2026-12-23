@@ -83,6 +83,14 @@ fn title(t: &ParamTable) -> String {
         "stat_snow_exposure" => {
             crate::i18n::t("Statics: snow exposure Ce and thermal Ct").to_string()
         }
+        "stat_snow_psi" => crate::i18n::t("Statics: ψ1, ψ2 of snow by the altitude").to_string(),
+        "stat_snow_light_roof" => {
+            crate::i18n::t("Statics: snow and wind on light halls").to_string()
+        }
+        "stat_accidental" => crate::i18n::t("Statics: accidental combination").to_string(),
+        "snow_exceptional" => {
+            crate::i18n::t("Exceptional snow Cesl (STN EN 1991-1-3/NA)").to_string()
+        }
         "stat_wind_terrain" => crate::i18n::t("Statics: terrain categories (wind)").to_string(),
         "stat_wind_basic" => crate::i18n::t("Statics: wind factors").to_string(),
         "stat_timber" => crate::i18n::t("Statics: strength classes of timber").to_string(),
@@ -97,7 +105,7 @@ fn title(t: &ParamTable) -> String {
         "stat_concrete_gamma" => crate::i18n::t("Statics: γc, γs, αcc, αct").to_string(),
         "stat_rebar" => crate::i18n::t("Statics: reinforcing steel").to_string(),
         "stat_concrete_cover" => crate::i18n::t("Statics: concrete cover").to_string(),
-        "snow_zones" => crate::i18n::t("Snow zones (CSS 01/2026)").to_string(),
+        "snow_zones" => crate::i18n::t("Snow zones (STN EN 1991-1-3/NA)").to_string(),
         "wind_zones" => crate::i18n::t("Wind zones (CSS 01/2026)").to_string(),
         "roof_loads" => crate::i18n::t("Roof loads and weights (CSS 01/2026)").to_string(),
         fireparams::CLIMATE_SITES => crate::i18n::t("Localities").to_string(),
