@@ -183,7 +183,7 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
                 key: "tab:site.place",
                 label: "Placing the building",
                 icon: "place-building",
-                hint: "Lay the map under the building by a side and a corner, by typed distances from the boundaries, or put it back on its own coordinates",
+                hint: "Lay the map under the building by a side and a corner, by any point of the building (a column), by typed distances from the boundaries, or put it back on its own coordinates",
             },
             act(
                 "site:coords",

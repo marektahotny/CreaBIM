@@ -1686,8 +1686,12 @@ fn site_rows(
     let head_at = y;
     y -= HEAD + 3.0;
     // the building: its outer walls filled dark grey, outlined heavy
-    let building =
-        sv.graphics.range.footprint && model.iter().any(|e| matches!(e.kind, ElementKind::Wall(_)));
+    // (a structure without walls: its columns)
+    let has = |f: fn(&ElementKind) -> bool| {
+        sv.graphics.range.footprint && model.iter().any(|e| f(&e.kind))
+    };
+    let walls = has(|k| matches!(k, ElementKind::Wall(_)));
+    let building = walls || has(|k| matches!(k, ElementKind::Column(_)));
     if building {
         y = row(
             items,
@@ -1695,7 +1699,11 @@ fn site_rows(
             y,
             ind,
             tw,
-            &tr("proposed building (outer walls with thermal insulation)"),
+            &if walls {
+                tr("proposed building (outer walls with thermal insulation)")
+            } else {
+                tr("proposed structure (columns)")
+            },
             4.0,
             |items, a| {
                 let pts = vec![
@@ -1718,7 +1726,7 @@ fn site_rows(
         );
     }
     // the roof's outline as the site plan draws it
-    if building && model.iter().any(|e| matches!(e.kind, ElementKind::Roof(_))) {
+    if has(|k| matches!(k, ElementKind::Roof(_))) {
         y = row(
             items,
             view,

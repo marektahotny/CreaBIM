@@ -740,6 +740,9 @@ impl CreaBimApp {
                 Item::new("site:place", "Place the building")
                     .icon("place-building")
                     .hint("Lays the site under the building: click a side of the place drawn on the map near its corner, then the building's matching side near its corner. The map, terrain and what was drawn on them move and turn as one; the building and the floor plans stay as drawn. With no building drawn yet, the click on the place's side alone turns the site so that side lies level in the floor plans; the site plan stays as it looks"),
+                Item::new("site:point", "Place the building by a point")
+                    .icon("place-point")
+                    .hint("Sets the whole building freely on the plot by one of its points: in the site plan click a point of the building (a column's centre, a corner), then where it goes on the map, then the way it turns (Enter: no turn). The building and the floor plans stay as drawn; the map keeps its S-JTSK coordinates and the building takes those of its new place"),
                 Item::new("site:exact", "Place the building exactly")
                     .icon("place-exact")
                     .hint("Sets the building on the plot by typed distances: from the side boundary its side runs along, and from the rear boundary (askew too) at the nearest corner. The map moves under the building; the building and the floor plans stay as drawn"),
@@ -2267,10 +2270,21 @@ impl CreaBimApp {
                 if let Some(i) = Tool::ALL.iter().position(|t| *t == Tool::Select) {
                     self.run_action(ctx, &format!("tool:{i}"));
                 }
+                self.plan.place_exact = None;
+                self.plan.place_point = None;
                 self.plan.place_pick = Some(None);
                 self.status = crate::i18n::tr(
                     "In the site plan, click a side of the place drawn on the map (a rectangle's edge) near the corner the building's corner goes to; with no building drawn yet, that click alone turns the site square to the floor plans. Esc leaves it.",
                 );
+            }
+            "site" if arg == "point" => {
+                if let Some(i) = Tool::ALL.iter().position(|t| *t == Tool::Select) {
+                    self.run_action(ctx, &format!("tool:{i}"));
+                }
+                self.plan.place_pick = None;
+                self.plan.place_exact = None;
+                self.plan.place_point = Some(Default::default());
+                self.status = crate::i18n::tr(crate::placepoint::ASK_POINT);
             }
             "site" if arg == "reset" => {
                 let tx = creabim_core::mapgroup::reset(self.doc.model());

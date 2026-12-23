@@ -409,6 +409,7 @@ window.ICONS = {
 "valve-auto": "<path d=\"M2 9v10l8-5zM18 9v10l-8-5z\" /><path d=\"M10 14V6M7.5 6h5\" /><path d=\"M20 1.5v5M17.5 4h5\" />",
 "fittings": "<path d=\"M2 6h20M2 11h7.5v11M14.5 22V11H22\" /><path d=\"M6 4v9M18 4v9M8 18h3M13 18h3\" />",
 "place-building": "<rect x=\"2\" y=\"2\" width=\"20\" height=\"20\" rx=\"1\" stroke-dasharray=\"2.5 2\" /><path d=\"M7 17v-5.5L12 7.5l5 4V17z\" />",
+"place-point": "<circle cx=\"6\" cy=\"18\" r=\"2.5\" /><path d=\"M6 15.5V11l5.5-4.5L17 11v7H8.5\" /><path d=\"M19 2v6M16 5h6\" />",
 "place-exact": "<path d=\"M2 2v20\" /><path d=\"M9 21v-7.5l4.5-3.5 4.5 3.5V21z\" /><path d=\"M2 7h11.5M4.5 5 2 7l2.5 2M11 5l2.5 2-2.5 2\" />",
 "coords-reset": "<path d=\"M3 21V4M3 21h17\" /><path d=\"m1 6 2-2.5L5 6M18 19l2.5 2-2.5 2\" /><path d=\"M17.5 10A5 5 0 1 1 13 5\" /><path d=\"M12 3 14 5l-2 2\" />",
 "coord-mark": "<path d=\"M1.5 19h7M5 15.5v7\" /><path d=\"M5 19 11 12h11\" /><path d=\"M12 7.5h10\" />",

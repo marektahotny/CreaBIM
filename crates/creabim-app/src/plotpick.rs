@@ -41,7 +41,7 @@ pub(crate) struct PlotPick {
 /// Points of the model (plan, metres) where the building stands: the
 /// walls' ends and middles, and the columns, beams, slabs and footings (a
 /// steel shelter has no wall at all, George 2026-12-22).
-fn building_points(model: &Model) -> Vec<DVec2> {
+pub(crate) fn building_points(model: &Model) -> Vec<DVec2> {
     let line = |a: DVec2, b: DVec2| vec![a, b, (a + b) / 2.0];
     model
         .iter()
@@ -305,6 +305,33 @@ mod tests {
         format!(
             r#"<FeatureInfoResponse><FIELDS ČísloparcelyregistraC="{number}" Názovkatastrálnehoúzemia="Suchá nad Parnou" VýmeraSPIvm2="{area}" Názovdruhupozemku="Záhrada" Číslolistuvlastníctva="{lv}"/></FeatureInfoResponse>"#
         )
+    }
+
+    /// George 2026-12-23: his steel shelter on a map without parcel
+    /// numbers; the cadastre was not asked, as it looked for walls only.
+    #[test]
+    fn a_steel_structure_says_where_it_stands_by_its_columns() {
+        let level = Element::new(
+            "L",
+            ElementKind::Level(creabim_core::Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let column = creabim_core::Column::new(
+            level.id,
+            DVec2::new(8.0, 4.86),
+            creabim_core::Profile::Rectangle {
+                width: 0.08,
+                depth: 0.08,
+            },
+        );
+        let m = Model::from_elements(vec![
+            level,
+            Element::new("Column", ElementKind::Column(column)),
+        ])
+        .unwrap();
+        assert_eq!(building_points(&m), vec![DVec2::new(8.0, 4.86)]);
     }
 
     #[test]
