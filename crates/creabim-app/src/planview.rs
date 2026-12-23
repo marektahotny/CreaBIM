@@ -719,6 +719,8 @@ pub struct PlanState {
     /// Placing the building exactly: the lines picked so far (the side
     /// boundary, the building's side along it, the rear boundary).
     pub place_exact: Option<Vec<(DVec2, DVec2)>>,
+    /// Setting the building on the plot by one of its points.
+    pub place_point: Option<crate::placepoint::PlacePoint>,
     /// Metres from the side boundary and from the rear one.
     pub place_dist: [f64; 2],
     /// A dimension's number being typed over.
@@ -955,6 +957,7 @@ impl Default for PlanState {
             turn_pick: None,
             place_pick: None,
             place_exact: None,
+            place_point: None,
             place_dist: [2.0, 5.0],
             dim_edit: None,
             dim_edit_prefer: Vec::new(),
@@ -2202,6 +2205,8 @@ fn show_pane(
     };
     let exclude = match (moving, tool) {
         (Some(ids), _) => ids,
+        // the building is picked by its column's centre, selected or not
+        _ if state.place_point.is_some() => vec![],
         _ if on_ref => vec![],
         _ if onto_ref.is_some() => onto_ref.into_iter().collect(),
         (None, Tool::Select) => selection
@@ -3044,6 +3049,19 @@ fn show_pane(
         state.north_pick = false;
         state.turn_pick = Some(view);
     }
+    if state.place_point.is_some() && site_plan {
+        return crate::placepoint::interact(
+            ui,
+            doc,
+            plan,
+            state,
+            &xf,
+            &painter,
+            &response,
+            pointer_world,
+            tool_snap,
+        );
+    }
     if state.place_exact.is_some() && site_plan {
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             state.place_exact = None;
@@ -3144,10 +3162,7 @@ fn show_pane(
             // no building drawn yet: the place's side alone turns the
             // ground square to the floor plans, the site plans staying as
             // they look (George 2026-12-11)
-            let no_building = !doc
-                .model()
-                .iter()
-                .any(|e| matches!(e.kind, ElementKind::Wall(_)));
+            let no_building = !creabim_geom::sitefoot::has_building(doc.model());
             if state.place_pick == Some(None) && no_building {
                 state.place_pick = None;
                 let r = creabim_core::mapgroup::square_to_plans(side.0, side.1);

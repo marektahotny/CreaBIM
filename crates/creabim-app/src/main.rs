@@ -48,6 +48,7 @@ mod pickup;
 mod pipeedit;
 mod pipesui;
 mod placement;
+mod placepoint;
 mod planview;
 mod plotpick;
 mod printing;

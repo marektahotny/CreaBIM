@@ -206,6 +206,7 @@ impl CreaBimApp {
                 self.run_action(ctx, &format!("tool:{i}"));
             }
             self.plan.place_pick = None;
+            self.plan.place_point = None;
             self.plan.place_exact = Some(vec![]);
             self.status = t(
                 "In the site plan, click the side boundary the building runs along. Esc leaves it.",

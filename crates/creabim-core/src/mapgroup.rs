@@ -83,6 +83,22 @@ fn outline(f: &crate::site::SiteForm) -> Option<Vec<DVec2>> {
 
 /// `e` moved by `r`, as the Move and Rotate tools would.
 fn moved(model: &Model, e: &Element, r: &Rigid) -> Option<Element> {
+    // a dimension's or a coordinate mark's points on the ground go with
+    // it, those on the building stay on the building
+    if let ElementKind::Dimension(d) = &e.kind {
+        let mut d = d.clone();
+        for p in d.points_mut() {
+            if p.host.is_none() {
+                p.local = r.apply(p.local);
+            }
+        }
+        if let Some(c) = d.center.as_mut().filter(|c| c.host.is_none()) {
+            c.local = r.apply(c.local);
+        }
+        let mut now = e.clone();
+        now.kind = ElementKind::Dimension(d);
+        return Some(now);
+    }
     let turned = if r.degrees.abs() > 1e-12 {
         transformed(
             model,
@@ -311,11 +327,19 @@ fn model_point_of(model: &Model, s: DVec2) -> Option<DVec2> {
 pub fn ground_sketches(model: &Model) -> Vec<ElementId> {
     // drafting and notes put in a site plan lie on the map too: the place
     // for the building drawn there as lines (George 2026-12-11, his
-    // rectangle stayed behind while the map turned)
+    // rectangle stayed behind while the map turned); so does what is
+    // drawn in the plan of the map's own level ("3D terén")
+    let map_level = model.site_level();
     let site_plan = |v: ElementId| {
         matches!(model.get(v).map(|e| &e.kind),
-            Some(ElementKind::View(w)) if w.graphics.range.is_site()
-                && matches!(w.kind, crate::ViewKind::Plan { .. }))
+            Some(ElementKind::View(w)) if matches!(w.kind, crate::ViewKind::Plan { level, .. }
+                if w.graphics.range.is_site() || Some(level) == map_level))
+    };
+    // a dimension or mark there with a point on the ground; a spot mark
+    // on the building only has its text lying free
+    let on_ground = |d: &crate::Dimension| match d.kind {
+        crate::DimensionKind::Spot | crate::DimensionKind::Edges => d.a.host.is_none(),
+        _ => d.points().chain(&d.center).any(|p| p.host.is_none()),
     };
     model
         .iter()
@@ -325,6 +349,7 @@ pub fn ground_sketches(model: &Model) -> Vec<ElementId> {
             }
             ElementKind::Detail(d) if site_plan(d.view) => Some(e.id),
             ElementKind::Note(n) if site_plan(n.view) => Some(e.id),
+            ElementKind::Dimension(d) if site_plan(d.view) && on_ground(d) => Some(e.id),
             _ => None,
         })
         .collect()
@@ -373,6 +398,55 @@ pub fn turn_ground_keep_site_plans(model: &Model, r: &Rigid) -> Transaction {
         }
     }
     out
+}
+
+/// The building set freely on the plot by one of its points (George
+/// 2026-12-23: a steel structure by its column): `from`, a point of the
+/// building, comes to the ground point `to`, the building turned
+/// `degrees` anticlockwise about it. The building stays as drawn in the
+/// model: the ground goes the other way under it, so every ground point
+/// keeps its S-JTSK coordinates and the building reads the new ones. The
+/// site plans and their viewports follow the ground, so on screen and
+/// paper the map stays and the building moves. The ground's move is
+/// returned too. Empty without a map.
+pub fn place_by_point(model: &Model, from: DVec2, to: DVec2, degrees: f64) -> (Transaction, Rigid) {
+    let r = Rigid {
+        about: to,
+        degrees: -degrees,
+        by: from - to,
+    };
+    let mut out = turn_ground_keep_site_plans(model, &r);
+    if out.ops.is_empty() {
+        return (out, r);
+    }
+    for e in model.iter() {
+        let ElementKind::Viewport(p) = &e.kind else {
+            continue;
+        };
+        let Some(ElementKind::View(v)) = model.get(p.view).map(|v| &v.kind) else {
+            continue;
+        };
+        if !v.graphics.range.is_site() || !matches!(v.kind, crate::ViewKind::Plan { .. }) {
+            continue;
+        }
+        // where the ground lies on paper, before and after: the same
+        // shift for each of its points, as the turns cancel out
+        let on_paper = |turn: f64, q: DVec2| DVec2::from_angle(turn.to_radians()).rotate(q);
+        let shift = on_paper(v.turn - r.degrees, r.apply(to)) - on_paper(v.turn, to);
+        let mut now = e.clone();
+        if let ElementKind::Viewport(q) = &mut now.kind {
+            // the pinned point is the model's, the crop lies on paper
+            q.target = r.apply(q.target);
+            if let Some(c) = q.crop.as_mut() {
+                c[0] += shift;
+                c[1] += shift;
+            }
+        }
+        if now != *e {
+            out = out.replace(e.clone(), now);
+        }
+    }
+    (out, r)
 }
 
 /// The ground (the map, the terrain, what was drawn on it in a site
@@ -940,6 +1014,111 @@ mod tests {
         doc.undo();
         assert_eq!(ground(&doc, ortho), o0);
         assert_eq!(doc.model().project_info().unwrap().1.true_north, 0.0);
+    }
+
+    /// George 2026-12-23: his steel structure set freely on the plot by a
+    /// column, the S-JTSK coordinates kept: the ground point picked comes
+    /// under the column with its coordinates, the structure stays in the
+    /// model, and the site plan and its viewport keep showing the same
+    /// ground at the same place.
+    #[test]
+    fn a_building_is_set_on_the_plot_by_its_column_and_the_map_keeps_sjtsk() {
+        let (mut doc, _, _) = mapped();
+        let level = Element::new(
+            "L",
+            ElementKind::Level(crate::Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let at = DVec2::new(8.0, 4.86);
+        let column = Element::new(
+            "Column",
+            ElementKind::Column(crate::Column::new(
+                level.id,
+                at,
+                crate::Profile::Rectangle {
+                    width: 0.08,
+                    depth: 0.08,
+                },
+            )),
+        );
+        let mut v = crate::View::plan(level.id);
+        v.graphics.range.from_above = true;
+        v.graphics.range.footprint = true;
+        v.turn = 12.0;
+        let site = Element::new("Site plan", ElementKind::View(v));
+        let sheet = Element::new("Sheet", ElementKind::Sheet(crate::Sheet::a("C00", "A2")));
+        let port = Element::new(
+            "Viewport",
+            ElementKind::Viewport(crate::Viewport {
+                sheet: sheet.id,
+                view: site.id,
+                center: DVec2::new(200.0, 200.0),
+                target: DVec2::new(3.0, 2.0),
+                crop: None,
+                ink: Default::default(),
+            }),
+        );
+        let to = DVec2::new(-14.0, 21.5);
+        // a mark on the ground there, and one on the column
+        let mark = |host: Option<ElementId>, local: DVec2| {
+            let mut d = crate::Dimension::linear(
+                site.id,
+                crate::HostPoint::free(local),
+                crate::HostPoint::free(local + DVec2::ONE),
+                0.0,
+            );
+            d.kind = crate::DimensionKind::Spot;
+            d.a.host = host;
+            Element::new("Mark", ElementKind::Dimension(d))
+        };
+        let on_ground = mark(None, to);
+        let on_column = mark(Some(column.id), DVec2::ZERO);
+        let (cid, sid, vid, gid, hid) = (column.id, site.id, port.id, on_ground.id, on_column.id);
+        doc.commit(
+            [level, column, site, sheet, port, on_ground, on_column]
+                .into_iter()
+                .fold(Transaction::new("put in"), |t, e| t.insert(e)),
+        )
+        .unwrap();
+        let there = sjtsk_of(doc.model(), to).unwrap();
+        let other = DVec2::new(30.0, -7.0);
+        let other_s = sjtsk_of(doc.model(), other).unwrap();
+        let paper = |doc: &Document, p: DVec2| {
+            let turn = match &doc.model().get(sid).unwrap().kind {
+                ElementKind::View(v) => v.turn,
+                _ => panic!(),
+            };
+            let target = match &doc.model().get(vid).unwrap().kind {
+                ElementKind::Viewport(v) => v.target,
+                _ => panic!(),
+            };
+            DVec2::from_angle(turn.to_radians()).rotate(p - target)
+        };
+        let was = paper(&doc, other);
+        let column0 = doc.model().get(cid).unwrap().clone();
+        let hosted0 = doc.model().get(hid).unwrap().clone();
+        let (tx, r) = place_by_point(doc.model(), at, to, 33.0);
+        doc.commit(tx).unwrap();
+        // the column where it was drawn, now over the ground point picked
+        assert_eq!(doc.model().get(cid).unwrap(), &column0);
+        let now = sjtsk_of(doc.model(), at).unwrap();
+        assert!((now - there).length() < 1e-5, "{now} {there}");
+        // every other ground point keeps its coordinates and its place on
+        // the sheet
+        let q = r.apply(other);
+        assert!((sjtsk_of(doc.model(), q).unwrap() - other_s).length() < 1e-5);
+        assert!((paper(&doc, q) - was).length() < 1e-6);
+        // the building turned 33° against the ground
+        let along = r.unapply(at + DVec2::X) - r.unapply(at);
+        assert!((along.to_angle().to_degrees() - 33.0).abs() < 1e-9);
+        // the ground's mark went with it, the column's stayed
+        match &doc.model().get(gid).unwrap().kind {
+            ElementKind::Dimension(d) => assert!(d.a.local.distance(at) < 1e-9),
+            _ => panic!(),
+        }
+        assert_eq!(doc.model().get(hid).unwrap(), &hosted0);
     }
 
     #[test]

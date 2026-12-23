@@ -658,6 +658,9 @@ pub struct CreaBimApp {
     copy_guides: Option<(ElementId, Vec<(bool, f64)>)>,
     /// The project information being edited, until Apply.
     project_draft: Option<creabim_core::ProjectInfo>,
+    /// The project's information as the open window last saw it in the
+    /// model.
+    project_seen: Option<creabim_core::ProjectInfo>,
     /// The map's parcels picked for the plot (Project information).
     pub(crate) plot_pick: Option<crate::plotpick::PlotPick>,
     /// The cadastre asked for the parcels a map leaves without a number.
@@ -923,6 +926,7 @@ impl CreaBimApp {
             overlap_seen: 0,
             schedule_export: None,
             project_draft: None,
+            project_seen: None,
             plot_pick: None,
             parcel_ask: Default::default(),
             ifc_dialog: false,

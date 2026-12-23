@@ -1271,6 +1271,7 @@ impl CreaBimApp {
     pub(super) fn project_window(&mut self, ctx: &egui::Context) {
         if !self.project_open {
             self.project_draft = None;
+            self.project_seen = None;
             return;
         }
         let current = self
@@ -1280,6 +1281,13 @@ impl CreaBimApp {
             .map(|(_, p)| p.clone())
             .unwrap_or_default();
         let mut draft = self.project_draft.take().unwrap_or_else(|| current.clone());
+        // the building placed on the site with this window open: where it
+        // lies in S-JTSK is the model's new one, else Apply would put the
+        // old origin back and the cadastre be asked at the old place
+        if let Some(seen) = &self.project_seen {
+            follow_ground(&mut draft, seen, &current);
+        }
+        self.project_seen = Some(current.clone());
         // the sides' separation distances the fire safety calculation
         // works out, once a change of the model (George 2026-12-15)
         let fire_sides = {
@@ -2233,6 +2241,21 @@ fn plot_rows(ui: &mut egui::Ui, pick: &mut crate::plotpick::PlotPick) {
     });
 }
 
+/// The project's place on the ground, changed in the model from `seen` to
+/// `now` while `draft` was open, taken into `draft`.
+fn follow_ground(
+    draft: &mut creabim_core::ProjectInfo,
+    seen: &creabim_core::ProjectInfo,
+    now: &creabim_core::ProjectInfo,
+) {
+    if (seen.sjtsk, seen.true_north, seen.map_origin) != (now.sjtsk, now.true_north, now.map_origin)
+    {
+        draft.sjtsk = now.sjtsk;
+        draft.true_north = now.true_north;
+        draft.map_origin = now.map_origin;
+    }
+}
+
 /// The parcel under the building asked of the cadastre's public service
 /// and written to `draft`: its number, district and area. The answer for
 /// the status line.
@@ -2242,15 +2265,9 @@ fn plot_from_cadastre(
 ) -> Result<String, String> {
     use creabim_exchange::kataster::{eskn_url, parse_eskn, Register};
     let [e0, n0] = draft.sjtsk.ok_or("no S-JTSK origin")?;
-    // the middle of the building
-    let ends: Vec<glam::DVec2> = model
-        .iter()
-        .filter_map(|e| match &e.kind {
-            creabim_core::ElementKind::Wall(w) => Some([w.start, w.end]),
-            _ => None,
-        })
-        .flatten()
-        .collect();
+    // the middle of the building (a steel structure has columns, no walls:
+    // George 2026-12-23)
+    let ends = crate::plotpick::building_points(model);
     // no building: the origin may lie anywhere (on the road before the
     // plot), so the parcel there is not the plot's
     let mid = if ends.is_empty() {
@@ -2336,6 +2353,30 @@ pub(crate) fn logo_texture(ctx: &egui::Context) -> egui::TextureHandle {
         )
     })
     .clone()
+}
+
+#[cfg(test)]
+mod ground_tests {
+    #[test]
+    fn an_open_project_window_follows_the_ground_and_keeps_what_is_typed() {
+        let seen = creabim_core::ProjectInfo {
+            sjtsk: Some([-578033.76, -1275932.57]),
+            ..Default::default()
+        };
+        let mut draft = seen.clone();
+        draft.client = "typed".into();
+        draft.true_north = 5.0;
+        // nothing moved: what is typed stays
+        super::follow_ground(&mut draft, &seen, &seen);
+        assert_eq!(draft.true_north, 5.0);
+        let mut now = seen.clone();
+        now.sjtsk = Some([-578029.0, -1275936.0]);
+        now.true_north = 53.0;
+        super::follow_ground(&mut draft, &seen, &now);
+        assert_eq!(draft.sjtsk, now.sjtsk);
+        assert_eq!(draft.true_north, 53.0);
+        assert_eq!(draft.client, "typed");
+    }
 }
 
 #[cfg(test)]

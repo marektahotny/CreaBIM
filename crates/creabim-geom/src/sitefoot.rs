@@ -67,8 +67,20 @@ pub fn outer_walls(model: &Model, level: ElementId) -> Vec<ElementId> {
     out
 }
 
+/// Does the project have a building the site plan draws: walls, columns
+/// (a steel structure has no walls) or a roof?
+pub fn has_building(model: &Model) -> bool {
+    model.iter().any(|e| {
+        matches!(
+            e.kind,
+            ElementKind::Wall(_) | ElementKind::Column(_) | ElementKind::Roof(_)
+        )
+    })
+}
+
 /// The level whose outer walls make the footprint: the view's own, else
-/// the one nearest ±0,000 that has walls.
+/// the one nearest ±0,000 that has walls. With no walls at all (a steel
+/// structure: George 2026-12-23) the view's own, for its columns.
 fn footprint_level(model: &Model, own: ElementId) -> Option<ElementId> {
     let has = |l: ElementId| {
         model
@@ -84,7 +96,10 @@ fn footprint_level(model: &Model, own: ElementId) -> Option<ElementId> {
         .filter(|(_, id)| has(*id))
         .collect();
     levels.sort_by(|a, b| a.0.total_cmp(&b.0));
-    levels.first().map(|l| l.1)
+    match levels.first() {
+        Some(l) => Some(l.1),
+        None => model.level(own).map(|_| own),
+    }
 }
 
 /// A wall without its finishes: its thickness and the offset of its
@@ -670,6 +685,40 @@ mod tests {
                 it,
                 PlanItem::Line { pen: Pen::Cut, .. } | PlanItem::Polygon { pen: Pen::Cut, .. }
             )));
+    }
+
+    /// George 2026-12-23: his steel shelter has columns and a roof and no
+    /// wall; the site plan showed none of it.
+    #[test]
+    fn a_structure_without_walls_shows_its_columns_and_roof() {
+        let mut m = creabim_core::starter::starter_house();
+        let ground = m
+            .levels()
+            .min_by(|a, b| a.1.elevation.abs().total_cmp(&b.1.elevation.abs()))
+            .map(|(e, _)| e.id)
+            .unwrap();
+        let level = m.get(ground).unwrap().clone();
+        m = Model::from_elements(vec![level]).unwrap();
+        assert!(!has_building(&m));
+        assert!(footprint(&m, ground, 1.2).is_empty());
+        let post = creabim_core::Element::new(
+            "Post",
+            ElementKind::Column(creabim_core::Column::new(
+                ground,
+                glam::DVec2::new(8.0, 4.86),
+                creabim_core::Profile::Rectangle {
+                    width: 0.08,
+                    depth: 0.08,
+                },
+            )),
+        );
+        let id = post.id;
+        Transaction::new("post").insert(post).apply(&mut m).unwrap();
+        assert!(has_building(&m));
+        let items = footprint(&m, ground, 1.2);
+        assert!(items
+            .iter()
+            .any(|it| matches!(it, PlanItem::Shade { id: i, .. } if *i == id)));
     }
 
     #[test]
