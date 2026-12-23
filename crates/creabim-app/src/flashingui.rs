@@ -745,6 +745,15 @@ pub fn fields(ui: &mut egui::Ui, model: &Model, id: ElementId, f: &mut Flashing)
         f.mark = (!mark.trim().is_empty()).then(|| mark.trim().to_string());
         label = "Sheet-metal mark";
     }
+    if f.mark
+        .as_deref()
+        .is_some_and(|m| flashing::is_sill_mark(model, m))
+    {
+        crate::props::note(
+            ui,
+            "A window sill has this mark in the plans, so the item is numbered after the sills.",
+        );
+    }
     if crate::props::row(ui, "Note", |ui| {
         crate::props::fill(ui, egui::TextEdit::singleline(&mut f.note)).changed()
     }) {

@@ -3060,6 +3060,18 @@ pub fn sheet_notes(model: &Model, sheet: ElementId) -> Vec<PlanItem> {
 /// The dimensions, tags, notes and detail components placed in a view,
 /// and the boxes of the detail views called out from it, as drawing items.
 pub fn annotations(model: &Model, view_id: ElementId, view: &View) -> Vec<PlanItem> {
+    annotations_of(model, model, view_id, view)
+}
+
+/// [`annotations`] of a view that leaves elements out of `whole`: the
+/// outer sills keep the numbers they have there, so a hidden wall doesn't
+/// renumber them away from the table of sheet-metal items.
+pub fn annotations_of(
+    model: &Model,
+    whole: &Model,
+    view_id: ElementId,
+    view: &View,
+) -> Vec<PlanItem> {
     let Some(project) = Projector::of(model, view) else {
         return vec![];
     };
@@ -3395,7 +3407,7 @@ pub fn annotations(model: &Model, view_id: ElementId, view: &View) -> Vec<PlanIt
                 // for the list of sheet-metal work: K over its number in a
                 // split circle
                 if let (Some(n), Some(sill)) =
-                    (square, creabim_core::joinery::outer_sill_of(model, t.host))
+                    (square, creabim_core::joinery::outer_sill_of(whole, t.host))
                 {
                     let mark = format!("{}\n{}", creabim_core::joinery::SILL_LETTER, sill.number);
                     let mut u = n.perp();

@@ -16938,6 +16938,12 @@ pub(crate) fn with_plan_views(model: Model) -> Model {
         tx.ops.extend(t.ops);
         any = true;
     }
+    // and that table, grown by a row for each size of outer sill, over
+    // the title block (George 2026-12-23)
+    if let Some(t) = creabim_geom::flashingtable::clear_of_title_block(&model) {
+        tx.ops.extend(t.ops);
+        any = true;
+    }
     // a VZT sheet with the legend of what it draws (George 2026-12-14)
     if let Some(t) = creabim_geom::docset::vzt_sheet_legends(&model) {
         tx.ops.extend(t.ops);

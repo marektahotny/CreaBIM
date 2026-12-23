@@ -1767,7 +1767,7 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
         }
         creabim_core::ViewKind::Schedule { category, by_type } => {
             if let Some(kind) = category.joinery_list() {
-                return Some(crate::joinerylist::drawing(view, &e.name, model, kind));
+                return Some(crate::joinerylist::drawing(view, &e.name, full, kind));
             }
             if crate::fireplan::is_legend(model, view) {
                 return Some(crate::fireplan::legend(view, &e.name, model));
@@ -1785,7 +1785,7 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
                 return Some(crate::sitetables::identification_drawing(view, model));
             }
             if *category == creabim_core::ScheduleCategory::FlashingTable {
-                return Some(crate::flashingtable::drawing(view, &e.name, model));
+                return Some(crate::flashingtable::drawing(view, &e.name, full));
             }
             if *category == creabim_core::ScheduleCategory::WaterAxonometry {
                 return Some(crate::wateraxo::drawing(view, &e.name, model));
@@ -2822,7 +2822,8 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
             !v.truss_reactions,
         ));
     }
-    d.items.extend(crate::annotate::annotations(model, view, v));
+    d.items
+        .extend(crate::annotate::annotations_of(model, full, view, v));
     // the roof trusses' support reactions, for the statics engineer
     // (George 2026-12-12), clear of the
     // annotations' texts

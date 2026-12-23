@@ -21,6 +21,9 @@ const HEAD_ROW: f64 = 10.0;
 const COLS: [f64; 6] = [15.0, 38.0, 46.0, 12.0, 16.0, 52.0];
 /// The least a row is tall: room for its sign.
 const MIN_ROW: f64 = 30.0;
+/// The same of an outer sill, low and wide: each size has its row, so
+/// they are kept short.
+const MIN_SILL_ROW: f64 = 18.0;
 
 fn text(items: &mut Vec<PlanItem>, id: ElementId, at: DVec2, t: &str, size: f64, align: Anchor) {
     items.push(PlanItem::Text {
@@ -109,7 +112,12 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
             .iter()
             .flat_map(|n| wrap(n, COLS[5] - 4.0, TEXT))
             .collect();
-        let tall = ((desc.len().max(notes.len()) as f64) * LINE + 6.0).max(MIN_ROW);
+        let least = if r.kind == RowKind::Sill {
+            MIN_SILL_ROW
+        } else {
+            MIN_ROW
+        };
+        let tall = ((desc.len().max(notes.len()) as f64) * LINE + 6.0).max(least);
         let cy = y - tall / 2.0;
         // the mark in its circle
         items.push(PlanItem::Arc {
@@ -491,6 +499,63 @@ pub fn roof_sheet_table(model: &Model) -> Option<creabim_core::Transaction> {
         tx = tx.insert(vp);
     }
     Some(tx)
+}
+
+/// The tables of sheet-metal items that reach down into their sheet's
+/// title block, raised clear of it where the sheet has room over them:
+/// a table grows with its rows, and since each size of outer sill has
+/// its own (George 2026-12-23) one laid before may no longer fit.
+pub fn clear_of_title_block(model: &Model) -> Option<creabim_core::Transaction> {
+    use creabim_core::{ScheduleCategory, Transaction, ViewKind};
+    /// What is left free round the table, mm.
+    const GAP: f64 = 4.0;
+    let over = |a: (DVec2, DVec2), b: (DVec2, DVec2)| {
+        a.0.x < b.1.x && a.1.x > b.0.x && a.0.y < b.1.y && a.1.y > b.0.y
+    };
+    let mut tx = Transaction::new("Table of sheet-metal items");
+    for e in model.iter() {
+        let ElementKind::Viewport(vp) = &e.kind else {
+            continue;
+        };
+        let is_table = matches!(model.get(vp.view).map(|v| &v.kind),
+            Some(ElementKind::View(v)) if matches!(v.kind,
+                ViewKind::Schedule { category: ScheduleCategory::FlashingTable, .. }));
+        let Some(s) = crate::sheet::sheet_of(model, vp.sheet).filter(|_| is_table) else {
+            continue;
+        };
+        let mut only = |v: ElementId| {
+            (v == vp.view)
+                .then(|| crate::section::view_drawing(model, v))
+                .flatten()
+        };
+        let Some(table) = crate::sheet::placed_views(model, vp.sheet, &mut only)
+            .into_iter()
+            .find(|p| p.viewport == e.id)
+            .map(|p| p.bounds)
+        else {
+            continue;
+        };
+        let block = crate::sheet::title_block_bounds(model, s);
+        if !over(table, block) {
+            continue;
+        }
+        let up = DVec2::new(0.0, block.1.y + GAP - table.0.y);
+        let raised = (table.0 + up, table.1 + up);
+        let mut all = |v: ElementId| crate::section::view_drawing(model, v);
+        if raised.1.y > s.height - crate::sheet::MARGIN - GAP
+            || crate::sheet::placed_views(model, vp.sheet, &mut all)
+                .iter()
+                .any(|p| p.viewport != e.id && over(raised, p.bounds))
+        {
+            continue;
+        }
+        let mut now = e.clone();
+        if let ElementKind::Viewport(vp) = &mut now.kind {
+            vp.center += up;
+        }
+        tx = tx.replace(e.clone(), now);
+    }
+    (!tx.ops.is_empty()).then_some(tx)
 }
 
 /// The length column: metres, or pieces for what is counted so.
@@ -993,6 +1058,35 @@ mod tests {
         doc.commit(tx).unwrap();
         assert_eq!(on_sheet(doc.model(), sheet), 1);
         assert!(roof_sheet_table(doc.model()).is_none());
+        // clear of the title block, it stays where it is; grown down into
+        // it, it is raised over it
+        assert!(clear_of_title_block(doc.model()).is_none());
+        let vp = doc
+            .model()
+            .iter()
+            .find(|e| {
+                matches!(&e.kind, ElementKind::Viewport(vp)
+                if vp.sheet == sheet && doc.model().get(vp.view).is_some_and(is_table))
+            })
+            .unwrap()
+            .clone();
+        let ElementKind::Sheet(s) = doc.model().get(sheet).unwrap().kind.clone() else {
+            unreachable!()
+        };
+        let block = crate::sheet::title_block_bounds(doc.model(), &s);
+        let mut low = vp.clone();
+        if let ElementKind::Viewport(v) = &mut low.kind {
+            v.center = (block.0 + block.1) / 2.0;
+        }
+        doc.commit(Transaction::new("low").replace(vp.clone(), low.clone()))
+            .unwrap();
+        let tx = clear_of_title_block(doc.model()).unwrap();
+        doc.commit(tx).unwrap();
+        assert!(clear_of_title_block(doc.model()).is_none());
+        doc.commit(
+            Transaction::new("back").replace(doc.model().get(vp.id).unwrap().clone(), vp.clone()),
+        )
+        .unwrap();
         // its notes: the roof's figures under it
         let table = doc.model().iter().find(|e| is_table(e)).unwrap().id;
         let d = drawing(table, "T", doc.model());
