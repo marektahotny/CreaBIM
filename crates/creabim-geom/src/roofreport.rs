@@ -1063,15 +1063,15 @@ pub fn pdf_with(
         }
         d.table(
             &[
-                ("Podpera", 34.0, false),
-                ("Rz G1", 14.0, true),
-                ("Rz G2", 14.0, true),
-                ("Rz S", 14.0, true),
-                ("Rz H", 14.0, true),
-                ("Rz,d kN", 18.0, true),
+                ("Podpera", 44.0, false),
+                ("Rz G1", 12.0, true),
+                ("Rz G2", 12.0, true),
+                ("Rz S", 12.0, true),
+                ("Rz H", 12.0, true),
+                ("Rz,d kN", 16.0, true),
                 ("Rz,d min", 16.0, true),
                 ("Rz,A kN", 16.0, true),
-                ("Rx,d kN", 18.0, true),
+                ("Rx,d kN", 16.0, true),
                 ("Rz,d kN/m", 20.0, true),
             ],
             &rows,
@@ -1079,7 +1079,8 @@ pub fn pdf_with(
         d.para(
             "Rz charakteristické po zaťažovacích stavoch (G1 vlastná tiaž, G2 stále, S sneh, H úžitkové \
              zaťaženie strechy), \
-             Rz,d a Rx,d najnepriaznivejšie z kombinácií únosnosti, Rz,d min najmenšia, kladné \
+             Rz,d a Rx,d najnepriaznivejšie z kombinácií únosnosti, Rz,d min najmenšia, Rz,A najväčšia \
+             z mimoriadnych kombinácií (mimoriadny sneh), kladné \
              nahor; záporná = podpera sa dvíha, kotviť.",
             2.4,
         );
