@@ -37,7 +37,8 @@ pub struct Figures {
     pub height: f64,
     pub windows: usize,
     pub doors: usize,
-    /// The enclosed volume by STN 73 4055, m³: Op = Oz + Os + Ov + Ot.
+    /// The enclosed volume by STN 73 4055, m³: Op = Oz + Os + Ov + Ot
+    /// and the partial volumes ([`crate::cubature`]).
     pub volume: f64,
     /// Its parts.
     pub cubature: Cubature,
@@ -124,211 +125,7 @@ pub fn ground_at_building(model: &Model) -> Option<(f64, f64)> {
     range
 }
 
-/// The enclosed volume of the building by STN 73 4055: Op = Oz + Os + Ov +
-/// Ot, each measured to the outer faces of the walls (the "šírka" of the
-/// norm's figure), m³. The planes between the parts, as the norm's figure
-/// draws them:
-/// - the plane bounding the foundations: the top of the footings;
-/// - the plane bounding the lower part: the floor of the first storey
-///   above ground (1. NP), so the lower part is the storeys below ground
-///   and what lies between the footings and that floor;
-/// - the plane bounding the upper part: the tops of the top storey's
-///   walls, on which the roof stands.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Cubature {
-    /// Oz: the footings, their own volume (the norm's "zrovnaná hrúbka
-    /// kubatúry základov" over the footprint).
-    pub foundations: f64,
-    /// Os: the lower part.
-    pub lower: f64,
-    /// Ov: the upper part.
-    pub upper: f64,
-    /// Ot: the roofing, under the roof's upper face over the top
-    /// storey's footprint.
-    pub roofing: f64,
-}
-
-impl Cubature {
-    /// Op, the basic enclosed volume.
-    pub fn total(&self) -> f64 {
-        self.foundations + self.lower + self.upper + self.roofing
-    }
-}
-
-/// The closed meshes of the footings, their volume summed, m³.
-fn footings_volume(model: &Model) -> f64 {
-    let footings: Vec<_> = model
-        .iter()
-        .filter(|e| matches!(e.kind, ElementKind::Footing(_)))
-        .map(|e| e.id)
-        .collect();
-    if footings.is_empty() {
-        return 0.0;
-    }
-    let mut v = 0.0;
-    for it in crate::scene::build_scene(model) {
-        if !footings.contains(&it.id) || it.ghost {
-            continue;
-        }
-        let m = &it.mesh;
-        let p = |i: u32| {
-            let q = m.positions[i as usize];
-            glam::DVec3::new(q[0] as f64, q[1] as f64, q[2] as f64)
-        };
-        let mut one = 0.0;
-        for t in m.indices.chunks_exact(3) {
-            one += p(t[0]).dot(p(t[1]).cross(p(t[2]))) / 6.0;
-        }
-        v += one.abs();
-    }
-    v
-}
-
-/// The height of the roofs' upper faces over each cell of `fp`, less
-/// `z`, summed by the cells' area, m³.
-fn roofing_over(model: &Model, fp: &Footprint, z: f64) -> f64 {
-    let roofs: Vec<_> = model
-        .iter()
-        .filter(|e| matches!(e.kind, ElementKind::Roof(_)))
-        .map(|e| e.id)
-        .collect();
-    if roofs.is_empty() {
-        return 0.0;
-    }
-    // the highest upper face over each cell
-    let mut top = vec![f64::NEG_INFINITY; fp.inside.len()];
-    for it in crate::scene::build_scene(model) {
-        if !roofs.contains(&it.id) || it.layer.is_some_and(|l| l.index > 0) {
-            continue;
-        }
-        let m = &it.mesh;
-        for t in m.indices.chunks_exact(3) {
-            if m.normals[t[0] as usize][2] < 0.2 {
-                continue;
-            }
-            let p = |i: u32| {
-                let q = m.positions[i as usize];
-                glam::DVec3::new(q[0] as f64, q[1] as f64, q[2] as f64)
-            };
-            let (a, b, c) = (p(t[0]), p(t[1]), p(t[2]));
-            let d = (b - a).truncate().perp_dot((c - a).truncate());
-            if d.abs() < 1e-12 {
-                continue;
-            }
-            let lo = a.truncate().min(b.truncate()).min(c.truncate());
-            let hi = a.truncate().max(b.truncate()).max(c.truncate());
-            let i0 = ((lo.x - fp.lo.x) / fp.cell).floor().max(0.0) as usize;
-            let j0 = ((lo.y - fp.lo.y) / fp.cell).floor().max(0.0) as usize;
-            let i1 = (((hi.x - fp.lo.x) / fp.cell).ceil().max(0.0) as usize).min(fp.nx);
-            let j1 = (((hi.y - fp.lo.y) / fp.cell).ceil().max(0.0) as usize).min(fp.ny);
-            for j in j0..j1 {
-                for i in i0..i1 {
-                    let k = j * fp.nx + i;
-                    if !fp.inside[k] {
-                        continue;
-                    }
-                    let q = fp.lo + glam::DVec2::new(i as f64 + 0.5, j as f64 + 0.5) * fp.cell;
-                    // barycentric in plan
-                    let u = (b - a).truncate().perp_dot(q - a.truncate()) / d;
-                    let v = (q - a.truncate()).perp_dot((c - a).truncate()) / d;
-                    let (l1, l2) = (v, u);
-                    let l0 = 1.0 - l1 - l2;
-                    if l0 < -1e-9 || l1 < -1e-9 || l2 < -1e-9 {
-                        continue;
-                    }
-                    let h = a.z * l0 + b.z * l1 + c.z * l2;
-                    top[k] = top[k].max(h);
-                }
-            }
-        }
-    }
-    top.iter()
-        .filter(|h| h.is_finite())
-        .map(|h| (h - z).max(0.0))
-        .sum::<f64>()
-        * fp.cell_area()
-}
-
-/// The building's enclosed volume by STN 73 4055 (see [`Cubature`]).
-pub fn cubature(model: &Model) -> Cubature {
-    let walls: Vec<&creabim_core::Wall> = model
-        .iter()
-        .filter_map(|e| match &e.kind {
-            ElementKind::Wall(w) => Some(w),
-            _ => None,
-        })
-        .collect();
-    let storeys: Vec<_> = levels::sorted(model)
-        .into_iter()
-        .filter(|(id, ..)| walls.iter().any(|w| w.level == *id))
-        .collect();
-    let mut c = Cubature::default();
-    let Some(lowest) = storeys.first() else {
-        return c;
-    };
-    let prints: Vec<Option<Footprint>> = storeys
-        .iter()
-        .map(|(id, ..)| {
-            let here: Vec<&creabim_core::Wall> =
-                walls.iter().filter(|w| w.level == *id).copied().collect();
-            Footprint::of(&here)
-        })
-        .collect();
-    let area = |i: usize| prints[i].as_ref().map_or(0.0, Footprint::area);
-    // the plane bounding the lower part: the floor of 1. NP; the
-    // storeys under it are the lower part
-    let first_up = storeys
-        .iter()
-        .position(|(id, ..)| room::storey_number(model, *id) >= 1)
-        .unwrap_or(0);
-    // the plane bounding the foundations: the footings' tops under the
-    // lowest storey
-    let z_found = model
-        .iter()
-        .filter_map(|e| match &e.kind {
-            ElementKind::Footing(f) => Some(f.top(model)),
-            _ => None,
-        })
-        .filter(|z| *z <= lowest.2.elevation + 1e-6)
-        .fold(f64::NEG_INFINITY, f64::max);
-    let z_found = if z_found.is_finite() {
-        z_found
-    } else {
-        lowest.2.elevation
-    };
-    c.foundations = footings_volume(model);
-    // between the footings and the lowest storey's floor
-    c.lower += area(0) * (lowest.2.elevation - z_found).max(0.0);
-    let top_index = storeys.len() - 1;
-    for (i, (id, _, l)) in storeys.iter().enumerate() {
-        let height = if i < top_index {
-            storeys[i + 1].2.elevation - l.elevation
-        } else {
-            walls
-                .iter()
-                .filter(|w| w.level == *id)
-                .map(|w| w.base_offset + w.height)
-                .fold(0.0, f64::max)
-        };
-        let v = area(i) * height.max(0.0);
-        if i < first_up {
-            c.lower += v;
-        } else {
-            c.upper += v;
-        }
-    }
-    let top = &storeys[top_index];
-    let z_upper = top.2.elevation
-        + walls
-            .iter()
-            .filter(|w| w.level == top.0)
-            .map(|w| w.base_offset + w.height)
-            .fold(0.0, f64::max);
-    if let Some(fp) = &prints[top_index] {
-        c.roofing = roofing_over(model, fp, z_upper);
-    }
-    c
-}
+pub use crate::cubature::{cubature, Cubature};
 
 pub fn figures(model: &Model) -> Figures {
     let mut f = Figures::default();
@@ -453,11 +250,63 @@ impl Footprint {
             })
     }
 
+    /// The number of every cell inside, with its middle.
+    pub(crate) fn indexed(&self) -> impl Iterator<Item = (usize, glam::DVec2)> + '_ {
+        (0..self.inside.len()).filter(|k| self.inside[*k]).map(|k| {
+            let at = glam::DVec2::new((k % self.nx) as f64 + 0.5, (k / self.nx) as f64 + 0.5);
+            (k, self.lo + at * self.cell)
+        })
+    }
+
+    /// Its grid: the low corner, the cell and how many along x and y.
+    pub(crate) fn grid(&self) -> (glam::DVec2, f64, usize, usize) {
+        (self.lo, self.cell, self.nx, self.ny)
+    }
+
+    /// The low and high corner of its grid.
+    pub(crate) fn bounds(&self) -> (glam::DVec2, glam::DVec2) {
+        let size = glam::DVec2::new(self.nx as f64, self.ny as f64) * self.cell;
+        (self.lo, self.lo + size)
+    }
+
+    /// Does `p` lie on it?
+    pub(crate) fn contains(&self, p: glam::DVec2) -> bool {
+        let q = (p - self.lo) / self.cell;
+        if q.x < 0.0 || q.y < 0.0 {
+            return false;
+        }
+        let (i, j) = (q.x as usize, q.y as usize);
+        i < self.nx && j < self.ny && self.inside[j * self.nx + i]
+    }
+
+    /// What an open building's columns cover.
+    pub(crate) fn of_open(open: &crate::openprint::OpenPrint) -> Option<Footprint> {
+        let corners = open.corners();
+        let first = *corners.first()?;
+        let (lo, hi) = corners
+            .iter()
+            .fold((first, first), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        let size = hi - lo;
+        let cell = (size.max_element() / 1500.0).max(0.01);
+        let nx = (size.x / cell).ceil() as usize + 1;
+        let ny = (size.y / cell).ceil() as usize + 1;
+        let mut fp = Footprint {
+            lo,
+            cell,
+            nx,
+            ny,
+            inside: vec![true; nx * ny],
+        };
+        let inside = fp.indexed().map(|(_, p)| open.covers(p)).collect();
+        fp.inside = inside;
+        Some(fp)
+    }
+
     pub fn cell_area(&self) -> f64 {
         self.cell * self.cell
     }
 
-    fn of(walls: &[&creabim_core::Wall]) -> Option<Footprint> {
+    pub(crate) fn of(walls: &[&creabim_core::Wall]) -> Option<Footprint> {
         let first = walls.first()?;
         let (lo, hi) = walls
             .iter()
@@ -528,6 +377,19 @@ impl Footprint {
             ny,
             inside: grid.iter().map(|c| *c != 2).collect(),
         })
+    }
+}
+
+/// The partial enclosed volumes as the reports name them.
+fn extra_words(what: crate::cubature::Extra) -> &'static str {
+    use crate::cubature::Extra;
+    match what {
+        Extra::Balconies => "balkóny a pavlače",
+        Extra::Canopies => "presahy strechy nad 1 m",
+        Extra::Porches => "verandy a otvorené prístavky",
+        Extra::Terraces => "terasy",
+        Extra::Steps => "predložené schody",
+        Extra::Ramps => "rampy",
     }
 }
 
@@ -772,8 +634,21 @@ pub fn report(model: &Model) -> Vec<Chapter> {
                 m3(c.lower),
                 m3(c.upper),
                 m3(c.roofing),
-                m3(c.total())
-            )
+                m3(c.basic())
+            ) + &if c.extras.is_empty() {
+                String::new()
+            } else {
+                let parts: Vec<String> = c
+                    .extras
+                    .iter()
+                    .map(|(what, v)| format!("{} {}", extra_words(*what), m3(*v)))
+                    .collect();
+                format!(
+                    "; dopĺňajúce časti: {}; obostavaný priestor spolu {}",
+                    parts.join(", "),
+                    m3(c.total())
+                )
+            }
         },
         format!(
             "Potreba tepla a energií, pitnej a úžitkovej vody, množstvo odpadových vôd: {FILL}"
@@ -976,27 +851,37 @@ pub fn usable_area(model: &Model) -> f64 {
 pub fn figures_schedule(model: &Model) -> crate::schedule::Schedule {
     use crate::schedule::{Column, Row, Schedule};
     use creabim_core::words::tr;
-    let units = model.units();
     let c = cubature(model);
     let built = figures_built_up(model);
     let (living, usable) = living_and_usable(model);
-    let m3 = |v: f64| format!("{v:.2} m³");
+    let num = crate::sitetables::num;
+    let m3 = |v: f64| format!("{} m³", num(v, 2));
+    let m2 = |v: f64| format!("{} m²", num(v, 2));
     let row = |what: &str, value: String| Row {
         id: creabim_core::ElementId::NIL,
         group: false,
         cells: vec![tr(what), value],
     };
-    let rows = vec![
-        row("Built-up area", units.area(built)),
-        row("Living area", units.area(living)),
-        row("Usable area", units.area(usable)),
+    let mut rows = vec![
+        row("Built-up area", m2(built)),
+        row("Living area", m2(living)),
+        row("Usable area", m2(usable)),
         row("Enclosed volume of the foundations Oz", m3(c.foundations)),
         row("Enclosed volume of the lower part Os", m3(c.lower)),
         row("Enclosed volume of the upper part Ov", m3(c.upper)),
         row("Enclosed volume of the roofing Ot", m3(c.roofing)),
     ];
+    let mut totals = vec![tr("Enclosed volume Op = Oz + Os + Ov + Ot"), m3(c.basic())];
+    if !c.extras.is_empty() {
+        rows.push(row(
+            "Basic enclosed volume Op = Oz + Os + Ov + Ot",
+            m3(c.basic()),
+        ));
+        rows.extend(c.extras.iter().map(|(what, v)| row(what.label(), m3(*v))));
+        totals = vec![tr("Enclosed volume with the partial ones"), m3(c.total())];
+    }
     Schedule {
-        category: ScheduleCategory::BuildingFigures,
+        category: ScheduleCategory::EnclosedVolume,
         columns: vec![
             Column {
                 title: "Figure",
@@ -1015,7 +900,7 @@ pub fn figures_schedule(model: &Model) -> crate::schedule::Schedule {
         ],
         listed: rows.len(),
         rows,
-        totals: vec![tr("Enclosed volume Op = Oz + Os + Ov + Ot"), m3(c.total())],
+        totals,
         above_totals: vec![],
     }
 }
@@ -1094,20 +979,22 @@ fn figures_built_up(model: &Model) -> f64 {
 mod cubature_tests {
     use super::*;
 
-    /// Op is the four parts of STN 73 4055 summed; with footings under
-    /// the ground floor the lower part is the band between their tops
-    /// and the floor of 1. NP, and the roof stands on the top walls.
+    /// Op is the four parts of STN 73 4055 summed. A house without a
+    /// cellar has no lower part, its foundations end at the waterproofing
+    /// and its roof stands on the top walls.
     #[test]
     fn the_enclosed_volume_is_its_four_parts() {
         let m = creabim_core::starter::starter_house();
         let c = cubature(&m);
         assert!(
-            c.foundations > 1.0 && c.lower > 1.0 && c.upper > 100.0 && c.roofing > 10.0,
+            c.foundations > 1.0 && c.lower == 0.0 && c.upper > 100.0 && c.roofing > 10.0,
             "{c:?}"
         );
-        assert!((c.total() - (c.foundations + c.lower + c.upper + c.roofing)).abs() < 1e-9);
+        assert!((c.basic() - (c.foundations + c.lower + c.upper + c.roofing)).abs() < 1e-9);
+        // its terrace under the posts is a partial volume beside them
+        assert!(!c.extras.is_empty() && c.total() > c.basic());
         let t = figures_schedule(&m);
-        assert_eq!(t.rows.len(), 7);
+        assert_eq!(t.rows.len(), 7 + 1 + c.extras.len());
         assert!(t.totals[1].starts_with(&format!("{:.2}", c.total())));
         // a house without footings or roof: only its storeys
         let s = creabim_core::sample::sample_house();

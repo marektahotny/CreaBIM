@@ -1827,6 +1827,7 @@ fn view(c: &mut Ctx, v: &f::View, at: &Path) {
                 f::ScheduleCategory::VentilationHrv => core::ScheduleCategory::VentilationHrv,
                 f::ScheduleCategory::HeaterList => core::ScheduleCategory::HeaterList,
                 f::ScheduleCategory::BuildingFigures => core::ScheduleCategory::BuildingFigures,
+                f::ScheduleCategory::EnclosedVolume => core::ScheduleCategory::EnclosedVolume,
                 f::ScheduleCategory::FireRisk => core::ScheduleCategory::FireRisk,
                 f::ScheduleCategory::FlashingTable => core::ScheduleCategory::FlashingTable,
                 f::ScheduleCategory::DrainSections => core::ScheduleCategory::DrainSections,

@@ -366,6 +366,9 @@ pub fn schedule_by(model: &Model, category: ScheduleCategory, by_type: bool) -> 
     if category == ScheduleCategory::BuildingFigures {
         return crate::sitetables::area_schedule(model);
     }
+    if category == ScheduleCategory::EnclosedVolume {
+        return crate::summary::figures_schedule(model);
+    }
     if category == ScheduleCategory::Identification {
         return crate::sitetables::identification_schedule(model);
     }
@@ -908,6 +911,7 @@ pub fn schedule_by(model: &Model, category: ScheduleCategory, by_type: bool) -> 
         | ScheduleCategory::HeaterList
         | ScheduleCategory::BuildingFigures
         | ScheduleCategory::Identification
+        | ScheduleCategory::EnclosedVolume
         | ScheduleCategory::FlashingTable
         | ScheduleCategory::DrainSections
         | ScheduleCategory::WaterAxonometry
