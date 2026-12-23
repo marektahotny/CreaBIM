@@ -26,7 +26,7 @@
 //! user licensed, pbs/statika-parametre.tsv): an empty one stops the
 //! check and is named, never guessed.
 
-use crate::statics::{self, value, Load, Settings, TakeDown};
+use crate::statics::{self, value, Accidental, Load, Settings, TakeDown};
 use creabim_core::fireparams::ParamTable;
 use creabim_core::{ElementId, ElementKind, Model};
 
@@ -71,6 +71,9 @@ pub struct Norm {
     pub eps_cu3: f64,
     pub gamma_c: f64,
     pub gamma_s: f64,
+    /// γs over that of accidental situations: how much more the steel
+    /// takes in them (2.4.2.4, tab. 2.1N); the concrete's γc gives more.
+    pub acc_gain: Option<f64>,
     /// Reinforced concrete, kN/m³.
     pub gamma_rc: f64,
     /// cmin,dur and Δcdev, mm; the structural class (S1…S6).
@@ -254,6 +257,14 @@ impl Norm {
             eps_cu3,
             gamma_c,
             gamma_s,
+            acc_gain: value(tables, statics::T_CONCRETE_GAMMA, "gamma_s_acc", "value")
+                .zip(value(
+                    tables,
+                    statics::T_CONCRETE_GAMMA,
+                    "gamma_c_acc",
+                    "value",
+                ))
+                .map(|(s, c)| (gamma_s / s).min(gamma_c / c).max(1.0)),
             gamma_rc,
             cmin_dur,
             dc_dev,
@@ -516,9 +527,9 @@ fn diagram(l: f64, uniform: Load, tri_peak: f64, points: &[(f64, Load)]) -> Diag
 }
 
 /// The quasi-permanent value: G + ψ2·Q + ψ2,s·S.
-fn quasi(l: &Load, tables: &[ParamTable], cat: &str, snow: &str) -> Option<f64> {
+fn quasi(l: &Load, tables: &[ParamTable], cat: &str, altitude: f64) -> Option<f64> {
     let p2q = value(tables, statics::T_PSI, cat, "psi2")?;
-    let p2s = value(tables, statics::T_PSI, snow, "psi2")?;
+    let p2s = statics::snow_psi(tables, altitude, "psi2")?;
     Some(l.g + p2q * l.q? + p2s * l.s?)
 }
 
@@ -764,6 +775,7 @@ pub fn check_lintel(
     tables: &[ParamTable],
     s: &Settings,
     row: &statics::LineRow,
+    acc: Option<(&Accidental, &statics::LineRow)>,
     b: f64,
     h: f64,
     bearing: f64,
@@ -775,7 +787,8 @@ pub fn check_lintel(
     let cat = s.default_use.split('_').next().unwrap_or("A").to_string();
     // the snow's ψ row by the site's altitude (STN EN 1990 + NA1, tab.
     // A1.1); check_all sets it from the take-down
-    let snow = statics::snow_psi_key(s.altitude.unwrap_or(0.0));
+    let altitude = s.altitude.unwrap_or(0.0);
+    let snow = statics::snow_psi_key(altitude);
     let ln = row.length;
     let ai = (h / 2.0).min(bearing / 2.0);
     let leff = ln + 2.0 * ai;
@@ -837,13 +850,59 @@ pub fn check_lintel(
     let mut m_qp: f64 = 0.0;
     for m in &dg.m {
         m_ed = m_ed.max(des(m).ok_or("γ, ψ (STN EN 1990) chýbajú v tabuľkách")?);
-        m_qp = m_qp.max(quasi(m, tables, &cat, snow).ok_or("ψ2 chýba v tabuľkách")?);
+        m_qp = m_qp.max(quasi(m, tables, &cat, altitude).ok_or("ψ2 chýba v tabuľkách")?);
     }
     let v_ed = des(&dg.ra)
         .zip(des(&dg.rb))
         .map(|(a, b)| a.max(b))
         .ok_or("γ, ψ (STN EN 1990) chýbajú v tabuľkách")?;
     let _ = &dg.xs;
+    // exceptional snow: its M over what the materials take more in the
+    // accidental situation, so that one design covers both; its V whole,
+    // on the safe side (vmin has no γc)
+    let acc = acc.and_then(|(a, r)| {
+        let la = r.lintel.as_ref()?;
+        let uniform = if top_in || !points.is_empty() {
+            la.rest.plus(Load {
+                g: own + ll.wall_g * masonry_h,
+                q: Some(0.0),
+                s: Some(0.0),
+            })
+        } else {
+            uniform
+        };
+        let pts: Vec<(f64, Load)> = la
+            .points
+            .iter()
+            .filter(|p| p.0 > -ai + 1e-6 && p.0 < ln + ai - 1e-6)
+            .map(|p| (p.0 + ai, p.1))
+            .collect();
+        let dg = diagram(leff, uniform, tri, &pts);
+        dg.ra
+            .plus(dg.rb)
+            .s
+            .is_some_and(|s| s > 1e-9)
+            .then_some((a, dg, uniform, pts))
+    });
+    let gain = n.acc_gain.unwrap_or(1.0);
+    let (m_pt, v_pt) = (m_ed, v_ed);
+    let mut v_ed = v_ed;
+    if let Some((a, dg, ..)) = &acc {
+        let des = |l: &Load| a.design(l).unwrap_or(0.0);
+        let m = dg.m.iter().map(des).fold(0.0, f64::max);
+        let v = des(&dg.ra).max(des(&dg.rb));
+        m_ed = m_ed.max(m / gain);
+        v_ed = v_ed.max(v);
+        let by = m_ed > m_pt + 1e-9 || v_ed > v_pt + 1e-9;
+        notes.push(format!(
+            "mimoriadna situácia so snehom (Cesl = {}, STN EN 1990, 6.4.3.3): MEd = {} kNm, VEd = {} kN; {} (γc, γs mimoriadnej situácie: únosnosť v ohybe {}×)",
+            f2(a.cesl),
+            f2(m),
+            f2(v),
+            if by { "rozhoduje, MEd v posúdení je prepočítaný na γ trvalej situácie, VEd bez zníženia" } else { "nerozhoduje" },
+            f2(gain)
+        ));
+    }
     let length_mm = (ln + 2.0 * bearing) * 1000.0;
     // the section, mm
     let (bm, hm) = (b * 1000.0, h * 1000.0);
@@ -1005,7 +1064,13 @@ pub fn check_lintel(
             tri * l / 2.0 - tri * (l - t).powi(2) / l
         }
     };
-    let shear_at = |t: f64, from_left: bool| -> f64 {
+    let shear_of = |dg: &Diagram,
+                    uniform: Load,
+                    pts: &[(f64, Load)],
+                    des: &dyn Fn(&Load) -> Option<f64>,
+                    t: f64,
+                    from_left: bool|
+     -> f64 {
         let t = t.clamp(0.0, leff);
         let r = if from_left { dg.ra } else { dg.rb };
         let mut v = r.plus(uniform.scaled(-t)).plus(Load {
@@ -1013,13 +1078,19 @@ pub fn check_lintel(
             q: Some(0.0),
             s: Some(0.0),
         });
-        for (a, p) in &pts {
+        for (a, p) in pts {
             let a = if from_left { *a } else { leff - a };
             if a < t - 1e-9 {
                 v = v.plus(p.scaled(-1.0));
             }
         }
         des(&v).unwrap_or(0.0).max(0.0)
+    };
+    let shear_at = |t: f64, from_left: bool| -> f64 {
+        let v = shear_of(&dg, uniform, &pts, &des, t, from_left);
+        acc.as_ref().map_or(v, |(a, dg, u, p)| {
+            v.max(shear_of(dg, *u, p, &|l: &Load| a.design(l), t, from_left))
+        })
     };
     // the spacing each 10 mm from an end needs, the worse of both ends
     let off = bearing - ai;
@@ -1182,6 +1253,12 @@ pub fn check_lintel(
         let Some(end) = end else { continue };
         let side = if i == 0 { "začiatok" } else { "koniec" };
         let Some(n_edc) = des(r) else { continue };
+        // the accidental reaction against the masonry's γM of the
+        // persistent situation, on the safe side
+        let n_acc = acc
+            .as_ref()
+            .and_then(|(a, dg, ..)| a.design(if i == 0 { &dg.ra } else { &dg.rb }));
+        let n_edc = n_edc.max(n_acc.unwrap_or(0.0));
         match bearing_check(tables, end, n_edc, bearing, b) {
             Ok(Some(item)) => items.push((
                 format!("Murivo pod uložením – {side} (EN 1996-1-1, 6.1.3, 8.1.6)"),
@@ -1334,18 +1411,20 @@ pub fn stirrup_zones(
 
 /// The least depth from `h` up, by 50 mm to 1,2 m, at which the lintel
 /// holds; NAN when none does.
+#[allow(clippy::too_many_arguments)]
 fn deeper(
     n: &Norm,
     tables: &[ParamTable],
     s: &Settings,
     row: &statics::LineRow,
+    acc: Option<(&Accidental, &statics::LineRow)>,
     b: f64,
     h: f64,
     bearing: f64,
 ) -> f64 {
     let mut d = ((h * 1000.0 / 50.0 + 1e-9).floor() + 1.0) * 0.05;
     while d <= 1.2 + 1e-9 {
-        if check_lintel(n, tables, s, row, b, d, bearing).is_ok_and(|c| c.ok()) {
+        if check_lintel(n, tables, s, row, acc, b, d, bearing).is_ok_and(|c| c.ok()) {
             return (d * 1000.0).round() / 1000.0;
         }
         d += 0.05;
@@ -1627,14 +1706,26 @@ pub fn check_all(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settin
         let Some(cast) = b.lintel.as_ref().and_then(|x| x.cast) else {
             continue;
         };
-        let mut c = check_lintel(&norm, tables, s, l, b.width, b.depth, cast.bearing);
+        let acc = td
+            .accidental()
+            .and_then(|(a, t)| Some((a, t.lintels.iter().find(|x| x.id == l.id)?)));
+        let mut c = check_lintel(&norm, tables, s, l, acc, b.width, b.depth, cast.bearing);
         // a section that fails: the depth that holds (George 2026-12-09:
         // "treba posúdiť aj rozmery prekladov")
         if let Ok(c) = &mut c {
             c.notes
                 .extend(exposure_note(tables, &s.concrete, &s.concrete_exposure));
             if !c.ok() {
-                c.suggest_h = Some(deeper(&norm, tables, s, l, b.width, b.depth, cast.bearing));
+                c.suggest_h = Some(deeper(
+                    &norm,
+                    tables,
+                    s,
+                    l,
+                    acc,
+                    b.width,
+                    b.depth,
+                    cast.bearing,
+                ));
             }
         }
         lintels.push((l.id, c));
@@ -1956,7 +2047,7 @@ pub(crate) mod tests {
             s: Some(0.0),
         };
         let r = row(1.5, 0.3, rest, vec![]);
-        let c = check_lintel(&n, &tables, &s, &r, 0.25, 0.3, 0.25).unwrap();
+        let c = check_lintel(&n, &tables, &s, &r, None, 0.25, 0.3, 0.25).unwrap();
         assert!((c.leff - 1.75).abs() < 1e-9);
         let g = 10.0 + 25.0 * 0.25 * 0.3;
         let qd = 1.35 * g + 1.5 * 3.0;
@@ -1987,6 +2078,7 @@ pub(crate) mod tests {
             &tables,
             &s,
             &row(1.5, 0.3, rest, vec![]),
+            None,
             0.3,
             0.25,
             0.25,
@@ -1999,6 +2091,7 @@ pub(crate) mod tests {
             &tables,
             &s,
             &row(2.5, 0.3, rest, vec![]),
+            None,
             0.3,
             0.25,
             0.25,
@@ -2016,6 +2109,7 @@ pub(crate) mod tests {
             &tables,
             &big,
             &row(1.5, 0.3, rest, vec![]),
+            None,
             0.3,
             0.25,
             0.25,
@@ -2041,9 +2135,9 @@ pub(crate) mod tests {
             s: Some(0.0),
         };
         let r = row(3.0, 1.2, rest, vec![]);
-        let shallow = check_lintel(&n, &tables, &s, &r, 0.3, 0.5, 0.25).unwrap();
+        let shallow = check_lintel(&n, &tables, &s, &r, None, 0.3, 0.5, 0.25).unwrap();
         assert_eq!(shallow.skin.0, 0);
-        let deep = check_lintel(&n, &tables, &s, &r, 0.3, 1.0, 0.25).unwrap();
+        let deep = check_lintel(&n, &tables, &s, &r, None, 0.3, 1.0, 0.25).unwrap();
         // 0,4·0,5·2,2·(300·1000/2)/500 = 132 mm² → at least one bar a side
         assert!(deep.skin.0 >= 2 && deep.skin.0 % 2 == 0, "{:?}", deep.skin);
         assert!(area(deep.skin.0, deep.skin.1) >= 132.0 - 1e-6);
@@ -2066,7 +2160,7 @@ pub(crate) mod tests {
             s: Some(0.0),
         };
         let r = row(1.0, 2.0, rest, vec![]);
-        let c = check_lintel(&n, &tables, &s, &r, 0.25, 0.25, 0.25).unwrap();
+        let c = check_lintel(&n, &tables, &s, &r, None, 0.25, 0.25, 0.25).unwrap();
         assert!(c.load_mode.starts_with("murivo v trojuholníku"));
         let l = c.leff;
         let own = 25.0 * 0.25 * 0.25;
@@ -2087,7 +2181,7 @@ pub(crate) mod tests {
             s: Some(4.0),
         };
         let r = row(2.0, 0.3, Load::ZERO, vec![(1.0, p, "V-01".into())]);
-        let c = check_lintel(&n, &tables, &s, &r, 0.25, 0.3, 0.25).unwrap();
+        let c = check_lintel(&n, &tables, &s, &r, None, 0.25, 0.3, 0.25).unwrap();
         let l = c.leff;
         let own = 25.0 * 0.25 * 0.3;
         let m = 1.35 * (own * l * l / 8.0 + 6.0 * l / 4.0) + 1.5 * 4.0 * l / 4.0;
@@ -2198,6 +2292,7 @@ pub(crate) mod tests {
             &tables,
             &s,
             &row(1.5, 0.3, rest, vec![]),
+            None,
             0.25,
             0.3,
             0.25,
@@ -2308,6 +2403,7 @@ pub(crate) mod tests {
             &tables,
             &s,
             &row(3.0, 0.4, rest, vec![]),
+            None,
             0.25,
             0.4,
             0.25,
@@ -2334,7 +2430,7 @@ pub(crate) mod tests {
             s: Some(0.0),
         };
         let r = row(3.5, 0.25, rest, vec![]);
-        let c = check_lintel(&n, &tables, &s, &r, 0.25, 0.4, 0.25).unwrap();
+        let c = check_lintel(&n, &tables, &s, &r, None, 0.25, 0.4, 0.25).unwrap();
         let a = c
             .items
             .iter()
@@ -2363,6 +2459,7 @@ pub(crate) mod tests {
             &tables,
             &s,
             &row(1.5, 0.3, rest, vec![]),
+            None,
             0.25,
             0.3,
             0.25,
@@ -2395,16 +2492,18 @@ pub(crate) mod tests {
             s: Some(0.0),
         };
         let r = row(3.5, 0.25, rest, vec![]);
-        let c = check_lintel(&n, &tables, &s, &r, 0.25, 0.25, 0.45).unwrap();
+        let c = check_lintel(&n, &tables, &s, &r, None, 0.25, 0.25, 0.45).unwrap();
         assert!(!c.ok());
-        let h = deeper(&n, &tables, &s, &r, 0.25, 0.25, 0.45);
+        let h = deeper(&n, &tables, &s, &r, None, 0.25, 0.25, 0.45);
         assert!(h > 0.25 && h <= 1.2, "{h}");
-        assert!(check_lintel(&n, &tables, &s, &r, 0.25, h, 0.45)
+        assert!(check_lintel(&n, &tables, &s, &r, None, 0.25, h, 0.45)
             .unwrap()
             .ok());
-        assert!(!check_lintel(&n, &tables, &s, &r, 0.25, h - 0.05, 0.45)
-            .unwrap()
-            .ok());
+        assert!(
+            !check_lintel(&n, &tables, &s, &r, None, 0.25, h - 0.05, 0.45)
+                .unwrap()
+                .ok()
+        );
     }
 
     /// The masonry tables as George's file holds them (EN 1996-1-1 6.1.3,
@@ -2491,5 +2590,37 @@ pub(crate) mod tests {
             (masonry_of(&t, "Porotherm 30 Profi P12").unwrap().fk * 100.0 - 314.0).abs() < 1e-6
         );
         assert!(masonry_of(&t, "Porotherm 30 Profi P12 Dryfix").is_err());
+    }
+
+    /// The accidental situation (exceptional snow) governs where Cesl·S
+    /// outweighs the persistent factors, with its own γM.
+    #[test]
+    fn exceptional_snow_governs_a_lintel_under_a_light_roof() {
+        let tables = test_tables();
+        let n = Norm::of(&tables, "C20/25", "XC1").unwrap();
+        let s = Settings::default();
+        let rest = Load {
+            g: 5.0,
+            q: Some(0.0),
+            s: Some(20.0),
+        };
+        let r = row(1.5, 0.3, rest, vec![]);
+        let acc = |cesl: f64| Accidental {
+            region: "1".into(),
+            cesl,
+            gamma_g: 1.0,
+            q: [0.5, 0.3],
+            w: [0.0, 0.0],
+        };
+        let run = |a: Option<&Accidental>| {
+            check_lintel(&n, &tables, &s, &r, a.map(|a| (a, &r)), 0.25, 0.3, 0.25).unwrap()
+        };
+        let plain = run(None);
+        let light = run(Some(&acc(1.0)));
+        assert!((plain.m_ed - light.m_ed).abs() < 1e-9);
+        assert!((plain.as_req - light.as_req).abs() < 1e-9);
+        let heavy = run(Some(&acc(3.0)));
+        assert!(heavy.as_req > plain.as_req, "{heavy:?}");
+        assert!(heavy.v_ed > plain.v_ed);
     }
 }

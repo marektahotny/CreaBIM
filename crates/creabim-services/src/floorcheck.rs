@@ -122,6 +122,9 @@ fn f1(v: f64) -> String {
 /// Md, Vd and factors on G, Q, S.
 type Best = (f64, Vec<Line>, String, f64, f64, [f64; 3]);
 
+/// The accidental combination's name.
+const ACCIDENTAL: &str = "mimoriadna so snehom (6.11)";
+
 /// The durations from the shortest.
 const ORDER: [&str; 5] = ["instantaneous", "short", "medium", "long", "permanent"];
 
@@ -427,7 +430,8 @@ fn one(
     let snow_key = statics::snow_psi_key(take.altitude);
     let psi = |k: &str, c: &str| value(tables, T_PSI, k, c);
     let (p0q, p2q) = (psi(&cat, "psi0"), psi(&cat, "psi2"));
-    let (p0s, p2s) = (psi(snow_key, "psi0"), psi(snow_key, "psi2"));
+    let p0s = psi(snow_key, "psi0");
+    let p2s = statics::snow_psi(tables, take.altitude, "psi2");
     let p0q = need(p0q, format!("ψ0 kategórie {cat} (stat_psi)"));
     let p2q = need(p2q, format!("ψ2 kategórie {cat} (stat_psi)"));
     let p0s = need(p0s, format!("ψ0 snehu (stat_psi, {snow_key})"));
@@ -477,23 +481,35 @@ fn one(
         return row;
     }
     // the loads within the span: (w, points) of each case
-    let pts = |f: &dyn Fn(&Load) -> f64| -> Vec<(f64, f64)> {
-        b.points
-            .iter()
-            .map(|(t, ld)| ((t.clamp(x0, x1) - x0), f(ld)))
-            .collect()
+    let cases_of = |b: &LineRow| -> [(f64, Vec<(f64, f64)>); 3] {
+        let pts = |f: &dyn Fn(&Load) -> f64| -> Vec<(f64, f64)> {
+            b.points
+                .iter()
+                .map(|(t, ld)| ((t.clamp(x0, x1) - x0), f(ld)))
+                .collect()
+        };
+        [
+            (b.spread.g, pts(&|x: &Load| x.g)),
+            (
+                b.spread.q.unwrap_or(0.0),
+                pts(&|x: &Load| x.q.unwrap_or(0.0)),
+            ),
+            (
+                b.spread.s.unwrap_or(0.0),
+                pts(&|x: &Load| x.s.unwrap_or(0.0)),
+            ),
+        ]
     };
-    let cases: [(f64, Vec<(f64, f64)>); 3] = [
-        (b.spread.g, pts(&|x: &Load| x.g)),
-        (
-            b.spread.q.unwrap_or(0.0),
-            pts(&|x: &Load| x.q.unwrap_or(0.0)),
-        ),
-        (
-            b.spread.s.unwrap_or(0.0),
-            pts(&|x: &Load| x.s.unwrap_or(0.0)),
-        ),
-    ];
+    let cases = cases_of(b);
+    // exceptional snow: its factors and the loads it is taken with (the
+    // joist's own weight as in `b`, a tried section's with it)
+    let gm_acc = value(tables, T_TIMBER_GAMMA, "accidental", "value");
+    let acc = take.accidental().and_then(|(a, t)| {
+        let row = t.beams.iter().find(|r| r.id == b.id)?;
+        let mut c = cases_of(row);
+        c[0].0 = b.spread.g;
+        (c[2].0 > 1e-9 || c[2].1.iter().any(|p| p.1 > 1e-9)).then_some((a, c))
+    });
     let present = [
         true,
         cases[1].0 > 1e-9 || cases[1].1.iter().any(|p| p.1 > 1e-9),
@@ -585,7 +601,27 @@ fn one(
         x.extend(cases[0].1.iter().map(|p| p.0));
         x
     };
-    let combined = |f: [f64; 3]| -> (f64, Vec<(f64, f64)>) {
+    // the accidental combination, (6.11) of STN EN 1990
+    let is_acc = |name: &str| name == ACCIDENTAL;
+    if let Some((a, _)) = &acc {
+        if gm_acc.is_some() {
+            combos.push(([a.gamma_g, a.q[0], a.cesl], ACCIDENTAL.into()));
+            row.notes.push(format!(
+                "mimoriadna situácia so snehom (STN EN 1991-1-3, 4.3 + NA1): región {}, Cesl = {}; γM = {}, trieda trvania mimoriadna",
+                a.region,
+                f2(a.cesl),
+                f2(gm_acc.unwrap_or(1.0))
+            ));
+        } else {
+            row.waits
+                .push("γM mimoriadnej kombinácie (stat_timber_gamma, accidental)".into());
+        }
+    }
+    let combined = |f: [f64; 3], name: &str| -> (f64, Vec<(f64, f64)>) {
+        let cases = match &acc {
+            Some((_, c)) if is_acc(name) => c,
+            _ => &cases,
+        };
         let w = (0..3).map(|i| f[i] * cases[i].0).sum();
         let mut p = vec![];
         for i in 0..3 {
@@ -648,8 +684,13 @@ fn one(
     for (f, name) in &combos {
         // the shortest duration among the loads in it
         let mut classes: Vec<String> = vec![];
-        for (i, key) in ["G", "Q", "S"].iter().enumerate() {
-            if f[i] > 0.0 && present[i] {
+        let (keys, gm): (&[&str], f64) = if is_acc(name) {
+            (&["accidental"], gm_acc.unwrap_or(gm))
+        } else {
+            (&["G", "Q", "S"], gm)
+        };
+        for (i, key) in keys.iter().enumerate() {
+            if f[i] > 0.0 && (present[i] || is_acc(name)) {
                 match class_of(tables, key) {
                     Some(c) => classes.push(c),
                     None => {
@@ -675,7 +716,7 @@ fn one(
             }
             continue;
         };
-        let (w, p) = combined(*f);
+        let (w, p) = combined(*f, name);
         let md = stations
             .iter()
             .map(|x| beam.moment(*x, w, &p))
@@ -770,10 +811,10 @@ fn one(
     };
     if let Some((_, lines, name, md, vd, f)) = best {
         row.lines = lines;
+        let (w, p) = combined(f, &name);
         row.combo = name;
         row.md = md;
         row.vd = vd;
-        let (w, p) = combined(f);
         row.curves = Some(Curves {
             m: xs.iter().map(|x| beam.moment(*x, w, &p)).collect(),
             v: xs.iter().map(|x| beam.shear(*x, w, &p)).collect(),

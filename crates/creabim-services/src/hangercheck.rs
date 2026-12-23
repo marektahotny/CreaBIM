@@ -312,6 +312,34 @@ fn one(
                         None => row.waits.push(format!("kmod zaťaženia {v}")),
                     }
                 }
+                // exceptional snow: γM and the duration of accidental
+                // loads (k is taken over the persistent γM below)
+                if let Some((a, ra)) = take.accidental().and_then(|(a, t)| {
+                    let l = t.beams.iter().find(|b| b.id == h.member)?.ends[h.end];
+                    l.s.is_some_and(|s| s > 1e-9).then_some((a, l))
+                }) {
+                    let gma =
+                        statics::value(tables, statics::T_TIMBER_GAMMA, "accidental", "value");
+                    match (
+                        a.design(&ra),
+                        kmod(tables, ss.service_class, "accidental"),
+                        gma,
+                    ) {
+                        (Some(fa), Some((k, c)), Some(gma)) => forces.push((
+                            fa,
+                            k * gm / gma,
+                            format!(
+                                "mimoriadna kombinácia so snehom (Cesl = {}, {c}, kmod = {}, γM = {}, prepočítané na γM trvalej situácie)",
+                                f2(a.cesl),
+                                f2(k),
+                                f2(gma)
+                            ),
+                        )),
+                        _ => row
+                            .waits
+                            .push("kmod a γM mimoriadnej kombinácie".into()),
+                    }
+                }
                 row.lines.push(format!(
                     "reakcia z roznosu zaťaženia: Gk = {} kN, Qk = {} kN, Sk = {} kN → Fd = {} kN",
                     f2(r.g),
@@ -337,6 +365,17 @@ fn one(
                         let Some(k) = c.kmod else {
                             row.waits.push(format!("kmod kombinácie {}", c.name));
                             continue;
+                        };
+                        let k = if c.accidental {
+                            match statics::value(tables, statics::T_TIMBER_GAMMA, "accidental", "value") {
+                                Some(gma) => k * gm / gma,
+                                None => {
+                                    row.waits.push("γM mimoriadnej kombinácie".into());
+                                    continue;
+                                }
+                            }
+                        } else {
+                            k
                         };
                         let z = c.sol.reactions[sp.node][1];
                         forces.push((z, k, format!("{} – {}", f.name, c.name)));

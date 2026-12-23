@@ -102,6 +102,9 @@ pub struct Settings {
     /// The snow on the roof s, kN/m² of plan, typed; none takes
     /// μ1·Ce·Ct·sk from the tables.
     pub snow: Option<f64>,
+    /// A frame of a single-storey hall with a light roof: the snow and the
+    /// wind with their own γ and ψ0 (STN EN 1991-1-3/NA1, NA.2.10).
+    pub light_hall: bool,
     /// The wind on the roof by STN EN 1991-1-4/NA (the tables' cpe).
     pub wind: bool,
     /// The wind as on an open shelter: the roof a free-standing canopy
@@ -139,6 +142,7 @@ impl Default for Settings {
         Self {
             roof_g: None,
             snow: None,
+            light_hall: false,
             wind: true,
             canopy: true,
             blocking: 1.0,
@@ -234,6 +238,8 @@ pub struct Combo {
     pub factors: Vec<f64>,
     /// Ultimate (únosnosť) or characteristic serviceability.
     pub uls: bool,
+    /// Of the accidental situation (exceptional snow).
+    pub accidental: bool,
     pub sol: Option<Solution>,
     /// The sway imperfection added (7.3.2), its direction's name.
     pub imperf: Option<String>,
@@ -1824,12 +1830,96 @@ fn open_wind(
 // ---------------------------------------------------------- combinations
 
 /// A combination's name, its factor of each load case and whether it is
-/// an ultimate one.
-type ComboRow = (String, Vec<f64>, bool);
+/// an ultimate one, and of the accidental situation.
+type ComboRow = (String, Vec<f64>, bool, bool);
+
+/// The γ and ψ0 of the snow and the wind on a light hall's frame, where
+/// they stand in for those of STN EN 1990 (STN EN 1991-1-3/NA1, NA.2.10):
+/// [γS, ψ0S, γW, ψ0W].
+type LightHall = [f64; 4];
+
+/// The share of the snow and the wind in the characteristic loads, the
+/// largest of the frame's cases: (ΣQS "+" QW)/(ΣG "+" QS "+" QW) of
+/// NA.2.10 by the loads' resultants. None without snow and wind.
+fn variable_share(out: &SteelFrame) -> Option<f64> {
+    let most = |k: Kind| {
+        let of = out.cases.iter().filter(|c| c.kind == k);
+        of.map(|c| c.total.length()).fold(0.0, f64::max)
+    };
+    let q = most(Kind::Snow) + most(Kind::Wind);
+    let g: f64 = out
+        .cases
+        .iter()
+        .filter(|c| matches!(c.kind, Kind::SelfWeight | Kind::Permanent))
+        .map(|c| c.total.length())
+        .sum();
+    (q > 1e-9).then(|| q / (g + q))
+}
+
+/// NA.2.10's rule for the frame, what to say of it and what it waits for.
+fn light_hall(
+    out: &SteelFrame,
+    s: &Settings,
+    tables: &[ParamTable],
+) -> (Option<LightHall>, Option<String>, Option<String>) {
+    let v = |k: &str| value(tables, statics::T_SNOW_LIGHT, k, "value");
+    let (Some(share), Some(limit)) = (variable_share(out), v("ratio")) else {
+        return match s.light_hall {
+            true if v("ratio").is_none() => (
+                None,
+                None,
+                Some(format!("{} – NA.2.10", statics::T_SNOW_LIGHT)),
+            ),
+            _ => (None, None, None),
+        };
+    };
+    if share <= limit {
+        return (None, None, None);
+    }
+    let what = format!(
+        "Podiel snehu a vetra na zaťažení je {} > {}",
+        num(share, 2),
+        num(limit, 1)
+    );
+    if !s.light_hall {
+        return (
+            None,
+            Some(format!(
+                "{what}: ak je to rám jednopodlažnej haly s ľahkou strechou, zapnite voľbu „Ľahká jednopodlažná hala“ (STN EN 1991-1-3/NA1, NA.2.10)."
+            )),
+            None,
+        );
+    }
+    let rule = (|| Some([v("gamma_S")?, v("psi0_S")?, v("gamma_W")?, v("psi0_W")?]))();
+    match rule {
+        Some(r) => (
+            Some(r),
+            Some(format!(
+                "{what}: jednopodlažná hala s ľahkou strechou, γS = {}, ψ0S = {}, γW = {}, ψ0W = {} (STN EN 1991-1-3/NA1, NA.2.10).",
+                num(r[0], 1),
+                num(r[1], 1),
+                num(r[2], 1),
+                num(r[3], 1)
+            )),
+            None,
+        ),
+        None => (
+            None,
+            None,
+            Some(format!("{} – NA.2.10", statics::T_SNOW_LIGHT)),
+        ),
+    }
+}
 
 /// The combinations of STN EN 1990 (6.10, or 6.10a/b) and the
 /// characteristic ones.
-fn combos(out: &SteelFrame, tables: &[ParamTable], altitude: f64) -> (Vec<ComboRow>, Vec<String>) {
+fn combos(
+    out: &SteelFrame,
+    tables: &[ParamTable],
+    altitude: f64,
+    hall: Option<LightHall>,
+    acc: Option<&statics::Accidental>,
+) -> (Vec<ComboRow>, Vec<String>) {
     let mut waits = vec![];
     let nc = out.cases.len();
     let c = |k: &str| value(tables, T_COMBINATION, k, "value");
@@ -1899,11 +1989,23 @@ fn combos(out: &SteelFrame, tables: &[ParamTable], altitude: f64) -> (Vec<ComboR
     for &h in &imposed {
         leads.push((h, psi0("H"), vec![]));
     }
-    let mut out_c: Vec<(String, Vec<f64>, bool)> = vec![];
+    let mut out_c: Vec<ComboRow> = vec![];
     let mut push = |f: Vec<f64>, uls: bool| {
         if !out_c.iter().any(|o| o.1 == f && o.2 == uls) {
-            out_c.push((name(&f), f, uls));
+            out_c.push((name(&f), f, uls, false));
         }
+    };
+    // γ of a variable load, and its ψ0 beside another leading: a light
+    // hall's own for the snow and the wind (ultimate only)
+    let gamma_of = |i: usize, gq: f64| match (hall, out.cases[i].kind) {
+        (Some(h), Kind::Snow) => h[0],
+        (Some(h), Kind::Wind) => h[2],
+        _ => gq,
+    };
+    let psi_of = |i: usize, p: f64| match (hall, out.cases[i].kind) {
+        (Some(h), Kind::Snow) => h[1],
+        (Some(h), Kind::Wind) => h[3],
+        _ => p,
     };
     match (gs, gq) {
         (Some(gs), Some(gq)) => {
@@ -1912,28 +2014,28 @@ fn combos(out: &SteelFrame, tables: &[ParamTable], altitude: f64) -> (Vec<ComboR
                 if expr == "6.10ab" {
                     if let (Some(p0), Some(xi)) = (p0, c("xi")) {
                         let mut a = g(gs);
-                        a[*lead] = gq * p0;
+                        a[*lead] = gamma_of(*lead, gq) * psi_of(*lead, *p0);
                         let mut b = g(xi * gs);
-                        b[*lead] = gq;
+                        b[*lead] = gamma_of(*lead, gq);
                         for (i, p) in acc {
-                            a[*i] = gq * p;
-                            b[*i] = gq * p;
+                            a[*i] = gamma_of(*i, gq) * psi_of(*i, *p);
+                            b[*i] = gamma_of(*i, gq) * psi_of(*i, *p);
                         }
                         push(a, true);
                         push(b, true);
                     }
                 } else {
                     let mut f = g(gs);
-                    f[*lead] = gq;
+                    f[*lead] = gamma_of(*lead, gq);
                     for (i, p) in acc {
-                        f[*i] = gq * p;
+                        f[*i] = gamma_of(*i, gq) * psi_of(*i, *p);
                     }
                     push(f, true);
                 }
                 // the permanent load favourable (a lifting wind)
                 if let (Some(gi), true) = (gi, acc.is_empty() && !imposed.contains(lead)) {
                     let mut f = g(gi);
-                    f[*lead] = gq;
+                    f[*lead] = gamma_of(*lead, gq);
                     push(f, true);
                 }
             }
@@ -1955,6 +2057,24 @@ fn combos(out: &SteelFrame, tables: &[ParamTable], altitude: f64) -> (Vec<ComboR
             f[*i] = *p;
         }
         push(f, false);
+    }
+    // exceptional snow (STN EN 1991-1-3, 4.3; STN EN 1990, 6.4.3.3): each
+    // arrangement of the snow times Cesl, with the wind by its ψ
+    if let Some(a) = acc {
+        for &k in &snows {
+            let mut with = vec![None];
+            if a.w[0] > 0.0 {
+                with.extend(winds.iter().map(|w| Some(*w)));
+            }
+            for w in with {
+                let mut f = g(a.gamma_g);
+                f[k] = a.cesl;
+                if let Some(w) = w {
+                    f[w] = a.w[0];
+                }
+                out_c.push((format!("{} (mimoriadna)", name(&f)), f, true, true));
+            }
+        }
     }
     (out_c, waits)
 }
@@ -2220,6 +2340,8 @@ fn calc_pass(
         T_COMBINATION,
         T_PSI,
         statics::T_SNOW_ZONES,
+        statics::T_SNOW_EXCEPTIONAL,
+        statics::T_ACCIDENTAL,
         statics::T_SNOW_SHAPE,
         statics::T_SNOW_EXPOSURE,
         statics::T_WIND_ZONES,
@@ -2319,7 +2441,22 @@ fn calc_pass(
     let more = point_cases(&out, tables, &mut solver);
     out.cases.extend(more);
     let altitude = statics::site_altitude(model, ss);
-    let (list, waits) = combos(&out, tables, altitude);
+    let (hall, said, wait) = light_hall(&out, s, tables);
+    out.notes.extend(said);
+    out.waits.extend(wait);
+    let acc = match statics::accidental(tables, ss, "H") {
+        Ok(a) => a,
+        Err(e) => {
+            out.notes
+                .push(format!("Mimoriadny sneh sa neposudzuje: {e}."));
+            None
+        }
+    };
+    if let Some(a) = &acc {
+        out.notes
+            .push(crate::roofcheck::accidental_note(tables, a, false));
+    }
+    let (list, waits) = combos(&out, tables, altitude, hall, acc.as_ref());
     out.waits.extend(waits);
     // each case alone (characteristic reactions)
     let mut per_case: Vec<Option<Solution>> = vec![];
@@ -2335,7 +2472,7 @@ fn calc_pass(
     if out.error.is_some() {
         return out;
     }
-    for (name, f, uls) in list {
+    for (name, f, uls, accidental) in list {
         let mut case = Case::default();
         for (i, k) in f.iter().enumerate() {
             case.add_scaled(&out.cases[i].case, *k);
@@ -2351,6 +2488,7 @@ fn calc_pass(
             name,
             factors: f,
             uls,
+            accidental,
             sol,
             imperf: None,
             imperf_pl: None,
@@ -2962,6 +3100,7 @@ fn global(
                     ),
                     factors: combos[ci].factors.clone(),
                     uls: true,
+                    accidental: combos[ci].accidental,
                     sol: sol2,
                     imperf: Some(dn.into()),
                     imperf_pl: Some((pl, partner)),
@@ -4413,5 +4552,48 @@ mod tests {
             assert!((u - n / p.resistance("S460").unwrap()).abs() < 1e-6);
         }
         assert!(checked > 0);
+    }
+
+    /// Exceptional snow as its own combinations, and the light hall's γ
+    /// and ψ0 (made-up numbers in the norm's places).
+    #[test]
+    fn exceptional_snow_and_the_light_halls_factors() {
+        let m = sample_shelter(4, 1.5, 4.0, 2.6, 2.2);
+        let mut s = Settings {
+            roof_g: Some(0.20),
+            snow: Some(1.0),
+            wind: false,
+            ..Default::default()
+        };
+        let mut t = tables();
+        t.extend(creabim_core::fireparams::parse(
+            "#table stat_psi\n#columns key\tpsi0\tpsi1\tpsi2\nH\t0\t0\t0\nwind\t0,6\t0,2\t0\nsnow_up_to_1000\t0,5\t0,2\t0\n\
+             #table snow_exceptional\n#columns zone\tCesl\n1\t2,6\n\
+             #table stat_accidental\n#columns key\tvalue\ngamma_G\t1\nlead\tpsi1\n\
+             #table stat_snow_light_roof\n#columns key\tvalue\ngamma_S\t2,5\npsi0_S\t0,4\ngamma_W\t1,9\npsi0_W\t0,3\nratio\t0,5\n",
+        ));
+        let mut ss = statics::Settings {
+            snow_zone: "2".into(),
+            snow_region: "1".into(),
+            ..Default::default()
+        };
+        let r = calc(&m, &ss, &s, &t);
+        let sn = r.cases.iter().position(|c| c.kind == Kind::Snow).unwrap();
+        let acc: Vec<_> = r.combos.iter().filter(|c| c.accidental).collect();
+        assert!(acc
+            .iter()
+            .any(|c| c.uls && (c.factors[sn] - 2.6).abs() < 1e-9));
+        assert!(r
+            .combos
+            .iter()
+            .any(|c| !c.accidental && c.factors[sn] == 1.5));
+        // the map without a value: no accidental combination
+        ss.snow_region = statics::NO_REGION.into();
+        s.light_hall = true;
+        let r = calc(&m, &ss, &s, &t);
+        assert!(r.combos.iter().all(|c| !c.accidental));
+        // the snow is over half of the loads: γS of the light hall
+        let top = r.combos.iter().map(|c| c.factors[sn]).fold(0.0, f64::max);
+        assert_eq!(top, 2.5, "{:?}", r.notes);
     }
 }
