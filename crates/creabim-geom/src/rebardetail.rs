@@ -97,7 +97,7 @@ pub fn marks_with(
     // them (George 2026-12-11)
     if let Some(n) = &checks.norm {
         let cols = creabim_services::rccolumn::check_columns(model, &td, tables, s);
-        all.extend(rcbars::frame_beam_bars(model, tables, &cols.beams));
+        all.extend(rcbars::frame_beam_bars(model, tables, &cols.beams, s));
         // and its columns (George 2026-12-11: "výstuž stĺpov … chýba
         // vo výkrese výstuže"); without their table rows none
         if let Ok(c) = rcbars::column_bars(model, n, tables, &cols.columns) {
@@ -147,6 +147,8 @@ pub struct Detail {
     pub top: f64,
     /// How deep the ring beam is a lintel is merged with, m.
     pub ring_depth: Option<f64>,
+    /// A ring beam's corner bars' φ and least mandrel, mm.
+    pub mandrel: Option<(f64, f64)>,
 }
 
 /// What a column's detail draws besides a beam's: its foot above
@@ -395,6 +397,7 @@ fn make_details(model: &Model) -> Vec<Detail> {
                         .lintel
                         .as_ref()
                         .and_then(|_| creabim_core::masonry::joined_ring_depth(model, b)),
+                    mandrel: None,
                 });
             }
         }
@@ -440,6 +443,13 @@ fn make_details(model: &Model) -> Vec<Detail> {
             bearing: 0.0,
             top: b.top(model),
             ring_depth: None,
+            mandrel: mine.iter().filter_map(|(e, _)| e.mandrel).reduce(|a, b| {
+                if b.1 > a.1 {
+                    b
+                } else {
+                    a
+                }
+            }),
         });
     }
     // the RC columns by position, those with the same bars one detail
@@ -495,6 +505,7 @@ fn make_details(model: &Model) -> Vec<Detail> {
                 bearing: 0.0,
                 top: z1,
                 ring_depth: None,
+                mandrel: None,
             });
         }
         out.extend(here);
@@ -1268,6 +1279,30 @@ pub fn drawing(view: ElementId, model: &Model) -> PlanView {
                 );
                 y -= (lb * k).max(used) + 8.0;
             }
+            Shape::Hooked { length, hook } => {
+                // its ends bent up, the length over them under it
+                let y0 = y - hook * k;
+                let start = 10.0 + (len_mm - length) / 2.0 * k;
+                let end = start + length * k;
+                p.bar(vec![
+                    DVec2::new(start, y),
+                    DVec2::new(start, y0),
+                    DVec2::new(end, y0),
+                    DVec2::new(end, y),
+                ]);
+                p.text(
+                    DVec2::new((start + end) / 2.0, y0 + 2.5),
+                    &format!("{length:.0}"),
+                    TEXT,
+                    Anchor::Middle,
+                );
+                for x in [start - 2.5, end + 2.5] {
+                    p.vtext(DVec2::new(x, (y + y0) / 2.0), &format!("{hook:.0}"), TEXT);
+                }
+                let mid = 10.0 + len_mm * k / 2.0;
+                let used = p.mark(DVec2::new(mid - 14.0, y0 - 3.0 - BUBBLE), num(bar), &lines);
+                y -= hook * k + 6.0 + used + 6.0;
+            }
             _ => {
                 let l = bar.length();
                 let start = 10.0 + (len_mm - l) / 2.0 * k;
@@ -1612,6 +1647,18 @@ fn elevation(p: &mut Pen2, d: &Detail, k: f64, cover: f64, phi_w: f64, top: f64)
                 let y = y_of(bar.role == Role::Top);
                 let s = x0 + (len_mm - length) / 2.0 * k;
                 p.bar(vec![DVec2::new(s, y), DVec2::new(s + length * k, y)]);
+            }
+            (_, Shape::Hooked { length, hook }) => {
+                let y = y_of(bar.role == Role::Top);
+                let s = x0 + (len_mm - length) / 2.0 * k;
+                let e = s + length * k;
+                let up = if bar.role == Role::Top { -hook } else { hook } * k;
+                p.bar(vec![
+                    DVec2::new(s, y + up),
+                    DVec2::new(s, y),
+                    DVec2::new(e, y),
+                    DVec2::new(e, y + up),
+                ]);
             }
             (Role::Distribution, Shape::Straight { length }) => {
                 // skin bars: evenly up the lower half (to the neutral
@@ -1986,6 +2033,7 @@ mod tests {
             manual: false,
             short: vec![],
             laps: vec![],
+            mandrel: None,
             along: None,
         };
         let (a, b) = (piece(8.0, 4, 6.0), piece(12.0, 6, 3.0));
@@ -2296,18 +2344,42 @@ pub fn list_drawing(view: ElementId, model: &Model) -> PlanView {
             format!("KRYTIE VÝSTUŽE {lo:.0} – {hi:.0} mm")
         };
         p.text(DVec2::new(0.0, y), &t, SUB, Anchor::Start);
+        y -= 6.0;
+    }
+    for t in mandrel_notes(&ds) {
+        p.text(DVec2::new(0.0, y), &t, TEXT, Anchor::Start);
+        y -= 5.0;
     }
     PlanView { items }
 }
 
+/// The bends' least mandrels (STN EN 1992-1-1, tab. 8.1N), the ring
+/// beams' corner bars' by (8.1).
+fn mandrel_notes(ds: &[Detail]) -> Vec<String> {
+    let bent = |b: &Bar| !matches!(b.shape, Shape::Straight { .. } | Shape::Run { .. });
+    if !ds.iter().flat_map(|d| d.bars.iter()).any(bent) {
+        return vec![];
+    }
+    let mut out = vec!["PRIEMER TŔŇA OHYBOV: 4Ø DO Ø16, 7Ø NAD Ø16".to_string()];
+    out.extend(ds.iter().filter_map(|d| {
+        let (phi, mm) = d.mandrel?;
+        Some(format!(
+            "ROHOVÉ PRÚTY VENCA {} ØR{phi:.0}: TŔŇ {mm:.0} mm",
+            d.mark
+        ))
+    }));
+    out
+}
+
 /// The diameters a table of the list may have a column for.
-const PHI_COLUMNS: [(f64, &str); 10] = [
+const PHI_COLUMNS: [(f64, &str); 11] = [
     (6.0, "R6"),
     (8.0, "R8"),
     (10.0, "R10"),
     (12.0, "R12"),
     (14.0, "R14"),
     (16.0, "R16"),
+    (18.0, "R18"),
     (20.0, "R20"),
     (22.0, "R22"),
     (25.0, "R25"),

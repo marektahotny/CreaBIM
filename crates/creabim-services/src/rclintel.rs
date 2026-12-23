@@ -19,7 +19,7 @@
 //! supports (9.2.1.4, 8.4), the slenderness l/d instead of the deflection
 //! (7.4.2, 7.16), cracks without direct calculation (7.3.2, 7.3.3), the
 //! bars' clear spacing (8.2, SK k1 = 1,5) and their cover (4.4.1, SK tab.
-//! 4.3N). A ring beam is a peripheral tie (9.10.2.2): Ftie,per = li·q1 ≤
+//! 4.3N). A ring beam is a peripheral tie (9.10.2.2): Ftie,per = li·q1 ≥
 //! Q2 at the characteristic strength (9.10.1(4)).
 //!
 //! Every value of the norm comes from the project's tables (private,
@@ -110,6 +110,8 @@ pub struct Norm {
     pub lb_min: f64,
     pub alpha1_hook: f64,
     pub k_simple: f64,
+    /// K of a cantilever.
+    pub k_cantilever: f64,
     pub wmax: f64,
     pub tie_q1: f64,
     pub tie_q2: f64,
@@ -206,6 +208,7 @@ impl Norm {
         let tie_q2 = n(&mut v, "tie_q2");
         let alpha1_hook = v(T_ANCHOR, "alpha1_hook", "value");
         let k_simple = v(T_LD, "simple", "K");
+        let k_cantilever = v(T_LD, "cantilever", "K");
         let wmax = v(T_WMAX, wmax_row(exposure), "rc_qp");
         let mut crack = vec![];
         match tables.iter().find(|t| t.id == T_CRACK) {
@@ -235,6 +238,8 @@ impl Norm {
         if !miss.is_empty() {
             return Err(miss);
         }
+        // the bond's fctk,0,05 no higher than that of C60/75 (8.4.2(2))
+        let fctk_bond = value(tables, T_STRAIN, "C60/75", "fctk005").unwrap_or(f64::INFINITY);
         Ok(Norm {
             concrete: concrete.into(),
             exposure: exposure.into(),
@@ -242,7 +247,7 @@ impl Norm {
             fctm,
             fctk005,
             fcd: alpha_cc * fck / gamma_c,
-            fctd: alpha_ct * fctk005 / gamma_c,
+            fctd: alpha_ct * fctk005.min(fctk_bond) / gamma_c,
             fyk,
             fyd: fyk / gamma_s,
             es,
@@ -281,6 +286,7 @@ impl Norm {
             lb_min,
             alpha1_hook,
             k_simple,
+            k_cantilever,
             wmax,
             tie_q1,
             tie_q2,
@@ -383,6 +389,8 @@ pub struct LintelCheck {
     /// end inward), and the middle's spacing, mm.
     pub zones: Vec<creabim_core::rebar::Zone>,
     pub stirrup_mid: f64,
+    /// The bottom bars anchor at the supports only with hooks.
+    pub bottom_hook: bool,
     pub cnom: f64,
     /// Each check: its name, what it compares, the utilisation (≤ 1 ok).
     pub items: Vec<(String, String, f64)>,
@@ -436,6 +444,8 @@ pub struct RingCheck {
     pub length: f64,
     pub b: f64,
     pub h: f64,
+    /// The tie's bay li, m (9.10.2.2).
+    pub li: f64,
     /// kN; mm².
     pub f_tie: f64,
     pub as_req: f64,
@@ -1047,7 +1057,8 @@ pub fn check_lintel(
             spacing,
             f2(cot)
         ),
-        v_ed / vrds,
+        // under VRd,c no shear reinforcement is needed (6.2.1(3))
+        v_ed / vrds.max(vrdc),
     ));
     items.push((
         "Tlačená diagonála (6.9)".into(),
@@ -1141,6 +1152,7 @@ pub fn check_lintel(
         cd,
         3.0 * bottom.1
     );
+    let bottom_hook = straight > room + 1e-9 && hook_ok;
     let (lbd, how) = if straight <= room + 1e-9 {
         (straight, "priamy prút".to_string())
     } else if hook_ok {
@@ -1181,75 +1193,27 @@ pub fn check_lintel(
         }
     }
     // slenderness (7.4.2)
-    let rho0 = n.fck.sqrt() * 1e-3;
-    let rho = (as_req.max(1e-9) / (bm * d)).max(1e-9);
-    let base = if rho <= rho0 {
-        11.0 + 1.5 * n.fck.sqrt() * rho0 / rho
-            + 3.2 * n.fck.sqrt() * (rho0 / rho - 1.0).max(0.0).powf(1.5)
-    } else {
-        11.0 + 1.5 * n.fck.sqrt() * rho0 / rho
-    };
-    let mut ld = n.k_simple * base * (500.0 / (n.fyk * as_req.max(1e-9) / as_prov));
-    if leff > 7.0 {
-        ld *= 7.0 / leff;
-    }
-    let ld_act = leff * 1000.0 / d;
-    items.push((
-        "Ohybová štíhlosť (7.4.2, 7.16)".into(),
-        format!(
-            "leff/d = {} ≤ {} (K = {})",
-            f1(ld_act),
-            f1(ld),
-            f2(n.k_simple)
-        ),
-        ld_act / ld,
+    items.push(slender_item(
+        n,
+        "",
+        n.k_simple,
+        leff,
+        bm,
+        d,
+        as_req.max(as_min),
+        as_prov,
     ));
     // cracks (7.3.2, 7.3.3): σs estimated from the design's steel stress
-    let kk = if hm <= 300.0 {
-        1.0
-    } else if hm >= 800.0 {
-        0.65
-    } else {
-        1.0 - 0.35 * (hm - 300.0) / 500.0
-    };
-    let as_min_cr = 0.4 * kk * n.fctm * (bm * hm / 2.0) / n.fyk;
-    items.push((
-        "As,min proti trhlinám (7.3.2)".into(),
-        format!(
-            "kc·k·fct,eff·Act/σs = {} mm² ≤ As = {} mm²",
-            f1(as_min_cr),
-            f1(as_prov)
-        ),
-        as_min_cr / as_prov,
-    ));
-    let sigma_s = n.fyd * (m_qp / m_ed.max(1e-9)) * (as_req.min(as_prov) / as_prov);
-    let (phi_star, s_max) = n.crack_limits(sigma_s);
-    let spacing_bars = if bottom.0 > 1 {
-        (bm - 2.0 * (c_w + phi_w) - bottom.1) / (bottom.0 as f64 - 1.0)
-    } else {
-        bm
-    };
-    let phi_s = phi_star.map(|p| p * (n.fctm / 2.9) * 0.4 * (hm / 2.0) / (2.0 * (hm - d)));
-    let ok_phi = phi_s.map(|p| bottom.1 / p);
-    let ok_s = s_max.map(|m| spacing_bars / m);
-    let u = match (ok_phi, ok_s) {
-        (Some(a), Some(b)) => a.min(b),
-        (Some(a), None) | (None, Some(a)) => a,
-        _ => f64::INFINITY,
-    };
-    items.push((
-        "Trhliny bez výpočtu (7.3.3)".into(),
-        format!(
-            "σs ≈ {:.0} MPa (kvázistála), wmax = {} mm: Ø{:.0} ≤ φs = {} mm alebo s = {:.0} ≤ {} mm",
-            sigma_s,
-            f1(n.wmax),
-            bottom.1,
-            phi_s.map_or("–".into(), f1),
-            spacing_bars,
-            s_max.map_or("–".into(), |v| format!("{v:.0}"))
-        ),
-        u,
-    ));
+    let (cracks, sigma_s) = crack_items(
+        n,
+        "",
+        (bm, hm, d),
+        bottom,
+        as_req,
+        c_w + phi_w,
+        m_qp / m_ed.max(1e-9),
+    );
+    items.extend(cracks);
     // skin bars on the side faces of a deep beam (7.3.3(3)): As by 7.3.2(2)
     // with k = 0,5 and σs = fyk, between the tension steel and the neutral
     // axis, spaced as 7.3.4 lets at half the main bars' stress
@@ -1308,6 +1272,7 @@ pub fn check_lintel(
         skin,
         zones,
         stirrup_mid,
+        bottom_hook,
         cnom: c_w,
         items,
         notes,
@@ -1360,6 +1325,7 @@ pub fn stirrup_zones(
         zones.push(creabim_core::rebar::Zone {
             length: len,
             spacing: si,
+            at: Default::default(),
         });
         start += len;
     }
@@ -1387,28 +1353,121 @@ fn deeper(
     f64::NAN
 }
 
-/// Checks a ring beam as a peripheral tie: Ftie,per = li·q1 ≤ Q2, its
-/// bars (4 in the corners) at fyk (9.10.1(4)). `on` is the wall it runs
+/// The span over the depth `d` against what needs no deflection worked
+/// out (7.4.2, 7.16, 7.17): `k` of tab. 7.4N, `span` in m. `as_req` is no
+/// less than As,min: under it (7.16.a) grows past all bounds.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn slender_item(
+    n: &Norm,
+    what: &str,
+    k: f64,
+    span: f64,
+    b: f64,
+    d: f64,
+    as_req: f64,
+    as_prov: f64,
+) -> (String, String, f64) {
+    let rho0 = n.fck.sqrt() * 1e-3;
+    let rho = (as_req.max(1e-9) / (b * d)).max(1e-9);
+    let base = if rho <= rho0 {
+        11.0 + 1.5 * n.fck.sqrt() * rho0 / rho
+            + 3.2 * n.fck.sqrt() * (rho0 / rho - 1.0).max(0.0).powf(1.5)
+    } else {
+        11.0 + 1.5 * n.fck.sqrt() * rho0 / rho
+    };
+    let mut ld = k * base * (500.0 / (n.fyk * as_req.max(1e-9) / as_prov));
+    if span > 7.0 {
+        ld *= 7.0 / span;
+    }
+    let is = span * 1000.0 / d;
+    (
+        format!("Ohybová štíhlosť{what} (7.4.2, 7.16)"),
+        format!("leff/d = {} ≤ {} (K = {})", f1(is), f1(ld), f2(k)),
+        is / ld,
+    )
+}
+
+/// Cracks without working out their width (7.3.2, 7.3.3) of a section
+/// `(b, h, d)` with `bars` pulled by bending, their axes `side` + φ/2 from
+/// the side faces; `share` is the quasi-permanent moment over the design
+/// one. The steel's stress σs with it.
+pub(crate) fn crack_items(
+    n: &Norm,
+    what: &str,
+    (b, h, d): (f64, f64, f64),
+    bars: (usize, f64),
+    as_req: f64,
+    side: f64,
+    share: f64,
+) -> (Vec<(String, String, f64)>, f64) {
+    let as_prov = area(bars.0, bars.1);
+    let k = if h <= 300.0 {
+        1.0
+    } else if h >= 800.0 {
+        0.65
+    } else {
+        1.0 - 0.35 * (h - 300.0) / 500.0
+    };
+    let as_min = 0.4 * k * n.fctm * (b * h / 2.0) / n.fyk;
+    let least = (
+        format!("As,min proti trhlinám{what} (7.3.2)"),
+        format!(
+            "kc·k·fct,eff·Act/σs = {} mm² ≤ As = {} mm²",
+            f1(as_min),
+            f1(as_prov)
+        ),
+        as_min / as_prov,
+    );
+    let sigma_s = n.fyd * share * (as_req.min(as_prov) / as_prov);
+    let (phi_star, s_max) = n.crack_limits(sigma_s);
+    let spacing = if bars.0 > 1 {
+        (b - 2.0 * side - bars.1) / (bars.0 as f64 - 1.0)
+    } else {
+        b
+    };
+    let phi_s = phi_star.map(|p| p * (n.fctm / 2.9) * 0.4 * (h / 2.0) / (2.0 * (h - d)));
+    let ok_phi = phi_s.map(|p| bars.1 / p);
+    let ok_s = s_max.map(|m| spacing / m);
+    let u = match (ok_phi, ok_s) {
+        (Some(a), Some(b)) => a.min(b),
+        (Some(a), None) | (None, Some(a)) => a,
+        _ => f64::INFINITY,
+    };
+    let width = (
+        format!("Trhliny bez výpočtu{what} (7.3.3)"),
+        format!(
+            "σs ≈ {:.0} MPa (kvázistála), wmax = {} mm: Ø{:.0} ≤ φs = {} mm alebo s = {:.0} ≤ {} mm",
+            sigma_s,
+            f1(n.wmax),
+            bars.1,
+            phi_s.map_or("–".into(), f1),
+            spacing,
+            s_max.map_or("–".into(), |v| format!("{v:.0}"))
+        ),
+        u,
+    );
+    (vec![least, width], sigma_s)
+}
+
+/// Checks a ring beam as a peripheral tie: Ftie,per = li·q1, at least Q2
+/// (9.15), `li`
+/// the tie's bay, m; its bars (4 in the corners) at fyk (9.10.1(4)). `on` is the wall it runs
 /// on: what bears on that wall bears on every piece of its ring beam.
 #[allow(clippy::too_many_arguments)]
 pub fn check_ring(
     n: &Norm,
     id: ElementId,
     name: &str,
-    length: f64,
+    li: f64,
     b: f64,
     h: f64,
     on: Option<ElementId>,
     td: &TakeDown,
     phi_min: f64,
 ) -> RingCheck {
-    let f_tie = (length * n.tie_q1).min(n.tie_q2);
+    let f_tie = (li * n.tie_q1).max(n.tie_q2);
     let as_req = f_tie * 1000.0 / n.fyk;
-    let phi = BARS
-        .iter()
-        .copied()
-        .find(|p| *p >= phi_min - 1e-9 && area(4, *p) >= as_req - 1e-9)
-        .unwrap_or(BARS[BARS.len() - 1]);
+    let phi = ring_phi(as_req, phi_min);
     // what the trusses put on its wall
     let mut reactions = Load::ZERO;
     let mut uplift: Option<f64> = None;
@@ -1435,7 +1494,8 @@ pub fn check_ring(
     RingCheck {
         id,
         name: name.into(),
-        length,
+        length: li,
+        li,
         b,
         h,
         f_tie,
@@ -1445,6 +1505,90 @@ pub fn check_ring(
         reactions,
         uplift,
         notes,
+    }
+}
+
+/// The least indicative concrete class by exposure (annex E, tab. E.1SK).
+const T_EXPOSURE: &str = "stat_concrete_exposure";
+
+/// A warning where `concrete` is under the class the SK NA indicates for
+/// `exposure` (tab. E.1SK, informative); none without the table.
+pub(crate) fn exposure_note(
+    tables: &[ParamTable],
+    concrete: &str,
+    exposure: &str,
+) -> Option<String> {
+    let t = tables.iter().find(|t| t.id == T_EXPOSURE)?;
+    let col = t.columns.iter().position(|c| c == "class")?;
+    let row = t
+        .rows
+        .iter()
+        .find(|r| r.first().is_some_and(|k| k == exposure))?;
+    let class = row.get(col)?.trim();
+    let fck = |c: &str| -> Option<f64> {
+        c.trim()
+            .trim_start_matches('C')
+            .split('/')
+            .next()?
+            .parse()
+            .ok()
+    };
+    (fck(concrete)? < fck(class)? - 1e-9).then(|| {
+        format!(
+            "pozor: betón {concrete} je pod indikatívnou triedou {class} pre prostredie {exposure} (príloha E, tab. E.1SK)"
+        )
+    })
+}
+
+/// The bars, 4 in the corners, no thinner than `phi_min` that give a ring
+/// beam `as_req` mm².
+fn ring_phi(as_req: f64, phi_min: f64) -> f64 {
+    BARS.iter()
+        .copied()
+        .find(|p| *p >= phi_min - 1e-9 && area(4, *p) >= as_req - 1e-9)
+        .unwrap_or(BARS[BARS.len() - 1])
+}
+
+/// The peripheral tie is one, continuous round the corners (9.10.2.2(1)):
+/// ring beams whose ends meet there, and the pieces of one wall, take the
+/// largest force of them all, so the same bars run all round.
+fn share_round_corners(model: &Model, n: &Norm, rings: &mut [RingCheck], phi_min: f64) {
+    let beams: Vec<_> = rings
+        .iter()
+        .map(|r| match model.get(r.id).map(|e| &e.kind) {
+            Some(ElementKind::Beam(b)) => Some((b, creabim_core::masonry::ring_wall(model, b))),
+            _ => None,
+        })
+        .collect();
+    let meet = |i: usize, j: usize| -> bool {
+        let (Some((a, wa)), Some((b, wb))) = (&beams[i], &beams[j]) else {
+            return false;
+        };
+        let reach = (a.width + b.width) / 2.0 + 0.1;
+        a.level == b.level
+            && ((wa.is_some() && wa == wb)
+                || [a.start, a.end]
+                    .iter()
+                    .any(|p| [b.start, b.end].iter().any(|q| p.distance(*q) < reach)))
+    };
+    for _ in 0..rings.len() {
+        let mut changed = false;
+        for i in 0..rings.len() {
+            for j in 0..rings.len() {
+                if i != j && rings[j].f_tie > rings[i].f_tie + 1e-9 && meet(i, j) {
+                    rings[i].f_tie = rings[j].f_tie;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    for r in rings {
+        r.as_req = r.f_tie * 1000.0 / n.fyk;
+        r.bars = (4, ring_phi(r.as_req, phi_min));
+        r.as_prov = area(4, r.bars.1);
     }
 }
 
@@ -1487,6 +1631,8 @@ pub fn check_all(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settin
         // a section that fails: the depth that holds (George 2026-12-09:
         // "treba posúdiť aj rozmery prekladov")
         if let Ok(c) = &mut c {
+            c.notes
+                .extend(exposure_note(tables, &s.concrete, &s.concrete_exposure));
             if !c.ok() {
                 c.suggest_h = Some(deeper(&norm, tables, s, l, b.width, b.depth, cast.bearing));
             }
@@ -1514,7 +1660,7 @@ pub fn check_all(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settin
             &norm,
             e.id,
             &name,
-            creabim_core::masonry::tie_length(model, b),
+            creabim_core::masonry::tie_bay(model, b),
             b.width,
             b.depth,
             on,
@@ -1525,6 +1671,7 @@ pub fn check_all(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settin
             r.length = b.length();
         }
     }
+    share_round_corners(model, &norm, &mut rings, s.bar_min);
     // a lintel merged with ring beams carries their tie on through its
     // top bars (9.10.2.2): at least the ring beams' As, lapped into them
     for (id, c) in &mut lintels {
@@ -1550,10 +1697,28 @@ pub fn check_all(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settin
         }
         let (bm, c_w) = (c.b * 1000.0, c.cnom);
         if area(c.top.0, c.top.1) + 1e-6 < need {
-            if let Some(p) = pick_bars(&norm, bm, c_w, s.stirrup, need, s.aggregate, c.top.1) {
-                // never fewer bars than the stirrups' corners hold
-                c.top = (p.0.max(c.top.0), p.1);
-            }
+            // never fewer bars than the stirrups' corners hold: the same
+            // count thicker, or the fewest that fit
+            let count = c.top.0;
+            let fits = |phi: f64| {
+                let gap = (norm.gap_k1 * phi)
+                    .max(s.aggregate + norm.gap_k2)
+                    .max(norm.gap_min);
+                count as f64 * phi + (count as f64 - 1.0) * gap
+                    <= bm - 2.0 * (c_w + s.stirrup) + 1e-9
+            };
+            let thicker = BARS
+                .iter()
+                .copied()
+                .find(|p| *p >= c.top.1 - 1e-9 && area(count, *p) >= need - 1e-9 && fits(*p));
+            let other = pick_bars(&norm, bm, c_w, s.stirrup, need, s.aggregate, c.top.1)
+                .map(|p| (p.0.max(count), p.1));
+            c.top = match (thicker.map(|p| (count, p)), other) {
+                (Some(a), Some(b)) if area(b.0, b.1) < area(a.0, a.1) => b,
+                (Some(a), _) => a,
+                (None, Some(b)) => b,
+                (None, None) => c.top,
+            };
         }
         let have = area(c.top.0, c.top.1);
         c.items.push((
@@ -1682,7 +1847,11 @@ pub(crate) mod tests {
                     &["link_tail_bend_min", "70"],
                 ],
             ),
-            t(T_LD, &["key", "K"], &[&["simple", "1,0"]]),
+            t(
+                T_LD,
+                &["key", "K"],
+                &[&["simple", "1,0"], &["cantilever", "0,4"]],
+            ),
             t(T_WMAX, &["key", "rc_qp"], &[&["X0_XC1", "0,4"]]),
             t(
                 T_CRACK,
@@ -1940,8 +2109,8 @@ pub(crate) mod tests {
             &TakeDown::default(),
             8.0,
         );
-        assert!((c.f_tie - 70.0).abs() < 1e-9);
-        assert!((c.as_req - 140.0).abs() < 1e-9);
+        assert!((c.f_tie - 100.0).abs() < 1e-9);
+        assert!((c.as_req - 200.0).abs() < 1e-9);
         assert_eq!(c.bars, (4, 8.0));
         let c = check_ring(
             &n,
@@ -1954,7 +2123,61 @@ pub(crate) mod tests {
             &TakeDown::default(),
             8.0,
         );
-        assert!((c.f_tie - 40.0).abs() < 1e-9);
+        assert!((c.f_tie - 70.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_concrete_under_its_exposures_class_is_told() {
+        let t = [ParamTable {
+            id: T_EXPOSURE.into(),
+            norm: String::new(),
+            edition: String::new(),
+            columns: vec!["key".into(), "class".into()],
+            rows: vec![vec!["XC3".into(), "C25/30".into()]],
+            changed: vec![],
+        }];
+        let note = exposure_note(&t, "C20/25", "XC3").unwrap();
+        assert!(note.contains("C25/30"));
+        assert!(exposure_note(&t, "C25/30", "XC3").is_none());
+        assert!(exposure_note(&t, "C12/15", "XC1").is_none());
+    }
+
+    /// Two ring beams meeting in a corner are one tie: the larger force
+    /// goes round it; one joined in from the side keeps its own.
+    #[test]
+    fn a_tie_takes_its_largest_force_round_the_corner() {
+        use creabim_core::members::Beam;
+        use creabim_core::{Element, Transaction};
+        let n = Norm::of(&test_tables(), "C20/25", "XC1").unwrap();
+        let mut m = Model::new();
+        let floor = Element::new(
+            "1. NP",
+            ElementKind::Level(creabim_core::Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let level = floor.id;
+        Transaction::new("level")
+            .insert(floor)
+            .apply(&mut m)
+            .unwrap();
+        let mut put = |a: [f64; 2], b: [f64; 2], li: f64| {
+            let mut beam = Beam::new(level, a.into(), b.into());
+            (beam.width, beam.depth) = (0.25, 0.25);
+            let e = Element::new("ring", ElementKind::Beam(beam));
+            let id = e.id;
+            Transaction::new("ring").insert(e).apply(&mut m).unwrap();
+            check_ring(&n, id, "V", li, 0.25, 0.25, None, &TakeDown::default(), 8.0)
+        };
+        let mut rings = vec![
+            put([0.0, 0.125], [12.0, 0.125], 12.0),
+            put([0.125, 0.25], [0.125, 5.0], 5.0),
+            put([6.0, 0.25], [6.0, 5.0], 5.0),
+        ];
+        share_round_corners(&m, &n, &mut rings, 8.0);
+        let got: Vec<_> = rings.iter().map(|r| (r.f_tie, r.bars.1)).collect();
+        assert_eq!(got, [(120.0, 10.0), (120.0, 10.0), (70.0, 8.0)]);
     }
 
     /// The bar marks of the hand-checked lintel: 2,0 m long, cover 25.
@@ -2119,6 +2342,45 @@ pub(crate) mod tests {
             .unwrap();
         assert!(a.1.contains("α1 = 1,0"), "{}", a.1);
         assert!(a.2 > 1.0);
+    }
+
+    /// Bottom bars that anchor only with hooks are drawn and weighed with
+    /// them; straight ones typed instead are named.
+    #[test]
+    fn a_lintel_anchored_by_hooks_gets_hooked_bars() {
+        use creabim_core::rebar::{Role, Shape};
+        let tables = test_tables();
+        let n = Norm::of(&tables, "C20/25", "XC1").unwrap();
+        let r = crate::rcbars::RebarNorm::of(&tables).unwrap();
+        let s = Settings::default();
+        let rest = Load {
+            g: 10.0,
+            q: Some(3.0),
+            s: Some(0.0),
+        };
+        let mut c = check_lintel(
+            &n,
+            &tables,
+            &s,
+            &row(1.5, 0.3, rest, vec![]),
+            0.25,
+            0.3,
+            0.25,
+        )
+        .unwrap();
+        assert!(!c.bottom_hook);
+        c.bottom_hook = true;
+        c.bottom = (3, 12.0);
+        let bars = crate::rcbars::lintel_bars(&n, &r, &c, 2.0, false);
+        let bottom = bars.iter().find(|b| b.role == Role::Bottom).unwrap();
+        assert_eq!(
+            bottom.shape,
+            Shape::Hooked {
+                length: 1950.0,
+                hook: 100.0
+            }
+        );
+        assert_eq!(bottom.length(), 2150.0);
     }
 
     /// A lintel too shallow for its load: the depth that holds.

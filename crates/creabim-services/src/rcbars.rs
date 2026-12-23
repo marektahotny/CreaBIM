@@ -39,6 +39,9 @@ pub struct RebarNorm {
     pub link_bend: f64,
     pub link_bend_min: f64,
     pub eta1_other: f64,
+    pub gap_k1: f64,
+    pub gap_k2: f64,
+    pub gap_min: f64,
 }
 
 impl RebarNorm {
@@ -58,6 +61,9 @@ impl RebarNorm {
             link_bend: v(T_ANCHOR, "link_tail_bend"),
             link_bend_min: v(T_ANCHOR, "link_tail_bend_min"),
             eta1_other: v(crate::rclintel::T_DETAIL, "eta1_other"),
+            gap_k1: v(crate::rclintel::T_NDP, "bar_gap_k1"),
+            gap_k2: v(crate::rclintel::T_NDP, "bar_gap_k2"),
+            gap_min: v(crate::rclintel::T_NDP, "bar_gap_min"),
         };
         if miss.is_empty() {
             Ok(r)
@@ -78,9 +84,101 @@ impl RebarNorm {
         (l0 / 10.0 - 1e-9).ceil() * 10.0
     }
 
+    /// Whether the bars `phis` of one layer fit side by side inside the
+    /// stirrups `phi_w` of a section `width` mm wide with their clear
+    /// spacing (8.2(2)): what does not fit, in words.
+    fn row_gap(
+        &self,
+        what: &str,
+        phis: &[f64],
+        width: f64,
+        cover: f64,
+        phi_w: f64,
+        dg: f64,
+    ) -> Option<String> {
+        if phis.len() < 2 {
+            return None;
+        }
+        let most = phis.iter().copied().fold(0.0, f64::max);
+        let need = (self.gap_k1 * most).max(dg + self.gap_k2).max(self.gap_min);
+        let room = width - 2.0 * (cover + phi_w);
+        let gap = (room - phis.iter().sum::<f64>()) / (phis.len() - 1) as f64;
+        (gap < need - 1e-6).then(|| {
+            format!(
+                "{what}: svetlá medzera prútov {:.0} mm < {:.0} mm (8.2(2))",
+                gap.max(0.0),
+                need
+            )
+        })
+    }
+
+    /// [`RebarNorm::row_gap`] of a beam's bottom and top bars as typed.
+    fn beam_gaps(&self, bars: &[Bar], width: f64, cover: f64, dg: f64) -> Vec<String> {
+        let phi_w = stirrup_phi(bars);
+        [(Role::Bottom, "dolná výstuž"), (Role::Top, "horná výstuž")]
+            .into_iter()
+            .filter_map(|(role, what)| {
+                self.row_gap(what, &phis_of(bars, &[role]), width, cover, phi_w, dg)
+            })
+            .collect()
+    }
+
     fn hook(&self, phi: f64) -> f64 {
         rebar::stirrup_hook(phi, self.link_bend, self.link_bend_min)
     }
+}
+
+/// The diameters of the bars with one of `roles`, one for each bar.
+fn phis_of(bars: &[Bar], roles: &[Role]) -> Vec<f64> {
+    bars.iter()
+        .filter(|b| roles.contains(&b.role))
+        .flat_map(|b| std::iter::repeat_n(b.phi, b.count))
+        .collect()
+}
+
+fn stirrup_phi(bars: &[Bar]) -> f64 {
+    bars.iter()
+        .filter(|b| b.role == Role::Stirrups)
+        .map(|b| b.phi)
+        .fold(0.0, f64::max)
+}
+
+/// The least mandrel by the bar's own sake, mm (tab. 8.1N).
+fn mandrel_min(phi: f64) -> f64 {
+    if phi <= 16.0 {
+        4.0 * phi
+    } else {
+        7.0 * phi
+    }
+}
+
+/// A 90° hook's outer height, mm, up to 10 mm: the bar, half the least
+/// mandrel and the straight 5φ after the bend (Figure 8.1 b).
+fn end_hook(phi: f64) -> f64 {
+    ((phi + mandrel_min(phi) / 2.0 + 5.0 * phi) / 10.0 - 1e-9).ceil() * 10.0
+}
+
+/// The mandrel of a ring beam's L corner bars, mm, up to 10 mm: they run
+/// on past the bend by a whole lap near the face, so the concrete inside
+/// the bend decides (8.1): Fbt·(1/ab + 1/(2φ))/fcd with the tie's force
+/// shared by the ring's bars and ab the cover to the bar and φ/2; fcd no
+/// higher than that of C55/67. None without corner bars.
+fn corner_mandrel(fck: f64, fcd: f64, f_tie: f64, bars: &[Bar], cover: f64) -> Option<(f64, f64)> {
+    let along: usize = bars
+        .iter()
+        .filter(|b| matches!(b.shape, Shape::Run { .. }))
+        .map(|b| b.count)
+        .sum();
+    let phi = bars
+        .iter()
+        .filter(|b| b.role == Role::Corner && b.count > 0)
+        .map(|b| b.phi)
+        .reduce(f64::max)?;
+    let ab = cover + stirrup_phi(bars) + phi / 2.0;
+    let fcd = fcd * (55.0 / fck).min(1.0);
+    let force = f_tie * 1000.0 / along.max(1) as f64;
+    let d = force * (1.0 / ab + 1.0 / (2.0 * phi)) / fcd;
+    Some((phi, (d.max(mandrel_min(phi)) / 10.0 - 1e-9).ceil() * 10.0))
 }
 
 /// A lintel's bar marks from its check: `length_m` its whole length,
@@ -98,7 +196,7 @@ pub fn lintel_bars(
     } else {
         0.0
     };
-    rebar::beam_bars(&BeamBars {
+    let mut out = rebar::beam_bars(&BeamBars {
         length_m,
         width: c.b * 1000.0,
         depth: h,
@@ -110,7 +208,23 @@ pub fn lintel_bars(
         hook: r.hook(c.stirrups.0),
         top_extend,
         zones: c.zones.clone(),
-    })
+    });
+    if c.bottom_hook {
+        for bar in out.iter_mut().filter(|b| b.role == Role::Bottom) {
+            if let Shape::Straight { length } = bar.shape {
+                bar.shape = Shape::Hooked {
+                    length,
+                    hook: end_hook(bar.phi),
+                };
+            }
+        }
+    }
+    out
+}
+
+/// The cover to a ring beam's stirrups, mm.
+fn ring_cover(n: &Norm, s: &Settings) -> f64 {
+    s.stirrup.max(n.cmin_dur).max(10.0) + n.dc_dev
 }
 
 /// A ring beam's bar marks: its tie bars run round it, lapped, and
@@ -118,7 +232,7 @@ pub fn lintel_bars(
 pub fn ring_bars(n: &Norm, r: &RebarNorm, ring: &RingCheck, s: &Settings) -> Vec<Bar> {
     let (bm, hm) = (ring.b * 1000.0, ring.h * 1000.0);
     let phi_w = s.stirrup;
-    let c_w = phi_w.max(n.cmin_dur).max(10.0) + n.dc_dev;
+    let c_w = ring_cover(n, s);
     let (count, phi) = ring.bars;
     let lap = r.lap(n, phi, hm <= GOOD_BOND_H);
     let half = count / 2;
@@ -159,6 +273,8 @@ pub struct ElementBars {
     /// A ring beam's laps by bar diameter (φ, lap mm), for its position
     /// run round in stock bars as a whole.
     pub laps: Vec<(f64, f64)>,
+    /// A ring beam's corner bars' φ and least mandrel, mm (8.3(3)).
+    pub mandrel: Option<(f64, f64)>,
     /// A rectangular column's bars on each face along b and along h
     /// (corners counted on both), for its section.
     pub along: Option<(usize, usize)>,
@@ -244,12 +360,18 @@ pub fn element_bars(
             creabim_core::masonry::lintel_in_ring(model, b),
         );
         out.push(own_or(e.id, &c.name, b.rebar.as_ref(), designed, |bars| {
-            shortfalls(
+            let mut short = shortfalls(
                 bars,
                 c.as_req.max(c.as_min),
                 0.0,
                 Some((c.stirrups.0, c.stirrups.1)),
-            )
+            );
+            short.extend(r.beam_gaps(bars, c.b * 1000.0, c.cnom, s.aggregate));
+            let bent = |b: &Bar| b.role != Role::Bottom || matches!(b.shape, Shape::Hooked { .. });
+            if c.bottom_hook && !bars.iter().all(bent) {
+                short.push("dolné prúty sa v uložení zakotvia len s hákmi (8.4.4)".into());
+            }
+            short
         }));
     }
     let ring_beams: Vec<(ElementId, &creabim_core::members::Beam)> = checks
@@ -294,15 +416,29 @@ pub fn element_bars(
         let mut one = own_or(e.id, &ring.name, b.rebar.as_ref(), designed, |bars| {
             // the tie: all its bars together
             let all = bars_area(bars, Role::Bottom) + bars_area(bars, Role::Top);
+            let mut short = vec![];
             if all + 1e-6 < ring.as_req {
-                vec![format!(
+                short.push(format!(
                     "výstuž venca As = {:.0} mm² < potrebná {:.0} mm² (9.10.2.2)",
                     all, ring.as_req
-                )]
-            } else {
-                vec![]
+                ));
             }
+            // half of its bars at the bottom, half at the top, the
+            // thicker ones the worse half
+            let mut phis = phis_of(bars, &[Role::Bottom, Role::Top]);
+            phis.sort_by(|a, b| b.total_cmp(a));
+            phis.truncate(phis.len().div_ceil(2));
+            short.extend(r.row_gap(
+                "výstuž venca",
+                &phis,
+                ring.b * 1000.0,
+                ring_cover(n, s),
+                stirrup_phi(bars),
+                s.aggregate,
+            ));
+            short
         });
+        one.mandrel = corner_mandrel(n.fck, n.fcd, ring.f_tie, &one.bars, ring_cover(n, s));
         one.laps = laps;
         out.push(one);
     }
@@ -320,6 +456,7 @@ pub fn frame_beam_bars(
     model: &Model,
     tables: &[ParamTable],
     beams: &[crate::rccolumn::FrameBeam],
+    s: &Settings,
 ) -> Vec<ElementBars> {
     let Ok(r) = RebarNorm::of(tables) else {
         return vec![];
@@ -368,7 +505,9 @@ pub fn frame_beam_bars(
         let need = |role: Role| bars_area(&designed, role);
         let (nb, nt) = (need(Role::Bottom), need(Role::Top));
         out.push(own_or(e.id, &fb.name, b.rebar.as_ref(), designed, |bars| {
-            shortfalls(bars, nb, nt, Some(c.stirrups))
+            let mut short = shortfalls(bars, nb, nt, Some(c.stirrups));
+            short.extend(r.beam_gaps(bars, bm, c.cnom, s.aggregate));
+            short
         }));
     }
     out
@@ -445,6 +584,28 @@ pub fn footing_under(model: &Model, c: &creabim_core::Column) -> Option<FootingU
 /// The table of the column's own detailing values.
 const T_COLUMN: &str = "stat_concrete_column";
 
+/// The links over the lap of a column's bars φ with its starters `lap` mm
+/// long, where the bars are thicker than `lap_phi` (9.5.3(4) ii): at the
+/// ends' spacing `s_end`; from φ 20 also so close that their legs `phw`
+/// along one face make one lapped bar's area (8.7.4.1(3)); on 4φ past
+/// the lap (8.7.4.2), in whole spaces.
+fn lap_zone(phi: f64, phw: f64, lap: f64, s_end: f64, lap_phi: f64) -> Option<rebar::Zone> {
+    if phi <= lap_phi {
+        return None;
+    }
+    let mut spacing = s_end;
+    if phi >= 20.0 - 1e-9 {
+        let by_area = lap * (phw / phi).powi(2);
+        spacing = spacing.min(((by_area / 25.0 + 1e-9).floor() * 25.0).max(25.0));
+    }
+    let length = ((lap + 4.0 * phi) / spacing - 1e-9).ceil() * spacing;
+    Some(rebar::Zone {
+        length,
+        spacing,
+        at: rebar::ZoneAt::Start,
+    })
+}
+
 /// The RC columns' bar marks from their checks ([`crate::rccolumn`]):
 /// the longitudinal bars from the foot up to the top less the cover to
 /// them, bent over into the beam at the top; starter bars (čakačky) from
@@ -470,6 +631,8 @@ pub fn column_bars(
     };
     let ground = v("ground_cover");
     let leg = v("bar_bend_leg");
+    let lap_phi = v("lap_phi");
+    let link_ratio = v("link_phi_ratio");
     if !miss.is_empty() {
         return Err(miss);
     }
@@ -512,8 +675,27 @@ pub fn column_bars(
             spacing: None,
             zones: vec![],
         }];
+        let end = |at: rebar::ZoneAt| rebar::Zone {
+            length: chk.end_zone * 1000.0,
+            spacing: s_end,
+            at,
+        };
+        let mut zones = if s_end < s_mid - 1e-6 {
+            vec![end(rebar::ZoneAt::Both)]
+        } else {
+            vec![]
+        };
         if let Some(f) = footing_under(model, c) {
             let lap = r.lap(n, phi, true);
+            // thicker bars: the links closer over the whole lap above the
+            // foot and one past it (9.5.3(4) ii, 8.7.4.2)
+            if let Some(z) = lap_zone(phi, phw, lap, s_end, lap_phi) {
+                let z = rebar::Zone {
+                    length: z.length.max(chk.end_zone * 1000.0),
+                    ..z
+                };
+                zones = vec![z, end(rebar::ZoneAt::End)];
+            }
             bars.push(Bar {
                 role: Role::Starters,
                 phi,
@@ -526,10 +708,6 @@ pub fn column_bars(
                 zones: vec![],
             });
         }
-        let zone = rebar::Zone {
-            length: chk.end_zone * 1000.0,
-            spacing: s_end,
-        };
         bars.extend(rebar::beam_bars(&BeamBars {
             length_m: height / 1000.0,
             width: b,
@@ -541,11 +719,7 @@ pub fn column_bars(
             stirrups: (phw, s_mid, 2),
             hook: r.hook(phw),
             top_extend: 0.0,
-            zones: if s_end < s_mid - 1e-6 {
-                vec![zone]
-            } else {
-                vec![]
-            },
+            zones,
         }));
         let mut one = own_or(e.id, &chk.name, c.rebar.as_ref(), bars, |bars| {
             // the upright bars were checked as typed (N–M, As,min)
@@ -557,6 +731,17 @@ pub fn column_bars(
                 .collect();
             if !bars.iter().any(|b| b.role == Role::Vertical) {
                 short.push("zvislá výstuž chýba".into());
+            }
+            // the links by the thickest of the upright bars
+            let most = phis_of(bars, &[Role::Vertical])
+                .into_iter()
+                .fold(0.0, f64::max);
+            let least = link_ratio * most;
+            if stirrup_phi(bars) + 1e-6 < least {
+                short.push(format!(
+                    "strmene Ø{:.0} < {least:.1} mm (štvrtina najhrubšieho prúta, 9.5.3(1))",
+                    stirrup_phi(bars)
+                ));
             }
             short.extend(shortfalls(bars, 0.0, 0.0, Some((phw, s_mid))));
             short
@@ -674,6 +859,7 @@ fn own_or(
             bars: r.bars.clone(),
             manual: true,
             laps: vec![],
+            mandrel: None,
             along: None,
         },
         None => ElementBars {
@@ -683,6 +869,7 @@ fn own_or(
             manual: false,
             short: vec![],
             laps: vec![],
+            mandrel: None,
             along: None,
         },
     }
@@ -706,6 +893,9 @@ pub fn shape_text(b: &Bar) -> String {
         } => format!("strmeň {width:.0} × {height:.0} mm, háčiky {hook:.0} mm"),
         Shape::Run { .. } => format!("priebežný, z tyčí {STOCK_M:.0} m"),
         Shape::Angle { a, b } => format!("L {a:.0} × {b:.0} mm"),
+        Shape::Hooked { length, hook } => {
+            format!("priamy {length:.0} mm, konce ohnuté hore o {hook:.0} mm")
+        }
     }
 }
 
@@ -722,7 +912,75 @@ mod tests {
             link_bend: 10.0,
             link_bend_min: 70.0,
             eta1_other: 0.7,
+            gap_k1: 1.5,
+            gap_k2: 5.0,
+            gap_min: 20.0,
         }
+    }
+
+    #[test]
+    fn bars_typed_too_close_are_named() {
+        // 250 − 2·(25 + 8) = 184: 6Ø12 leave (184 − 72)/5 = 22,4 ≥ 21 mm,
+        // 7Ø12 (184 − 84)/6 = 16,7
+        let r = rn();
+        let gap = |n: usize| r.row_gap("x", &vec![12.0; n], 250.0, 25.0, 8.0, 16.0);
+        assert!(gap(6).is_none());
+        assert!(gap(7).unwrap().contains("17 mm < 21 mm"));
+    }
+
+    #[test]
+    fn a_columns_lap_takes_closer_links() {
+        assert!(lap_zone(14.0, 8.0, 1000.0, 125.0, 14.0).is_none());
+        // 1160 + 64 = 1224 → 10 spaces of 125
+        let z = lap_zone(16.0, 8.0, 1160.0, 125.0, 14.0).unwrap();
+        assert_eq!((z.length, z.spacing), (1250.0, 125.0));
+        // φ 32: 2320·(8/32)² = 145 → 125
+        let z = lap_zone(32.0, 8.0, 2320.0, 175.0, 14.0).unwrap();
+        assert_eq!(z.spacing, 125.0);
+    }
+
+    /// C20/25 (fcd 13,33): 4Ø8 share 70 kN, ab = 25 + 8 + 4 = 37 mm:
+    /// 17 500·(1/37 + 1/16)/13,33 = 117,5 → 120 mm; without force 4φ.
+    #[test]
+    fn a_rings_corner_bars_bend_round_a_wider_mandrel() {
+        let bar = |role, shape, count| Bar {
+            role,
+            phi: 8.0,
+            shape,
+            count,
+            spacing: None,
+            zones: vec![],
+        };
+        let bars = [
+            bar(
+                Role::Bottom,
+                Shape::Run {
+                    metres: 40.0,
+                    lap: 580.0,
+                },
+                4,
+            ),
+            bar(Role::Corner, Shape::Angle { a: 600.0, b: 600.0 }, 16),
+            bar(
+                Role::Stirrups,
+                Shape::Stirrup {
+                    width: 200.0,
+                    height: 200.0,
+                    hook: 100.0,
+                },
+                100,
+            ),
+        ];
+        let d = |force| corner_mandrel(20.0, 20.0 / 1.5, force, &bars, 25.0);
+        assert_eq!(d(70.0), Some((8.0, 120.0)));
+        assert_eq!(d(0.0), Some((8.0, 40.0)));
+        assert_eq!(corner_mandrel(20.0, 13.3, 70.0, &bars[..1], 25.0), None);
+    }
+
+    #[test]
+    fn hooks_stand_up_by_bend_and_tail() {
+        // Ø12: 12 + 24 + 60 = 96; Ø20: 20 + 70 + 100
+        assert_eq!((end_hook(12.0), end_hook(20.0)), (100.0, 190.0));
     }
 
     #[test]

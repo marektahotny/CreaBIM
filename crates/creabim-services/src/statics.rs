@@ -4471,7 +4471,8 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
             (
                 "Obvodové viazanie (9.10.2.2)".into(),
                 format!(
-                    "Ftie,per = li·q1 ≤ Q2 = {} kN; As,req = Ftie/fyk = {} mm² ≤ {} mm²",
+                    "li = {} m; Ftie,per = max(li·q1; Q2) = {} kN (najväčšia po obvode); As,req = Ftie/fyk = {} mm² ≤ {} mm²",
+                    f2(r.li),
                     f2(r.f_tie),
                     format!("{:.1}", r.as_req).replace('.', ","),
                     format!("{:.1}", r.as_prov).replace('.', ",")
