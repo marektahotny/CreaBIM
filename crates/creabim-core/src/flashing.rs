@@ -1394,9 +1394,30 @@ pub fn sill_thickness(depth_mm: f64) -> f64 {
     }
 }
 
-/// The rows of the table, numbered K-1, K-2… in their order (downpipes,
-/// then gutters, as George's table has them) unless marked by hand.
+/// The table's mark of the outer sill the plans number K/`number`.
+pub fn sill_mark(number: usize) -> String {
+    format!("{}-{number}", crate::joinery::SILL_LETTER)
+}
+
+/// Is a mark typed by hand one an outer sill already has? The plans fix
+/// the sills' numbers, so the item typed so is numbered after them.
+pub fn is_sill_mark(model: &Model, mark: &str) -> bool {
+    is_mark_of(&crate::joinery::outer_sills(model), mark)
+}
+
+fn is_mark_of(sills: &[crate::joinery::OuterSill], mark: &str) -> bool {
+    let mark = mark.trim().replace('/', "-");
+    sills
+        .iter()
+        .any(|s| sill_mark(s.number).eq_ignore_ascii_case(&mark))
+}
+
+/// The rows of the table: the outer sills first, K-1, K-2… as the plans
+/// number them (K/1, K/2…), then the other items numbered on after them in
+/// their order (downpipes, then gutters, as George's table has them)
+/// unless marked by hand.
 pub fn rows(model: &Model) -> Vec<Row> {
+    let sills = crate::joinery::outer_sills(model);
     let mut rows: Vec<Row> = vec![];
     let mut strips: Vec<(ElementId, f64, f64)> = vec![];
     for e in model.iter() {
@@ -1453,7 +1474,11 @@ pub fn rows(model: &Model) -> Vec<Row> {
             FlashingItem::Outlet(_) => (RowKind::Outlet, 0.0, vec![]),
         };
         let description = f.description();
-        let mark = f.mark.clone().unwrap_or_default();
+        let mark = f
+            .mark
+            .clone()
+            .filter(|m| !is_mark_of(&sills, m))
+            .unwrap_or_default();
         match rows.iter_mut().find(|r| {
             r.kind == kind
                 && r.description == description
@@ -1515,39 +1540,31 @@ pub fn rows(model: &Model) -> Vec<Row> {
             }),
         }
     }
-    // the windows' outer sills, alike ones one row
-    for s in crate::joinery::outer_sills(model) {
-        let developed = (s.depth * 1000.0 + SILL_EDGES).round();
+    // the windows' outer sills: a row for each one the plans number, under
+    // the number they write there, K/1 as K-1 (George 2026-12-23)
+    for s in &sills {
         let n = s.windows.len();
         let clips = n * ((s.length / 0.5).ceil() as usize + 1);
-        let description = format!(
-            "Vonkajší parapet {SILL_SHEET} hr. {} mm, hĺbka {} mm",
-            num(sill_thickness(s.depth * 1000.0)),
-            num(s.depth * 1000.0)
-        );
-        match rows
-            .iter_mut()
-            .find(|r| r.kind == RowKind::Sill && (r.developed_mm - developed).abs() < 1e-6)
-        {
-            Some(r) => {
-                r.length += s.length * n as f64;
-                for x in r.extras.iter_mut() {
-                    x.1 += if x.0 == "Príponka" { clips } else { 2 * n };
-                }
-                r.members.extend(s.windows.iter().copied());
-            }
-            None => rows.push(Row {
-                mark: String::new(),
-                kind: RowKind::Sill,
-                description,
-                developed_mm: developed,
-                length: s.length * n as f64,
-                extras: vec![("Bočná krytka".into(), 2 * n), ("Príponka".into(), clips)],
-                pieces: None,
-                note: String::new(),
-                members: s.windows.clone(),
-            }),
-        }
+        rows.push(Row {
+            mark: sill_mark(s.number),
+            kind: RowKind::Sill,
+            description: format!(
+                "Vonkajší parapet {SILL_SHEET} hr. {} mm, hĺbka {} mm, dĺžka {} mm",
+                num(sill_thickness(s.depth * 1000.0)),
+                num(s.depth * 1000.0),
+                num(s.length * 1000.0)
+            ),
+            developed_mm: (s.depth * 1000.0 + SILL_EDGES).round(),
+            length: s.length * n as f64,
+            extras: vec![
+                ("Parapet".into(), n),
+                ("Bočná krytka".into(), 2 * n),
+                ("Príponka".into(), clips),
+            ],
+            pieces: None,
+            note: String::new(),
+            members: s.windows.clone(),
+        });
     }
     // the dormers' flashings, from their shape: each kind one row
     let sheet = format!("{GALVANISED} hr. 0,6 mm {PAINTED}");
@@ -1615,7 +1632,7 @@ pub fn rows(model: &Model) -> Vec<Row> {
         }
     }
     rows.sort_by_key(|r| r.kind);
-    let mut k = 0;
+    let mut k = sills.len();
     for r in rows.iter_mut() {
         if r.mark.is_empty() {
             k += 1;
@@ -1914,6 +1931,63 @@ mod tests {
         assert_eq!(rows[0].developed_mm, 333.0);
         let fig = roof_figures(&m);
         assert!((fig.ridge - 11.0).abs() < 1e-6, "{fig:?}");
+    }
+
+    /// The plans' K/1, K/2… are the table's K-1, K-2…, one row each, and
+    /// the other items are numbered on after them (George 2026-12-23).
+    #[test]
+    fn the_sills_keep_the_plans_numbers_and_the_rest_follow() {
+        let mut m = crate::sample::sample_house();
+        let sills = crate::joinery::outer_sills(&m);
+        assert!(!sills.is_empty());
+        let level = m
+            .iter()
+            .find(|e| matches!(e.kind, ElementKind::Level(_)))
+            .unwrap()
+            .id;
+        let gutter = |y: f64, size: f64, mark: Option<&str>| {
+            let mut f =
+                Flashing::gutter(level, None, vec![DVec2::new(0.0, y), DVec2::new(10.0, y)]);
+            if let FlashingItem::Gutter(g) = &mut f.item {
+                g.size_mm = size;
+            }
+            f.mark = mark.map(str::to_string);
+            Element::new("Gutter", ElementKind::Flashing(f))
+        };
+        // one numbered by itself, one typed as a sill is, one typed free
+        let (auto, clash, free) = (
+            gutter(-1.0, 140.0, None),
+            gutter(-2.0, 110.0, Some("K/1")),
+            gutter(-3.0, 200.0, Some("K-90")),
+        );
+        let ids = [auto.id, clash.id, free.id];
+        Transaction::new("g")
+            .insert(auto)
+            .insert(clash)
+            .insert(free)
+            .apply(&mut m)
+            .unwrap();
+        let rows = rows(&m);
+        for (s, r) in sills.iter().zip(&rows) {
+            assert_eq!(r.kind, RowKind::Sill);
+            assert_eq!(r.mark, format!("K-{}", s.number));
+            assert_eq!(r.members, s.windows);
+            for w in &s.windows {
+                let of = crate::joinery::outer_sill_of(&m, *w).unwrap();
+                assert_eq!(mark_of(&m, *w), Some(sill_mark(of.number)));
+            }
+        }
+        let n = sills.len();
+        let mut next = [mark_of(&m, ids[0]).unwrap(), mark_of(&m, ids[1]).unwrap()];
+        next.sort();
+        let mut want = [format!("K-{}", n + 1), format!("K-{}", n + 2)];
+        want.sort();
+        assert_eq!(next, want);
+        assert_eq!(mark_of(&m, ids[2]).as_deref(), Some("K-90"));
+        // no mark twice in the table
+        let marks: std::collections::HashSet<_> = rows.iter().map(|r| &r.mark).collect();
+        assert_eq!(marks.len(), rows.len());
+        assert!(is_sill_mark(&m, "K/1") && !is_sill_mark(&m, "K-90"));
     }
 
     #[test]

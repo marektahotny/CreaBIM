@@ -1777,8 +1777,8 @@ pub fn drawing(view: ElementId, title: &str, model: &Model, kind: OpeningKind) -
             }
             for s in &sills {
                 y -= LINE + 1.0;
-                // the sheet unfolded: the depth with its upstand and drip
-                let girth = s.depth + 0.07;
+                // the sheet unfolded, as the table of sheet-metal items has it
+                let girth = s.depth + creabim_core::flashing::SILL_EDGES / 1000.0;
                 let row = [
                     format!("{}/{}", creabim_core::joinery::SILL_LETTER, s.number),
                     num(model, s.length),
