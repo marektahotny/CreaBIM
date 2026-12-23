@@ -1975,7 +1975,7 @@ mod tests {
             ..Default::default()
         };
         let td = statics::take_down(&m, &ss, &tables);
-        let set = statics::results(&td, &tables, &ss).with_settings(&ss);
+        let set = statics::results(&m, &td, &tables, &ss).with_settings(&ss);
         creabim_core::results::write(&m, set, "2026-12-07")
             .apply(&mut m)
             .unwrap();

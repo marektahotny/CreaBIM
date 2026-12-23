@@ -349,6 +349,8 @@ pub struct Frame {
     pub pitch: f64,
     /// The wind cases' names (by [`wind::CASES`]), empty without wind.
     pub wind_names: Vec<String>,
+    /// Assessed as an existing structure ([`statics::Assessment`]).
+    pub existing: bool,
 }
 
 /// One row of the load table (the sample's "Zaťaženie strechy").
@@ -1325,6 +1327,16 @@ fn combos(
                         }
                         push(a);
                         push(b);
+                    } else {
+                        // never less combinations without a word
+                        let w = format!(
+                            "ξ a ψ0 pre rovnice 6.10a a 6.10b ({}, {})",
+                            source(tables, T_COMBINATION),
+                            source(tables, T_PSI)
+                        );
+                        if !waits.contains(&w) {
+                            waits.push(w);
+                        }
                     }
                 } else {
                     let mut f = g(gs);
@@ -2014,7 +2026,7 @@ fn deflection(
 
 /// Frames alike: same members' kinds, sections, lengths and loads.
 fn signature(f: &Frame) -> String {
-    let mut s = format!("{:.2}|", f.width);
+    let mut s = format!("{:.2}|{}|", f.width, f.existing);
     for m in &f.members {
         s += &format!(
             "{:?}{}{:.2}{:.2};",
@@ -2025,6 +2037,18 @@ fn signature(f: &Frame) -> String {
         );
     }
     s
+}
+
+/// Does the whole frame stand now: its members and the timber they rest on
+/// (a hanger on a new trimmer takes the frame's reaction)?
+fn stands(model: &Model, f: &Frame, by: &statics::Assessment) -> bool {
+    let timber = |id: &ElementId| model.get(*id).and_then(framing::of).is_some();
+    by.all_existing(
+        f.members
+            .iter()
+            .flat_map(|m| m.ids.iter().copied())
+            .chain(f.supports.iter().filter_map(|s| s.by).filter(timber)),
+    )
 }
 
 /// The highest utilisation of a frame's members.
@@ -2123,6 +2147,7 @@ pub fn check(
             .then(a.1.total_cmp(&b.1))
     });
     let mut used = vec![false; all.len()];
+    let by = statics::Assessment::new(model, tables, ss);
     // the wind on each roof (STN EN 1991-1-4 + NA): qp(ze), the zones
     let mut winds: Vec<(ElementId, Result<RoofWind, String>)> = vec![];
     for e in model.iter() {
@@ -2443,9 +2468,11 @@ pub fn check(
             f.notes
                 .push("Rám je pohyblivý (mechanizmus): skontroluj kĺby a podpery.".into());
         }
+        f.existing = stands(model, &f, &by);
+        let own = by.pick(f.existing);
         let (cs, waits) = combos(
             &sols,
-            tables,
+            own,
             ss.service_class,
             cx.drift.is_some(),
             snow_key,
@@ -2460,7 +2487,7 @@ pub fn check(
         // the roof's point load Qk on its own (6.3.4.2(3)P)
         if let Some(qk) = statics::roof_h_point(tables, pitch).filter(|q| *q > 0.0) {
             let places = point_places(&f, qk);
-            let more = point_combos(&f.fe, &sols, &places, tables, ss.service_class);
+            let more = point_combos(&f.fe, &sols, &places, own, ss.service_class);
             f.combos.extend(more);
         }
         frames.push(f);
@@ -2492,6 +2519,8 @@ pub fn check(
     }
     // the purlins on their posts, loaded by the rafters
     let mut purlin_frames = purlins(
+        model,
+        &by,
         &all,
         &each,
         &mut used,
@@ -2512,6 +2541,9 @@ pub fn check(
         }
         np += 1;
         f.name = format!("Väznica P{np} – {}", f.name);
+    }
+    for f in kept.iter_mut().chain(purlin_frames.iter_mut()) {
+        f.notes.extend(by.note(f.existing));
     }
     for f in kept.iter().chain(purlin_frames.iter()) {
         out.reactions.extend(reactions_of(f));
@@ -2624,6 +2656,8 @@ pub fn check(
 /// posts under it, with the knee braces in its plane.
 #[allow(clippy::too_many_arguments)]
 fn purlins(
+    model: &Model,
+    by: &statics::Assessment,
     all: &[Drawn],
     cross: &[Frame],
     used: &mut [bool],
@@ -2886,8 +2920,13 @@ fn purlins(
             .map(|c| c.wind_names.clone())
             .unwrap_or_default();
         let drift = sols[3].is_some();
-        let (cs, _) = combos(&sols, tables, ss.service_class, drift, snow_key, acc);
+        f.existing = stands(model, &f, by);
+        let own = by.pick(f.existing);
+        let (cs, waits) = combos(&sols, own, ss.service_class, drift, snow_key, acc);
         f.combos = cs;
+        // an existing purlin under new rafters: its own missing ξ
+        let missing = waits.into_iter().filter(|w| w.starts_with('ξ'));
+        f.notes.extend(missing.map(|w| format!("Chýba {w}")));
         // the roof's point load Qk on a rafter right over the purlin
         // gives it whole: at each rafter on its own (6.3.4.2(3)P)
         let pitch = cross.iter().map(|c| c.pitch).fold(0.0, f64::max);
@@ -2915,7 +2954,7 @@ fn purlins(
                     ))
                 })
                 .collect();
-            let more = point_combos(&f.fe, &sols, &places, tables, ss.service_class);
+            let more = point_combos(&f.fe, &sols, &places, own, ss.service_class);
             f.combos.extend(more);
         }
         f.alike = 1;
@@ -2937,6 +2976,8 @@ pub fn proposals(
     tables: &[ParamTable],
     rc: &RoofCheck,
 ) -> Vec<Proposal> {
+    // a member put in place of one that fails is a new one
+    let ss = &ss.for_new();
     let mut marks: Vec<&str> = vec![];
     for c in &rc.checks {
         if c.util.is_some_and(|u| u > 1.0 + 1e-9) && !marks.contains(&c.mark.as_str()) {
@@ -3274,6 +3315,74 @@ mod sample {
                 smaller.name
             );
         }
+    }
+
+    /// An existing roof goes by (6.10a) and (6.10b); in a renovation the
+    /// frame with a new rafter stays by (6.10) and is listed on its own.
+    #[test]
+    fn a_frame_with_a_new_member_counts_as_new() {
+        use creabim_core::reno::Reno;
+        let Some(tables) = tables() else {
+            eprintln!("CREABIM_ROOF_TSV not set: skipped");
+            return;
+        };
+        let m = sample_roof(3, 0.9);
+        let s = Settings {
+            roof_g: Some(0.70),
+            snow: Some(1.05),
+            ceiling: 0.40,
+            ..Default::default()
+        };
+        let old = statics::Settings {
+            existing: true,
+            ..Default::default()
+        };
+        let top = |r: &RoofCheck| {
+            let it = r.checks.iter().filter(|c| c.role == "krokva");
+            it.filter_map(|c| c.util).fold(0.0, f64::max)
+        };
+        let r = check(&m, &old.for_new(), &s, &tables);
+        let e = check(&m, &old, &s, &tables);
+        assert!(r.frames.iter().all(|f| !f.existing));
+        assert!(e.frames.iter().all(|f| f.existing));
+        assert!(top(&e) < top(&r), "{} {}", top(&e), top(&r));
+        // ξ·γG = 0,85 · 1,35 with the snow leading
+        assert!(e.frames[0]
+            .combos
+            .iter()
+            .any(|c| (c.factors[0] - 1.1475).abs() < 1e-9));
+        // all stands but one rafter
+        let ids: Vec<ElementId> = m
+            .iter()
+            .filter(|e| framing::of(e).is_some())
+            .map(|e| e.id)
+            .collect();
+        let new = m
+            .iter()
+            .find(|e| framing::of(e).is_some_and(|f| f.role == Role::Rafter))
+            .unwrap()
+            .id;
+        let marked: Vec<creabim_core::Element> = ids
+            .iter()
+            .map(|id| {
+                let mut x = m.get(*id).unwrap().clone();
+                x.reno = Some(if *id == new {
+                    Reno::New
+                } else {
+                    Reno::Existing
+                });
+                x
+            })
+            .collect();
+        let m = resize::with(&m, &marked).unwrap();
+        let x = check(&m, &old, &s, &tables);
+        let cross: Vec<&Frame> = x.frames.iter().filter(|f| f.cross).collect();
+        assert!(cross.iter().any(|f| f.existing) && cross.iter().any(|f| !f.existing));
+        for f in cross {
+            let has = f.members.iter().any(|m| m.ids.contains(&new));
+            assert_eq!(f.existing, !has, "{}", f.name);
+        }
+        assert!((top(&x) - top(&r)).abs() < 1e-9);
     }
 
     #[test]

@@ -825,6 +825,7 @@ pub fn check(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settings) 
             None
         }
     };
+    let by = statics::Assessment::new(model, tables, s);
     let cat = s.default_use.split('_').next().unwrap_or("A").to_string();
     let snow = statics::snow_psi_key(td.altitude);
     let survey_rd = s.ground_rd.filter(|r| *r > 0.0);
@@ -1008,7 +1009,8 @@ pub fn check(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settings) 
                 vk.s.map_or("—".into(), f2)
             ),
         ));
-        let vd = vk.design(tables, &cat, snow);
+        let own = by.tables(f.id);
+        let vd = vk.design(own, &cat, snow);
         // exceptional snow, against the bearing of the persistent
         // situation (on the safe side)
         let va = td.accidental().zip(f.acc).and_then(|((a, _), l)| {
@@ -1039,11 +1041,11 @@ pub fn check(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settings) 
                         ),
                     ));
                 }
-                let by = match va {
-                    Some((_, x)) if x >= v - 1e-9 => "Vd (STN EN 1990, 6.4.3.3)",
-                    _ => "Vd (STN EN 1990, 6.10)",
+                let how = match va {
+                    Some((_, x)) if x >= v - 1e-9 => "Vd (STN EN 1990, 6.4.3.3)".to_string(),
+                    _ => format!("Vd (STN EN 1990, {})", statics::equation(own)),
                 };
-                lines.push((by.into(), format!("{} {unit}", f2(v))));
+                lines.push((how, format!("{} {unit}", f2(v))));
                 lines.push(("σd = Vd / A (3)".into(), format!("{} kPa", f2(sd))));
             }
             _ => lines.push(("Vd".into(), "doplní sa z normy (γ, ψ – STN EN 1990)".into())),
@@ -1445,6 +1447,8 @@ pub fn proposals(
     s: &Settings,
     fc: &Check,
 ) -> Vec<crate::resize::Proposal> {
+    // a footing enlarged is a new one
+    let s = &s.for_new();
     use crate::resize::{self, Proposal};
     const STEP: f64 = 0.05;
     const MORE: f64 = 3.0;

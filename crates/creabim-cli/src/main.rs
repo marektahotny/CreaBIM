@@ -738,6 +738,7 @@ fn main() -> ExitCode {
                     ("terrain", v) => ss.terrain = v.into(),
                     ("snow", v) => ss.snow_zone = v.into(),
                     ("region", v) => ss.snow_region = v.into(),
+                    ("existing", v) => ss.existing = v == "1",
                     ("alt", v) => ss.altitude = v.replace(',', ".").parse().ok(),
                     _ => {}
                 }
@@ -1271,6 +1272,10 @@ fn statics_text(m: &Model) -> String {
     if let Ok(r) = std::env::var("CREABIM_SNOW_REGION") {
         s.snow_region = r;
     }
+    // and an existing structure assessed (`CREABIM_EXISTING=1`)
+    if let Ok(v) = std::env::var("CREABIM_EXISTING") {
+        s.existing = v == "1";
+    }
     let t = creabim_geom::statics::tables(m);
     let td = statics::take_down(m, &s, &t);
     let o = |v: Option<f64>| v.map_or("—".to_string(), |x| format!("{x:.2}"));
@@ -1675,6 +1680,7 @@ fn steel_frame(m: &creabim_core::Model, out: &str, rest: &[&str]) -> Result<(), 
             ("terrain", v) => ss.terrain = v.into(),
             ("snow", v) => ss.snow_zone = v.into(),
             ("region", v) => ss.snow_region = v.into(),
+            ("existing", v) => ss.existing = v == "1",
             ("alt", v) => ss.altitude = num(v),
             ("g", v) => s.roof_g = num(v),
             ("s", v) => s.snow = num(v),

@@ -1697,6 +1697,7 @@ pub fn check_all(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settin
             }
         }
     };
+    let by = statics::Assessment::new(model, tables, s);
     let mut lintels = vec![];
     for l in &td.lintels {
         let Some(e) = model.get(l.id) else { continue };
@@ -1709,10 +1710,20 @@ pub fn check_all(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settin
         let acc = td
             .accidental()
             .and_then(|(a, t)| Some((a, t.lintels.iter().find(|x| x.id == l.id)?)));
-        let mut c = check_lintel(&norm, tables, s, l, acc, b.width, b.depth, cast.bearing);
+        let mut c = check_lintel(
+            &norm,
+            by.tables(l.id),
+            s,
+            l,
+            acc,
+            b.width,
+            b.depth,
+            cast.bearing,
+        );
         // a section that fails: the depth that holds (George 2026-12-09:
         // "treba posúdiť aj rozmery prekladov")
         if let Ok(c) = &mut c {
+            c.notes.extend(by.note(by.existing(l.id)));
             c.notes
                 .extend(exposure_note(tables, &s.concrete, &s.concrete_exposure));
             if !c.ok() {

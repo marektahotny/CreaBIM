@@ -387,6 +387,8 @@ pub struct SteelFrame {
     pub sources: Vec<String>,
     /// Why the frame could not be solved.
     pub error: Option<String>,
+    /// The equation of the ultimate combinations ("6.10", "6.10a/b").
+    pub equation: String,
 }
 
 impl SteelFrame {
@@ -2023,6 +2025,16 @@ fn combos(
                         }
                         push(a, true);
                         push(b, true);
+                    } else {
+                        // never less combinations without a word
+                        let w = format!(
+                            "ξ a ψ0 pre rovnice 6.10a a 6.10b ({}, {})",
+                            crate::roofcheck::source(tables, T_COMBINATION),
+                            crate::roofcheck::source(tables, T_PSI)
+                        );
+                        if !waits.contains(&w) {
+                            waits.push(w);
+                        }
                     }
                 } else {
                     let mut f = g(gs);
@@ -2335,6 +2347,11 @@ fn calc_pass(
         );
         return out;
     }
+    // one frame, one equation: an existing one when all of it stands now
+    let by = statics::Assessment::new(model, tables, ss);
+    let existing = by.all_existing(out.bars.iter().map(|b| b.id));
+    out.notes.extend(by.note(existing));
+    out.equation = statics::equation(by.pick(existing)).into();
     for id in [
         T_STEEL,
         T_COMBINATION,
@@ -2456,7 +2473,7 @@ fn calc_pass(
         out.notes
             .push(crate::roofcheck::accidental_note(tables, a, false));
     }
-    let (list, waits) = combos(&out, tables, altitude, hall, acc.as_ref());
+    let (list, waits) = combos(&out, by.pick(existing), altitude, hall, acc.as_ref());
     out.waits.extend(waits);
     // each case alone (characteristic reactions)
     let mut per_case: Vec<Option<Solution>> = vec![];
@@ -4587,6 +4604,33 @@ mod tests {
             .combos
             .iter()
             .any(|c| !c.accidental && c.factors[sn] == 1.5));
+        // an existing frame: G by ξ·γG with the snow leading, G by γG with
+        // the snow by ψ0; without ξ nothing is made up
+        let gi = r.cases.iter().position(|c| c.kind == Kind::Permanent);
+        let gi = gi.unwrap_or(0);
+        let mut t2 = t.clone();
+        t2[1]
+            .rows
+            .push(vec!["xi".into(), "0,8".into(), String::new()]);
+        let old = statics::Settings {
+            existing: true,
+            ..ss.clone()
+        };
+        let e = calc(&m, &old, &s, &t2);
+        assert_eq!(
+            (r.equation.as_str(), e.equation.as_str()),
+            ("6.10", "6.10a/b")
+        );
+        let has = |g: f64, q: f64| {
+            e.combos.iter().any(|c| {
+                !c.accidental
+                    && (c.factors[gi] - g).abs() < 1e-9
+                    && (c.factors[sn] - q).abs() < 1e-9
+            })
+        };
+        assert!(has(1.35, 0.75) && has(1.08, 1.5) && !has(1.35, 1.5));
+        let e = calc(&m, &old, &s, &t);
+        assert!(e.waits.iter().any(|w| w.contains('ξ')), "{:?}", e.waits);
         // the map without a value: no accidental combination
         ss.snow_region = statics::NO_REGION.into();
         s.light_hall = true;

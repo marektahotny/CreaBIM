@@ -299,6 +299,7 @@ pub fn check(
     tables: &[ParamTable],
     take: &TakeDown,
 ) -> Vec<Row> {
+    let by = statics::Assessment::new(model, tables, ss);
     let names: std::collections::HashMap<ElementId, String> =
         take.beams.iter().map(|b| (b.id, b.name.clone())).collect();
     let mut rows: Vec<Row> = take
@@ -311,16 +312,18 @@ pub fn check(
                 .is_some_and(|f| f.role == framing::Role::Joist)
         })
         .map(|b| {
-            one(
+            let mut row = one(
                 model,
                 ss,
-                tables,
+                by.tables(b.id),
                 take,
                 b,
                 &names,
                 floor_width(model, take, b),
                 None,
-            )
+            );
+            row.notes.extend(by.note(by.existing(b.id)));
+            row
         })
         .collect();
     // the worst first: those waiting, then by utilisation (stable: the
@@ -924,6 +927,8 @@ pub fn proposals(
     take: &TakeDown,
     rows: &[Row],
 ) -> Vec<Proposal> {
+    // a member put in place of one that fails is a new one
+    let ss = &ss.for_new();
     let names: std::collections::HashMap<ElementId, String> =
         take.beams.iter().map(|b| (b.id, b.name.clone())).collect();
     let mut out = vec![];
@@ -1595,6 +1600,49 @@ mod tests {
                 "{r:?}"
             );
         }
+    }
+
+    /// An existing floor is checked by (6.10a) and (6.10b), the worse of
+    /// the two; in a renovation only what stands now, the new joists as
+    /// before; a proposed size always as a new member.
+    #[test]
+    fn an_existing_floor_goes_by_6_10a_and_b() {
+        use creabim_core::reno::Reno;
+        let (m, hid, js) = statics::tests::timber_floor();
+        let t = tables();
+        let new = statics::Settings::default();
+        let old = statics::Settings {
+            existing: true,
+            ..Default::default()
+        };
+        let td = statics::take_down(&m, &new, &t);
+        let row = |m: &Model, s: &statics::Settings, id: ElementId| {
+            check(m, s, &t, &td)
+                .into_iter()
+                .find(|r| r.id == id)
+                .unwrap()
+        };
+        // a joist: one spread load, so Md by hand
+        let j = js[1];
+        let b = td.beams.iter().find(|b| b.id == j).unwrap();
+        let (g, q) = (b.spread.g, b.spread.q.unwrap());
+        let k = |r: &Row| r.span * r.span / 8.0;
+        let n = row(&m, &new, j);
+        assert!((n.md - (1.35 * g + 1.5 * q) * k(&n)).abs() < 1e-6, "{n:?}");
+        let o = row(&m, &old, j);
+        let a = 1.35 * g + 1.5 * 0.7 * q;
+        let b = 0.85 * 1.35 * g + 1.5 * q;
+        assert!((o.md - a.max(b) * k(&o)).abs() < 1e-6, "{o:?}");
+        assert!(o.md < n.md);
+        assert!(o.notes.iter().any(|x| x.contains("(6.10a) a (6.10b)")));
+        assert!(!n.notes.iter().any(|x| x.contains("6.10a")));
+        // a renovation: the header stands, the joists are new
+        let mut e = m.get(hid).unwrap().clone();
+        e.reno = Some(Reno::Existing);
+        let m = resize::with(&m, &[e]).unwrap();
+        assert_eq!(row(&m, &old, j).md, n.md);
+        assert!(row(&m, &old, hid).md < row(&m, &new, hid).md);
+        assert_eq!(row(&m, &new, hid).md, row(&m, &old.for_new(), hid).md);
     }
 
     /// A header too small for the test floor gets the smallest passing

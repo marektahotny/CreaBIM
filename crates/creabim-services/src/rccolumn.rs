@@ -1749,20 +1749,37 @@ fn pass(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settings, p: &P
     };
     let cat = s.default_use.split('_').next().unwrap_or("A").to_string();
     let snow = crate::statics::snow_psi_key(td.altitude);
-    let Some((sets, qp)) = combos(tables, &cat, td.altitude) else {
+    // each member by its own equation: a new one's, an existing one's
+    let by = statics::Assessment::new(model, tables, s);
+    type Sets = (Vec<[f64; 3]>, Option<Vec<[f64; 4]>>);
+    let sets_of = |existing: bool| -> Option<(Sets, [f64; 3])> {
+        let t = by.pick(existing);
+        let (sets, qp) = combos(t, &cat, td.altitude)?;
+        let both = match p.accidental {
+            None => {
+                let wind = wind_combos(t, &sets, &cat, snow);
+                (sets, wind)
+            }
+            Some(a) => {
+                let x = a.sets()[0];
+                (
+                    vec![[x[0], x[1], x[2]]],
+                    Some(a.sets().into_iter().filter(|x| x[3] > 0.0).collect()),
+                )
+            }
+        };
+        Some((both, qp))
+    };
+    let (Some((new_sets, qp)), Some((old_sets, _))) = (sets_of(false), sets_of(true)) else {
         out.missing
             .push("γ, ψ (STN EN 1990) chýbajú v tabuľkách".into());
         return out;
     };
-    let wind_sets = match p.accidental {
-        None => wind_combos(tables, &sets, &cat, snow),
-        Some(a) => Some(a.sets().into_iter().filter(|x| x[3] > 0.0).collect()),
-    };
-    let sets = match p.accidental {
-        None => sets,
-        Some(a) => {
-            let x = a.sets()[0];
-            vec![[x[0], x[1], x[2]]]
+    let sets_for = |id: ElementId| {
+        if by.existing(id) {
+            &old_sets
+        } else {
+            &new_sets
         }
     };
     // the RC columns
@@ -1863,7 +1880,7 @@ fn pass(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settings, p: &P
                     break;
                 }
                 let (mut mp, mut mn, mut vmax): (f64, f64, f64) = (0.0, 0.0, 0.0);
-                for set in &sets {
+                for set in &sets_for(bm.id).0 {
                     for &m in &members {
                         let l = built.frame.length(&built.frame.members[m]);
                         for i in 0..=20 {
@@ -1901,6 +1918,7 @@ fn pass(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settings, p: &P
                             &s.concrete,
                             &s.col_exposure_out,
                         ));
+                        c.notes.extend(by.note(by.existing(bm.id)));
                         c
                     })
                     .map_err(|m| m.join(", ")),
@@ -1968,11 +1986,12 @@ fn pass(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settings, p: &P
         let head = built.col_head[c].unwrap_or(col.top);
         let l = (head - col.bottom).max(0.1);
         let braced = built.braced[c];
-        let wind = match &wind_sets {
+        let (sets, wind_sets) = sets_for(col.id);
+        let wind = match wind_sets {
             None => Err("chýba ψ0 vetra alebo γG,inf (STN EN 1990)".to_string()),
             Some(_) => column_wind(model, tables, s, col, l, braced, ze.clone()),
         };
-        let (wind, all) = match (wind, &wind_sets) {
+        let (wind, all) = match (wind, wind_sets) {
             (Ok(Some(w)), Some(ws)) => {
                 let on = w.m.iter().any(|m| *m > 0.0);
                 let mut all: Vec<[f64; 4]> = sets.iter().map(|x| [x[0], x[1], x[2], 0.0]).collect();
@@ -1997,9 +2016,12 @@ fn pass(model: &Model, td: &TakeDown, tables: &[ParamTable], s: &Settings, p: &P
                 )
             }
         };
-        let res = check_column(
+        let mut res = check_column(
             tables, s, &cn, col, l, braced, in_frame, &unit, &all, qp, &wind,
         );
+        if let Ok(c) = &mut res {
+            c.notes.extend(by.note(by.existing(col.id)));
+        }
         out.columns.push((col.id, res));
     }
     out
@@ -2018,6 +2040,8 @@ pub fn proposals(
     s: &Settings,
     cc: &Columns,
 ) -> Vec<crate::resize::Proposal> {
+    // a column put in place of one that fails is a new one
+    let s = &s.for_new();
     use crate::resize::{self, Proposal};
     const STEP: f64 = 0.05;
     const STEPS: usize = 10;
