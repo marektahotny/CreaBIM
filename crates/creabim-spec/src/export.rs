@@ -1155,6 +1155,7 @@ fn view(e: &Element, id: &str, v: &core::View, ids: &Ids) -> f::View {
                 core::ScheduleCategory::VentilationHrv => f::ScheduleCategory::VentilationHrv,
                 core::ScheduleCategory::HeaterList => f::ScheduleCategory::HeaterList,
                 core::ScheduleCategory::BuildingFigures => f::ScheduleCategory::BuildingFigures,
+                core::ScheduleCategory::EnclosedVolume => f::ScheduleCategory::EnclosedVolume,
                 core::ScheduleCategory::FireRisk => f::ScheduleCategory::FireRisk,
                 core::ScheduleCategory::FlashingTable => f::ScheduleCategory::FlashingTable,
                 core::ScheduleCategory::DrainSections => f::ScheduleCategory::DrainSections,

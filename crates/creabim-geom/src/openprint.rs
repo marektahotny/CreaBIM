@@ -6,7 +6,7 @@
 
 use creabim_core::objects::hull;
 use creabim_core::polygon::{contains, signed_area2};
-use creabim_core::{levels, room, ElementKind, Model};
+use creabim_core::{levels, room, ElementId, ElementKind, Model};
 use glam::DVec2;
 
 /// How high over a storey's floor its columns are cut, m.
@@ -14,9 +14,13 @@ const CUT: f64 = 1.0;
 
 /// The covered ground, part by part: columns standing under one roof (or
 /// under roofs that touch) are one part, those under no roof another.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct OpenPrint {
     parts: Vec<Part>,
+    /// The storey its columns are cut on.
+    pub level: ElementId,
+    /// The highest of the columns' tops over the project's zero, m.
+    pub crown: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -114,18 +118,16 @@ pub fn of_columns(model: &Model) -> Option<OpenPrint> {
         .collect();
     // whatever level they were drawn on: posts set on the footings rise
     // through the ground floor too
-    let standing = levels::sorted(model)
+    let (level, crown, standing) = levels::sorted(model)
         .into_iter()
         .filter(|(id, ..)| room::storey_number(model, *id) >= 1)
-        .map(|(_, _, l)| {
+        .map(|(id, _, l)| {
             let z = l.elevation + CUT;
-            columns
-                .iter()
-                .filter(|(z0, z1, _)| *z0 < z && *z1 > z)
-                .map(|c| c.2.clone())
-                .collect::<Vec<_>>()
+            let here = || columns.iter().filter(move |(z0, z1, _)| *z0 < z && *z1 > z);
+            let crown = here().map(|c| c.1).fold(f64::MIN, f64::max);
+            (id, crown, here().map(|c| c.2.clone()).collect::<Vec<_>>())
         })
-        .find(|c| !c.is_empty())?;
+        .find(|c| !c.2.is_empty())?;
 
     // roofs that meet are one roof
     let mut roofs: Vec<Vec<Vec<DVec2>>> = vec![];
@@ -204,7 +206,11 @@ pub fn of_columns(model: &Model) -> Option<OpenPrint> {
             roofs: vec![],
         });
     }
-    Some(OpenPrint { parts })
+    Some(OpenPrint {
+        parts,
+        level,
+        crown,
+    })
 }
 
 impl OpenPrint {
@@ -239,6 +245,13 @@ impl OpenPrint {
         })
     }
 
+    /// Does `p` lie on it?
+    pub fn covers(&self, p: DVec2) -> bool {
+        self.parts.iter().any(|q| {
+            contains(&q.hull, p) && (q.roofs.is_empty() || q.roofs.iter().any(|r| contains(r, p)))
+        })
+    }
+
     /// Its size along the plan's axes, m.
     pub fn extent(&self) -> Option<(f64, f64)> {
         let (lo, hi) = self.parts.iter().flat_map(|p| &p.hull).fold(
@@ -257,7 +270,7 @@ impl OpenPrint {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use creabim_core::{Column, Element, ElementId, Level, Profile};
+    use creabim_core::{Column, Element, Level, Profile};
 
     fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<DVec2> {
         vec![

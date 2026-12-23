@@ -3373,9 +3373,13 @@ pub enum ScheduleCategory {
     /// The heaters: KORADO radiators and towel radiators by size with
     /// their output, order codes and the fittings each is connected with.
     HeaterList,
-    /// The building's areas and enclosed volume: built-up, living and
-    /// usable area, Op = Oz + Os + Ov + Ot by STN 73 4055.
+    /// The table of areas beside the site plan: the plot, built-up and
+    /// usable area, the enclosed volume and the indices.
     BuildingFigures,
+    /// The enclosed volume by its parts: Op = Oz + Os + Ov + Ot and the
+    /// partial volumes by STN 73 4055, under the built-up, living and
+    /// usable area.
+    EnclosedVolume,
     /// The table of sheet-metal items (tabuľka klampiarskych prvkov)
     /// beside the roof plan: each item with its mark, drawn sign,
     /// description, developed width, length and accessories, and the
@@ -3471,7 +3475,7 @@ pub enum ScheduleCategory {
 }
 
 impl ScheduleCategory {
-    pub const ALL: [ScheduleCategory; 42] = [
+    pub const ALL: [ScheduleCategory; 43] = [
         ScheduleCategory::Doors,
         ScheduleCategory::Windows,
         ScheduleCategory::Walls,
@@ -3499,6 +3503,7 @@ impl ScheduleCategory {
         ScheduleCategory::VentilationHrv,
         ScheduleCategory::HeaterList,
         ScheduleCategory::BuildingFigures,
+        ScheduleCategory::EnclosedVolume,
         ScheduleCategory::FlashingTable,
         ScheduleCategory::Identification,
         ScheduleCategory::LintelPositions,
@@ -3546,6 +3551,7 @@ impl ScheduleCategory {
             ScheduleCategory::VentilationHrv => return "VZT – recuperation".into(),
             ScheduleCategory::HeaterList => return "Heaters and their fittings".into(),
             ScheduleCategory::BuildingFigures => return "Area data".into(),
+            ScheduleCategory::EnclosedVolume => return "Enclosed volume by STN 73 4055".into(),
             ScheduleCategory::FlashingTable => return "Table of sheet-metal items".into(),
             ScheduleCategory::Identification => return "Identification data".into(),
             ScheduleCategory::LintelPositions => return "List of lintels".into(),
@@ -3626,6 +3632,7 @@ impl ScheduleCategory {
             ScheduleCategory::VentilationHrv => "VZT – recuperation",
             ScheduleCategory::HeaterList => "Heaters and their fittings",
             ScheduleCategory::BuildingFigures => "Area data",
+            ScheduleCategory::EnclosedVolume => "Enclosed volume by STN 73 4055",
             ScheduleCategory::FlashingTable => "Table of sheet-metal items",
             ScheduleCategory::Identification => "Identification data",
             ScheduleCategory::LintelPositions => "List of lintels",

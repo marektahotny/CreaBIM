@@ -22,7 +22,7 @@ pub struct AreaData {
 
 /// A number with `places` decimals, with a decimal comma where the
 /// sheets are not in English.
-fn num(v: f64, places: usize) -> String {
+pub(crate) fn num(v: f64, places: usize) -> String {
     let s = format!("{v:.places$}");
     if tr("Built-up area") == "Built-up area" {
         s

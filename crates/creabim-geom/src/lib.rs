@@ -23,6 +23,7 @@ pub mod boarddiagram;
 pub mod buildups;
 pub mod cesspitdetail;
 pub mod cropbox;
+pub mod cubature;
 pub mod curtain;
 pub mod declutter;
 pub mod detail;

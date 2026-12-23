@@ -1119,6 +1119,7 @@ spec_enum! {
         VentilationHrv = "ventilation_hrv",
         HeaterList = "heater_list",
         BuildingFigures = "building_figures",
+        EnclosedVolume = "enclosed_volume",
         FireRisk = "fire_risk",
         FlashingTable = "flashing_table",
         Identification = "identification",

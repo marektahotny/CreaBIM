@@ -966,6 +966,7 @@ What a schedule lists.
 - `"ventilation_hrv"`
 - `"heater_list"`
 - `"building_figures"`
+- `"enclosed_volume"`
 - `"fire_risk"`
 - `"flashing_table"`
 - `"identification"`
