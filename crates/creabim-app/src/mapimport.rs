@@ -29,27 +29,6 @@ impl CreaBimApp {
         true
     }
 
-    /// The plan the package's references show in: `view` (it was dropped
-    /// on), else the one open, else the working level's first.
-    pub(super) fn map_plan(&self, view: Option<ElementId>) -> Option<(ElementId, ElementId)> {
-        let model = self.doc.model();
-        let plan_of = |v: ElementId| match model.get(v).map(|e| &e.kind) {
-            Some(ElementKind::View(View {
-                kind: ViewKind::Plan { level, .. },
-                ..
-            })) => Some((v, *level)),
-            _ => None,
-        };
-        if let Some(p) = view.or(self.active_view).and_then(plan_of) {
-            return Some(p);
-        }
-        let (level, _) = self.work_level()?;
-        model
-            .iter()
-            .filter_map(|e| plan_of(e.id))
-            .find(|(_, l)| *l == level)
-    }
-
     /// The site's level, "3D terén", and its plan: made (and kept in the
     /// project's information) the first time a map is put in.
     pub(super) fn site_level_plan(&mut self) -> Result<(ElementId, ElementId), String> {

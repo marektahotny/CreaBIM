@@ -733,6 +733,9 @@ impl CreaBimApp {
                 Item::new("map:zip", "Map package")
                     .icon("map")
                     .hint("A ZIP from Pilon Map Downloader: the cadastre and site plan, the orthophoto under it, the terrain, and where the project lies in S-JTSK and above sea level"),
+                Item::new("map:parcels", "Parcel numbers from the cadastre")
+                    .icon("hash")
+                    .hint("Asks the cadastre's public service (kataster.skgeodesy.sk, over the internet) for the numbers of the parcels the project's map leaves without one, for the long profiles. Only the parcels' coordinates are sent, and only when you click here"),
                 Item::new("terrain:points", "Terrain from points")
                     .icon("mountain")
                     .hint("A terrain through surveyed points (XYZ, TXT, PTS, CSV; S-JTSK too): its outline round them, each a spot height"),

@@ -26,6 +26,8 @@ Nový terén je rovný na svojom podlaží a pokrytý materiálom *Tráva* z kni
 
 Aplikácia čaká na mapu len na tomto počítači a odpovedá len stránke samotnej mapy.
 
+**Čísla parciel z katastra** (*Kataster › Mapové podklady*) zistia z verejnej služby katastra čísla parciel, pri ktorých ich mapa neuvádza, pre pozdĺžne profily. Odošlú sa iba súradnice parciel a iba po kliknutí.
+
 ### Podklady z mapy (ZIP) {#a-map-package}
 
 **Podklady z mapy (ZIP)** na karte *Kataster* vložia ZIP z Pilon Map Downloader, ako PilonDesigner: pri otvorenom pôdoryse vyberte ZIP a jeho súbory sa rozbalia do priečinka s rovnakým názvom vedľa neho.
