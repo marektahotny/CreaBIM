@@ -26,7 +26,7 @@ Nový terén je rovný na svojom podlaží a pokrytý materiálom *Tráva* z kni
 
 Aplikácia čaká na mapu len na tomto počítači a odpovedá len stránke samotnej mapy.
 
-**Čísla parciel z katastra** (*Kataster › Mapové podklady*) zistia z verejnej služby katastra čísla parciel, pri ktorých ich mapa neuvádza, pre pozdĺžne profily. Odošlú sa iba súradnice parciel a iba po kliknutí.
+**Čísla parciel z katastra** (*Kataster › Mapové podklady*) zistia z verejnej služby katastra čísla parciel, pri ktorých ich mapa neuvádza, pre pozdĺžne profily. Odošlú sa iba súradnice parciel a iba po kliknutí. Keď pri vytvorení pozdĺžneho profilu čísla chýbajú, CreaBIM sa opýta, či ich má zistiť.
 
 ### Podklady z mapy (ZIP) {#a-map-package}
 
