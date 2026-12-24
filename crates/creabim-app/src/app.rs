@@ -15918,8 +15918,9 @@ impl eframe::App for CreaBimApp {
         if !ui.input(|i| i.pointer.any_down()) {
             self.keep_trade_tags();
         }
-        // the parcels a map leaves without a number, for the long profiles
-        self.ask_unnamed_parcels(&ui.ctx().clone());
+        // the parcels a map leaves without a number, for the long profiles:
+        // the answers taken in (asked for only by a click)
+        self.unnamed_parcels_news(&ui.ctx().clone());
         // never lose work to a close: unsaved changes ask first
         if ui.ctx().input(|i| i.viewport().close_requested()) && !self.close_ok && self.unsaved() {
             ui.ctx()

@@ -859,6 +859,7 @@ impl CreaBimApp {
                     || self.earthworks_action(head, arg)
                     || self.map_action(head, arg)
                     || self.maplink_action(head, arg)
+                    || self.parcels_action(head, arg)
             }
         }
         true
