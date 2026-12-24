@@ -2107,6 +2107,190 @@ pub fn outer_sill_of(model: &crate::Model, id: crate::ElementId) -> Option<Outer
         .find(|s| s.windows.contains(&id))
 }
 
+/// What a window or door does for heat, light and sound, as its maker's
+/// data sheet gives it; each value can be left out or typed over.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Performance {
+    /// The product it is (a maker's system and glazing), or as written.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub product: String,
+    /// Heat transfer coefficient of the whole window or door, Uw, W/(m²K).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uw: Option<f64>,
+    /// Solar factor of the glazing, g, 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub g: Option<f64>,
+    /// Light transmittance of the glazing, τv, 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tv: Option<f64>,
+    /// Weighted sound reduction index, Rw, dB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rw: Option<f64>,
+}
+
+impl Performance {
+    pub fn validate(&self) -> Result<(), String> {
+        let check = |v: Option<f64>, lo: f64, hi: f64, what: &str| match v {
+            Some(x) if !(lo..=hi).contains(&x) => Err(format!("{what} {x} is out of {lo}..{hi}")),
+            _ => Ok(()),
+        };
+        check(self.uw, 0.05, 10.0, "Uw")?;
+        check(self.g, 0.0, 1.0, "g")?;
+        check(self.tv, 0.0, 1.0, "τv")?;
+        check(self.rw, 0.0, 80.0, "Rw")
+    }
+}
+
+/// A maker's window or door with its data sheet's values
+/// (`data/sk-joinery-performance.json`).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Preset {
+    pub name: String,
+    /// For doors (balcony, sliding); else for windows.
+    pub door: bool,
+    pub uw: Option<f64>,
+    pub g: Option<f64>,
+    pub tv: Option<f64>,
+    pub rw: Option<f64>,
+    /// Where each value comes from.
+    pub source: String,
+}
+
+impl Preset {
+    pub fn performance(&self) -> Performance {
+        Performance {
+            product: self.name.clone(),
+            uw: self.uw,
+            g: self.g,
+            tv: self.tv,
+            rw: self.rw,
+        }
+    }
+}
+
+/// The highest heat transfer coefficients the project's windows and
+/// outside doors may have, W/(m²K), and where they come from.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Requirement {
+    pub window: f64,
+    pub door: f64,
+    pub source: String,
+}
+
+#[derive(Deserialize)]
+struct PerformanceFile {
+    presets: Vec<Preset>,
+    requirement: Requirement,
+}
+
+fn performance_file() -> &'static PerformanceFile {
+    static P: std::sync::OnceLock<PerformanceFile> = std::sync::OnceLock::new();
+    P.get_or_init(|| {
+        serde_json::from_str(include_str!("../data/sk-joinery-performance.json"))
+            .expect("sk-joinery-performance.json")
+    })
+}
+
+/// The makers' windows and doors the app knows.
+pub fn presets() -> &'static [Preset] {
+    &performance_file().presets
+}
+
+/// What Uw a window (`door` false) or an outside door may have at most.
+pub fn requirement() -> &'static Requirement {
+    &performance_file().requirement
+}
+
+/// Where `p` asks more of the requirement than it meets: the limit its
+/// Uw is over.
+pub fn over_requirement(p: &Performance, door: bool) -> Option<f64> {
+    let r = requirement();
+    let limit = if door { r.door } else { r.window };
+    p.uw.filter(|u| *u > limit + 1e-9).map(|_| limit)
+}
+
+/// The maker's values of the product named `name` in [`presets`].
+pub fn preset(name: &str) -> Option<Performance> {
+    presets()
+        .iter()
+        .find(|p| p.name == name)
+        .map(Preset::performance)
+}
+
+/// What a new window gets: the first window of [`presets`].
+pub fn default_window_performance() -> Option<Performance> {
+    presets().iter().find(|p| !p.door).map(Preset::performance)
+}
+
+/// For a project from before windows and doors had their makers' values:
+/// each window, and each door in an outer wall (`outer`, by wall), that
+/// has none gets the first window's or entrance door's of [`presets`];
+/// so do their types (a door type when a door of it is in an outer wall),
+/// so a typed one keeps matching its type. One given as none on purpose
+/// (an empty [`Performance`]) is left so. Returns (before, after) pairs.
+pub fn fill_missing_performance(
+    model: &crate::Model,
+    outer: &std::collections::HashSet<crate::ElementId>,
+) -> Vec<(crate::Element, crate::Element)> {
+    use crate::{ElementKind, TypeParams};
+    let window = default_window_performance();
+    let entrance = presets()
+        .iter()
+        .find(|p| p.door && p.name.contains("vchodové"))
+        .map(Preset::performance);
+    // what each opening should get, if anything
+    let wanted = |o: &Opening| match o.kind {
+        OpeningKind::Window => window.clone(),
+        OpeningKind::Door if outer.contains(&o.host) => entrance.clone(),
+        _ => None,
+    };
+    let mut out = vec![];
+    let mut types: std::collections::HashMap<crate::ElementId, Option<Performance>> =
+        Default::default();
+    for e in model.iter() {
+        let ElementKind::Opening(o) = &e.kind else {
+            continue;
+        };
+        let Some(p) = wanted(o) else { continue };
+        if let Some(t) = &e.of_type {
+            types.entry(t.id).or_insert(Some(p.clone()));
+        }
+        if o.performance.is_none() {
+            let mut after = e.clone();
+            if let ElementKind::Opening(a) = &mut after.kind {
+                // a typed one takes its type's, when that has one
+                let from_type = e.of_type.as_ref().and_then(|t| {
+                    model.get(t.id).and_then(|te| match &te.kind {
+                        ElementKind::ElementType(et) => match &et.params {
+                            TypeParams::Door(x) | TypeParams::Window(x) => x.performance.clone(),
+                            _ => None,
+                        },
+                        _ => None,
+                    })
+                });
+                a.performance = Some(from_type.unwrap_or(p));
+            }
+            out.push((e.clone(), after));
+        }
+    }
+    for (id, p) in types {
+        let Some(te) = model.get(id) else { continue };
+        let mut after = te.clone();
+        if let ElementKind::ElementType(at) = &mut after.kind {
+            if let TypeParams::Door(x) | TypeParams::Window(x) = &mut at.params {
+                if x.performance.is_some() {
+                    continue;
+                }
+                x.performance = p;
+            }
+        }
+        if after.kind != te.kind {
+            out.push((te.clone(), after));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2412,188 +2596,4 @@ mod tests {
         let (f, _) = FrameNode::leaf(LeafOp::Fixed).layout(1.0, 1.0, 0.0, 0.0, true);
         assert!(sash_symbol(&f[0], 0.0).is_empty());
     }
-}
-
-/// What a window or door does for heat, light and sound, as its maker's
-/// data sheet gives it; each value can be left out or typed over.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Performance {
-    /// The product it is (a maker's system and glazing), or as written.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub product: String,
-    /// Heat transfer coefficient of the whole window or door, Uw, W/(m²K).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub uw: Option<f64>,
-    /// Solar factor of the glazing, g, 0 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub g: Option<f64>,
-    /// Light transmittance of the glazing, τv, 0 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tv: Option<f64>,
-    /// Weighted sound reduction index, Rw, dB.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rw: Option<f64>,
-}
-
-impl Performance {
-    pub fn validate(&self) -> Result<(), String> {
-        let check = |v: Option<f64>, lo: f64, hi: f64, what: &str| match v {
-            Some(x) if !(lo..=hi).contains(&x) => Err(format!("{what} {x} is out of {lo}..{hi}")),
-            _ => Ok(()),
-        };
-        check(self.uw, 0.05, 10.0, "Uw")?;
-        check(self.g, 0.0, 1.0, "g")?;
-        check(self.tv, 0.0, 1.0, "τv")?;
-        check(self.rw, 0.0, 80.0, "Rw")
-    }
-}
-
-/// A maker's window or door with its data sheet's values
-/// (`data/sk-joinery-performance.json`).
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct Preset {
-    pub name: String,
-    /// For doors (balcony, sliding); else for windows.
-    pub door: bool,
-    pub uw: Option<f64>,
-    pub g: Option<f64>,
-    pub tv: Option<f64>,
-    pub rw: Option<f64>,
-    /// Where each value comes from.
-    pub source: String,
-}
-
-impl Preset {
-    pub fn performance(&self) -> Performance {
-        Performance {
-            product: self.name.clone(),
-            uw: self.uw,
-            g: self.g,
-            tv: self.tv,
-            rw: self.rw,
-        }
-    }
-}
-
-/// The highest heat transfer coefficients the project's windows and
-/// outside doors may have, W/(m²K), and where they come from.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct Requirement {
-    pub window: f64,
-    pub door: f64,
-    pub source: String,
-}
-
-#[derive(Deserialize)]
-struct PerformanceFile {
-    presets: Vec<Preset>,
-    requirement: Requirement,
-}
-
-fn performance_file() -> &'static PerformanceFile {
-    static P: std::sync::OnceLock<PerformanceFile> = std::sync::OnceLock::new();
-    P.get_or_init(|| {
-        serde_json::from_str(include_str!("../data/sk-joinery-performance.json"))
-            .expect("sk-joinery-performance.json")
-    })
-}
-
-/// The makers' windows and doors the app knows.
-pub fn presets() -> &'static [Preset] {
-    &performance_file().presets
-}
-
-/// What Uw a window (`door` false) or an outside door may have at most.
-pub fn requirement() -> &'static Requirement {
-    &performance_file().requirement
-}
-
-/// Where `p` asks more of the requirement than it meets: the limit its
-/// Uw is over.
-pub fn over_requirement(p: &Performance, door: bool) -> Option<f64> {
-    let r = requirement();
-    let limit = if door { r.door } else { r.window };
-    p.uw.filter(|u| *u > limit + 1e-9).map(|_| limit)
-}
-
-/// The maker's values of the product named `name` in [`presets`].
-pub fn preset(name: &str) -> Option<Performance> {
-    presets()
-        .iter()
-        .find(|p| p.name == name)
-        .map(Preset::performance)
-}
-
-/// What a new window gets: the first window of [`presets`].
-pub fn default_window_performance() -> Option<Performance> {
-    presets().iter().find(|p| !p.door).map(Preset::performance)
-}
-
-/// For a project from before windows and doors had their makers' values:
-/// each window, and each door in an outer wall (`outer`, by wall), that
-/// has none gets the first window's or entrance door's of [`presets`];
-/// so do their types (a door type when a door of it is in an outer wall),
-/// so a typed one keeps matching its type. One given as none on purpose
-/// (an empty [`Performance`]) is left so. Returns (before, after) pairs.
-pub fn fill_missing_performance(
-    model: &crate::Model,
-    outer: &std::collections::HashSet<crate::ElementId>,
-) -> Vec<(crate::Element, crate::Element)> {
-    use crate::{ElementKind, TypeParams};
-    let window = default_window_performance();
-    let entrance = presets()
-        .iter()
-        .find(|p| p.door && p.name.contains("vchodové"))
-        .map(Preset::performance);
-    // what each opening should get, if anything
-    let wanted = |o: &Opening| match o.kind {
-        OpeningKind::Window => window.clone(),
-        OpeningKind::Door if outer.contains(&o.host) => entrance.clone(),
-        _ => None,
-    };
-    let mut out = vec![];
-    let mut types: std::collections::HashMap<crate::ElementId, Option<Performance>> =
-        Default::default();
-    for e in model.iter() {
-        let ElementKind::Opening(o) = &e.kind else {
-            continue;
-        };
-        let Some(p) = wanted(o) else { continue };
-        if let Some(t) = &e.of_type {
-            types.entry(t.id).or_insert(Some(p.clone()));
-        }
-        if o.performance.is_none() {
-            let mut after = e.clone();
-            if let ElementKind::Opening(a) = &mut after.kind {
-                // a typed one takes its type's, when that has one
-                let from_type = e.of_type.as_ref().and_then(|t| {
-                    model.get(t.id).and_then(|te| match &te.kind {
-                        ElementKind::ElementType(et) => match &et.params {
-                            TypeParams::Door(x) | TypeParams::Window(x) => x.performance.clone(),
-                            _ => None,
-                        },
-                        _ => None,
-                    })
-                });
-                a.performance = Some(from_type.unwrap_or(p));
-            }
-            out.push((e.clone(), after));
-        }
-    }
-    for (id, p) in types {
-        let Some(te) = model.get(id) else { continue };
-        let mut after = te.clone();
-        if let ElementKind::ElementType(at) = &mut after.kind {
-            if let TypeParams::Door(x) | TypeParams::Window(x) = &mut at.params {
-                if x.performance.is_some() {
-                    continue;
-                }
-                x.performance = p;
-            }
-        }
-        if after.kind != te.kind {
-            out.push((te.clone(), after));
-        }
-    }
-    out
 }

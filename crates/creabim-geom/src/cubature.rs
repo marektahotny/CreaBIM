@@ -290,7 +290,7 @@ fn mean(v: impl IntoIterator<Item = (f64, f64)>) -> Option<f64> {
     let (s, w) = v
         .into_iter()
         .fold((0.0, 0.0), |(s, w), (x, y)| (s + x * y, w + y));
-    (w > 1e-9).then(|| s / w)
+    (w > 1e-9).then_some(s / w)
 }
 
 /// The finished ground: the terrains with their platforms.

@@ -53,7 +53,7 @@ fn frac(tables: &[ParamTable], id: &str, key: &str) -> Option<f64> {
     if let Some((a, b)) = c.split_once('/') {
         let a: f64 = a.trim().parse().ok()?;
         let b: f64 = b.trim().parse().ok()?;
-        return (b != 0.0).then(|| a / b);
+        return (b != 0.0).then_some(a / b);
     }
     value(tables, id, key, "value")
 }

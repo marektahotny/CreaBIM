@@ -1644,7 +1644,7 @@ pub fn pipe_text(p: &Pipe) -> String {
             let (a, b) = (p.start, p.end);
             let run = a.truncate().distance(b.truncate());
             let fall = (a.z - b.z).abs();
-            let slope = (run > 1e-6 && !p.is_vertical()).then(|| fall / run * 100.0);
+            let slope = (run > 1e-6 && !p.is_vertical()).then_some(fall / run * 100.0);
             match slope.filter(|s| *s > 0.05 && p.outer_mm > 50.1) {
                 Some(s) => {
                     let s = (s * 10.0).round() / 10.0;

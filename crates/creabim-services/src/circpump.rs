@@ -94,7 +94,8 @@ impl CircPump {
     /// The head it gives at `q_m3h`, m: on the straight line under its
     /// curve; none past its largest flow.
     pub fn head_at(&self, q_m3h: f64) -> Option<f64> {
-        let h = (q_m3h <= self.q_max_m3h).then(|| self.h_max_m * (1.0 - q_m3h / self.q_max_m3h))?;
+        let h =
+            (q_m3h <= self.q_max_m3h).then_some(self.h_max_m * (1.0 - q_m3h / self.q_max_m3h))?;
         // a group's valves: Δp = (Q / kvs)² · 100 kPa, 1 m ≈ 9,81 kPa
         let valves = self
             .group

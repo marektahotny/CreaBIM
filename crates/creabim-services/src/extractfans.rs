@@ -1046,7 +1046,7 @@ pub fn check(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Vec<Row> {
             let undercut = room.as_ref().and_then(|r| {
                 let doors = doors_of(model, r.0);
                 let w: f64 = doors.iter().sum();
-                (w > 0.0 && need > 0.0).then(|| (need / 3600.0 / o.transfer_v / w * 1000.0, w))
+                (w > 0.0 && need > 0.0).then_some((need / 3600.0 / o.transfer_v / w * 1000.0, w))
             });
             if room.is_none() {
                 notes.push("Odvodné miesto nestojí v žiadnej miestnosti.".to_string());

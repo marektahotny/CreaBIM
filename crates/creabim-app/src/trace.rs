@@ -1469,7 +1469,7 @@ pub fn file_dpi(b: &[u8]) -> Option<f64> {
                 282 => {
                     let at = u32_at(e + 8)? as usize;
                     let (num, den) = (u32_at(at)?, u32_at(at + 4)?);
-                    x = (den > 0).then(|| num as f64 / den as f64);
+                    x = (den > 0).then_some(num as f64 / den as f64);
                 }
                 296 => unit = u16_at(e + 8)?,
                 _ => {}

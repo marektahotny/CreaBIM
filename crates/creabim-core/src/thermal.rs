@@ -253,7 +253,7 @@ pub fn of_assembly(model: &Model, a: &Assembly, boundary: Option<Boundary>) -> T
         rse,
         r,
         r_total,
-        u: (known && r_total > 0.0).then(|| 1.0 / r_total),
+        u: (known && r_total > 0.0).then_some(1.0 / r_total),
     }
 }
 

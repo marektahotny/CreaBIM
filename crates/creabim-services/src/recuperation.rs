@@ -1552,7 +1552,7 @@ fn heat_supply(d: &mut Design, ho: &heatloss::Opts, o: &Opts) {
             .fold((0.0, 0.0), |(q, qt), r| {
                 (q + r.design, qt + r.design * r.ti)
             });
-        (q > 0.0).then(|| qt / q)
+        (q > 0.0).then_some(qt / q)
     };
     let warmest = d
         .rooms

@@ -1855,7 +1855,7 @@ fn variable_share(out: &SteelFrame) -> Option<f64> {
         .filter(|c| matches!(c.kind, Kind::SelfWeight | Kind::Permanent))
         .map(|c| c.total.length())
         .sum();
-    (q > 1e-9).then(|| q / (g + q))
+    (q > 1e-9).then_some(q / (g + q))
 }
 
 /// NA.2.10's rule for the frame, what to say of it and what it waits for.

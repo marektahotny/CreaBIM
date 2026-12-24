@@ -1556,7 +1556,7 @@ pub fn esp_curve(
 pub fn esp_at(curve: &[(f64, f64)], q_m3h: f64) -> Option<f64> {
     curve.windows(2).find_map(|w| {
         let ((q0, p0), (q1, p1)) = (w[0], w[1]);
-        (q_m3h >= q0 && q_m3h <= q1).then(|| p0 + (p1 - p0) * (q_m3h - q0) / (q1 - q0))
+        (q_m3h >= q0 && q_m3h <= q1).then_some(p0 + (p1 - p0) * (q_m3h - q0) / (q1 - q0))
     })
 }
 

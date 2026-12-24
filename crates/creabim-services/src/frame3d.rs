@@ -993,7 +993,7 @@ impl Solver<'_> {
             }
             last = mu;
         }
-        (last > 0.0).then(|| 1.0 / last)
+        (last > 0.0).then_some(1.0 / last)
     }
 
     /// Solve a case: rods that only pull drop out while pressed and come

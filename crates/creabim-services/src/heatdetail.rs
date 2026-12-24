@@ -298,7 +298,7 @@ pub fn building(model: &Model, o: &Opts) -> BuildingLoss {
                 p += exposed(k);
             }
         }
-        (p > 1e-6).then(|| a / (0.5 * p))
+        (p > 1e-6).then_some(a / (0.5 * p))
     };
     // the zone (the whole building) for the air: its height and the
     // façades with openings
