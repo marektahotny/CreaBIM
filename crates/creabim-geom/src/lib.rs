@@ -36,6 +36,7 @@ pub mod dxfout;
 pub mod elplan;
 pub mod escalator;
 pub mod etics;
+pub mod finishlegend;
 pub mod firechange;
 pub mod firecheck;
 pub mod firedistance;

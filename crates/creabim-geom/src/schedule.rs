@@ -175,6 +175,7 @@ pub fn view_table(model: &Model, view: ElementId) -> Option<Schedule> {
             category,
             ScheduleCategory::ServicesLegend
                 | ScheduleCategory::MaterialLegend
+                | ScheduleCategory::FinishLegend
                 | ScheduleCategory::BoardDiagram
                 | ScheduleCategory::FlashingTable
                 | ScheduleCategory::DrainSections
@@ -298,6 +299,7 @@ pub fn column_edges(model: &Model, view: ElementId) -> Option<Vec<(String, f64, 
             let sizes = match category {
                 ScheduleCategory::ServicesLegend => Some(crate::serviceslegend::COLUMNS),
                 ScheduleCategory::MaterialLegend => Some(crate::matlegend::COLUMNS),
+                ScheduleCategory::FinishLegend => Some(crate::finishlegend::COLUMNS),
                 _ => None,
             };
             if let Some((a, b)) = sizes {
@@ -392,6 +394,9 @@ pub fn schedule_by(model: &Model, category: ScheduleCategory, by_type: bool) -> 
     }
     if category == ScheduleCategory::BuildUpLegend {
         return crate::buildups::schedule(model, None);
+    }
+    if category == ScheduleCategory::FinishLegend {
+        return crate::finishlegend::schedule(model, None);
     }
     if category == ScheduleCategory::KariList {
         return crate::framing::kari_schedule(model);
@@ -891,6 +896,7 @@ pub fn schedule_by(model: &Model, category: ScheduleCategory, by_type: bool) -> 
         ScheduleCategory::Materials
         | ScheduleCategory::Documents
         | ScheduleCategory::MaterialLegend
+        | ScheduleCategory::FinishLegend
         | ScheduleCategory::PipeList
         | ScheduleCategory::RoomLegend
         | ScheduleCategory::FireZones

@@ -979,6 +979,7 @@ What a schedule lists.
 - `"kari_list"`
 - `"floor_build_ups"`
 - `"build_up_legend"`
+- `"finish_legend"`
 - `"load_list"`
 - `"heating_scheme"`
 - `"truss_reactions"`

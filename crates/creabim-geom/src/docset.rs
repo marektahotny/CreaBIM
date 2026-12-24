@@ -1555,6 +1555,17 @@ fn set(model: &Model, frame: bool) -> Option<(Transaction, Made)> {
             elevations.push(b.view(tr(name), View::section(a, c, 30.0, false)));
         }
     }
+    // and beside them the legend of the surface finishes they show
+    // (George 2026-12-24)
+    let finishes = b
+        .find(|_, v| crate::finishlegend::is_legend(v))
+        .unwrap_or_else(|| {
+            b.view(
+                tr("Legend of surface finishes"),
+                View::schedule(ScheduleCategory::FinishLegend),
+            )
+        });
+    elevations.push(finishes);
     b.sheet(number(asr, "POH", &mut n), tr("Elevations"), &elevations);
     for (kind, category, name) in [
         (
@@ -2774,8 +2785,9 @@ mod tests {
         // the site, the plan, two sections, four elevations, the material
         // take-off, the site plan's legend (always, George 2026-11-29),
         // the area data and identification on the site sheet, the list
-        // and the picture on the title page, and the excavation plan (on no sheet)
-        assert_eq!(made.views, 15);
+        // and the picture on the title page, the excavation plan (on no sheet)
+        // and the elevations' legend of surface finishes
+        assert_eq!(made.views, 16);
         let cover = m
             .iter()
             .find(|e| matches!(&e.kind, ElementKind::Sheet(s) if crate::coverpage::cover_of(s) == Some("project")))

@@ -1168,6 +1168,7 @@ fn view(e: &Element, id: &str, v: &core::View, ids: &Ids) -> f::View {
                 core::ScheduleCategory::KariList => f::ScheduleCategory::KariList,
                 core::ScheduleCategory::FloorBuildUps => f::ScheduleCategory::FloorBuildUps,
                 core::ScheduleCategory::BuildUpLegend => f::ScheduleCategory::BuildUpLegend,
+                core::ScheduleCategory::FinishLegend => f::ScheduleCategory::FinishLegend,
                 core::ScheduleCategory::LoadList => f::ScheduleCategory::LoadList,
                 core::ScheduleCategory::HeatingScheme => f::ScheduleCategory::HeatingScheme,
                 core::ScheduleCategory::TrussReactions => f::ScheduleCategory::TrussReactions,

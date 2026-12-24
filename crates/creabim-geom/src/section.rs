@@ -1778,6 +1778,9 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
             if *category == creabim_core::ScheduleCategory::MaterialLegend {
                 return Some(crate::matlegend::drawing(view, &e.name, model));
             }
+            if *category == creabim_core::ScheduleCategory::FinishLegend {
+                return Some(crate::finishlegend::drawing(view, &e.name, full));
+            }
             if *category == creabim_core::ScheduleCategory::BuildingFigures {
                 return Some(crate::sitetables::area_drawing(view, model));
             }
@@ -2972,6 +2975,12 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
     crate::redraw::stand_in(full, model, view, &mut d.items);
     if let Some(items) = view_underlay {
         splice_underlay(&mut d.items, items);
+    }
+    // an elevation: the numbers of its surface finishes, when their
+    // legend stands on a sheet with it (George 2026-12-24)
+    if crate::finishlegend::is_elevation(v) {
+        let marks = crate::finishlegend::marks(whole, view, v.scale / 1000.0, &d.items);
+        d.items.extend(marks);
     }
     Some(d)
 }

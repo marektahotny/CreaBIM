@@ -566,6 +566,12 @@ pub struct PlanState {
     /// kept in the view by its number among its pipe's, or a roof truss's
     /// reactions, by their number among the truss's.
     fitting_drag: bool,
+    /// The surface finish whose number was last pressed in an elevation:
+    /// the elevation and the finish's key (what Delete switches off).
+    pub(crate) finish_pick: Option<(ElementId, String)>,
+    /// That number being dragged: where the drag began. It is moved in the
+    /// view when let go, an elevation being too long to draw each frame.
+    finish_drag: Option<DVec2>,
     /// An underfloor heating zone picked in the plan, and its drag.
     pub ufh_zone_pick: crate::ufhzonedit::Picked,
     /// The other selected dimensions dragged along with `anno_drag`'s:
@@ -899,6 +905,8 @@ impl Default for PlanState {
             tag_host: None,
             anno_drag: None,
             fitting_drag: false,
+            finish_pick: None,
+            finish_drag: None,
             ufh_zone_pick: Default::default(),
             witness_drag: None,
             anno_group: vec![],
@@ -10109,10 +10117,12 @@ fn mark_boxes(model: &creabim_core::Model, items: &[PlanItem], mm: f64) -> Vec<(
 /// dragged on its own and the leader stays on it: a riser's stack, a
 /// VZT device, a sheet-metal item?
 fn bubble_mark(model: &creabim_core::Model, id: ElementId) -> bool {
-    matches!(
-        model.get(id).map(|e| &e.kind),
-        Some(ElementKind::Pipe(_) | ElementKind::Valve(_) | ElementKind::Flashing(_))
-    )
+    match model.get(id).map(|e| &e.kind) {
+        Some(ElementKind::Pipe(_) | ElementKind::Valve(_) | ElementKind::Flashing(_)) => true,
+        // an elevation's own: the number of a surface finish
+        Some(ElementKind::View(v)) => creabim_geom::finishlegend::is_elevation(v),
+        _ => false,
+    }
 }
 
 /// Is `id` a column, or a lintel, whose texts in a plan are its position
@@ -10185,6 +10195,10 @@ fn drag_annotation(
     mm: f64,
 ) -> Option<Option<String>> {
     if let Some(r) = drag_witness(doc, view, xf, response, state, selection) {
+        return Some(r);
+    }
+    // a surface finish's number in an elevation (George 2026-12-24)
+    if let Some(r) = drag_finish_mark(doc, view, drawing, xf, response, state, selection, mm) {
         return Some(r);
     }
     // a drain fitting's label (George 2026-12-09)
@@ -10575,6 +10589,80 @@ fn drag_annotation(
         }
         _ => Ok(()),
     };
+    Some(r.err().map(|e| e.to_string()))
+}
+
+/// Picks and drags the number of a surface finish in an elevation: where
+/// it was put is kept in the elevation, by the finish (George 2026-12-24).
+/// While dragged only its circle follows the pointer.
+#[allow(clippy::too_many_arguments)]
+fn drag_finish_mark(
+    doc: &mut Document,
+    view: ElementId,
+    drawing: &Drawing,
+    xf: &Xf,
+    response: &egui::Response,
+    state: &mut PlanState,
+    selection: &mut Selection,
+    mm: f64,
+) -> Option<Option<String>> {
+    use creabim_geom::finishlegend as fl;
+    let primary = egui::PointerButton::Primary;
+    let began = response.drag_started_by(primary);
+    if began || response.clicked_by(primary) {
+        state.finish_drag = None;
+        state.finish_pick = None;
+        let elevation = matches!(doc.model().get(view).map(|e| &e.kind),
+            Some(ElementKind::View(v)) if fl::is_elevation(v));
+        if elevation {
+            let p = response
+                .ctx
+                .input(|i| i.pointer.press_origin())
+                .or(response.interact_pointer_pos())?;
+            let w = xf.to_world(p);
+            if let Some(key) = fl::mark_at(doc.model(), view, &drawing.items, w, mm) {
+                state.finish_pick = Some((view, key));
+                if began {
+                    state.finish_drag = Some(w);
+                    state.drag_owner = Some(response.id);
+                    selection.only(view);
+                }
+            }
+        }
+    }
+    let grab = state.finish_drag?;
+    if state.drag_owner != Some(response.id) {
+        return None;
+    }
+    let to = response.interact_pointer_pos().map(|p| xf.to_world(p));
+    if response.dragged() && !response.drag_stopped() {
+        if let Some(to) = to {
+            response.ctx.layer_painter(response.layer_id).circle_stroke(
+                xf.to_screen(to),
+                (2.2 * mm * xf.scale as f64) as f32,
+                Stroke::new(1.5, accent_selected()),
+            );
+        }
+        return Some(None);
+    }
+    state.finish_drag = None;
+    let (Some(to), Some((_, key))) = (to, state.finish_pick.clone()) else {
+        return Some(None);
+    };
+    let n = fl::mark_number(&key);
+    let r = doc.edit_merged(view, "Move label", |e| {
+        if let ElementKind::View(v) = &mut e.kind {
+            let step = (to - grab) / mm;
+            match v.label_moves.iter_mut().find(|m| m.of == view && m.n == n) {
+                Some(m) => m.by += step,
+                None => v.label_moves.push(creabim_core::LabelMove {
+                    of: view,
+                    n,
+                    by: step,
+                }),
+            }
+        }
+    });
     Some(r.err().map(|e| e.to_string()))
 }
 

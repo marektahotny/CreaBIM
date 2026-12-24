@@ -48,6 +48,10 @@ Pod každým výrezom je jeho **názov**. Vo *Vlastnostiach* výrezu: zobraziť 
 
 Vyber umiestnenú legendu miestností alebo iný výkaz a na čiarach jeho stĺpcov sa ukážu úchopy. Ťahaním čiary medzi dvoma stĺpcami zúžiš alebo rozšíriš stĺpec vľavo od nej, po pol milimetri; stĺpce za ním sa posunú. Legenda TZB a legenda materiálov majú dva stĺpce, vzorku alebo značku a jej popis, ktorý sa zalomí na nastavenú šírku. Dvojklik na čiaru vráti stĺpcu jeho predvolenú šírku. Šírky patria pohľadu výkazu, takže vyzerá rovnako na každom liste, kde je umiestnený.
 
+## Legenda povrchových úprav {#legend-of-surface-finishes}
+
+Na liste pohľadov je legenda ich povrchových úprav: číslo, vzorka vo farbe pohľadu a názov úpravy, načítané z modelu. Rovnaké číslo stojí na fasáde v každom pohľade na tom liste. Ťahaním číslo presunieš, čiara ho spojí s jeho plochou. `Delete` vybrané číslo v tom pohľade vypne, vo Vlastnostiach pohľadu ho znova zapneš. V otvorenej legende prepíšeš názov úpravy vlastným textom, v jej Vlastnostiach úpravu z legendy vynecháš.
+
 ## Titulné strany {#title-pages}
 
 **Výkresy na tlač** vytvorí titulnú stranu projektu a jednu pre každú časť dokumentácie, ktorá má výkresy (C, D.1 ASR, D.3 ZTI, D.4 VYK, D.5 ELI, D.6 VZT, D.7 PLY, D.8 MPL), s číslom pred výkresmi časti (`S01_ZTI_000_TIT`). Vypĺňajú sa samé z *Údajov o stavbe*: ateliér a jeho kontakt, nadpis podľa stupňa (alebo tvoj vlastný *Nadpis*), stavba, investor, miesto a parcely, tri mená, zákazkové číslo a dátum. Titulka časti ukazuje jej označenie a názov, titulka projektu stavbu v 3D v ráme. Na A4 sa zmestia štyri titulné strany A6, jedna na každú sadu, očíslované zväzok 1 až 4. Vo vlastnostiach listu nastav *Sady*: menej ako štyri nechá miesta prázdne, viac ako štyri pridá ďalšie listy s pokračujúcim číslovaním (5 až 8 na druhom, 9 až 12 na treťom). Titulná strana ostane na výšku pri akomkoľvek papieri. Titulné strany sa neuvádzajú v zozname dokumentácie.

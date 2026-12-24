@@ -89,9 +89,19 @@ pub fn show(
         let m = crate::takeoffpane::show(ui, rect, doc, view, by_type, selection);
         return m.or(message);
     }
-    // as the view lays it out (a room schedule's perimeter switched off)
-    let table = schedule::view_table(doc.model(), view)
-        .unwrap_or_else(|| schedule::schedule_by(doc.model(), category, by_type));
+    // as the view lays it out (a room schedule's perimeter switched off);
+    // the surface finishes as the legend on the sheet numbers them
+    let table = if category == ScheduleCategory::FinishLegend {
+        creabim_geom::finishlegend::schedule(doc.model(), Some(view))
+    } else {
+        schedule::view_table(doc.model(), view)
+            .unwrap_or_else(|| schedule::schedule_by(doc.model(), category, by_type))
+    };
+    let finishes = if category == ScheduleCategory::FinishLegend {
+        creabim_geom::finishlegend::rows(doc.model(), view)
+    } else {
+        vec![]
+    };
     let listed = table.listed;
     let materials: Vec<(ElementId, String)> = doc
         .model()
@@ -327,6 +337,40 @@ pub fn show(
                 let text = &r.cells[i];
                 let inner = c.shrink2(egui::vec2(PAD - 3.0, 3.0));
                 match col.field {
+                    // a finish's words in the legend, the designer's own
+                    None if i == 1 && finishes.get(n).is_some() => {
+                        let key = finishes[n].key.clone();
+                        let own = match &e.kind {
+                            ElementKind::View(v) => v.row_texts.get(&key).cloned(),
+                            _ => None,
+                        };
+                        let mut words = own.unwrap_or_else(|| text.clone());
+                        let resp = ui.push_id(("finish_words", &key), |ui| {
+                            ui.put(
+                                inner,
+                                egui::TextEdit::singleline(&mut words)
+                                    .vertical_align(egui::Align::Center),
+                            )
+                        });
+                        if resp
+                            .inner
+                            .on_hover_text(crate::i18n::t("Empty: the material's name"))
+                            .changed()
+                        {
+                            edit = Some((
+                                r.id,
+                                Box::new(move |e| {
+                                    if let ElementKind::View(v) = &mut e.kind {
+                                        if words.trim().is_empty() {
+                                            v.row_texts.remove(&key);
+                                        } else {
+                                            v.row_texts.insert(key, words);
+                                        }
+                                    }
+                                }),
+                            ));
+                        }
+                    }
                     Some(f) if f.is_length() && schedule::value(doc.model(), &e, f).is_some() => {
                         // lengths show and read in the project units; a
                         // sill from the floor, kept from the wall's base

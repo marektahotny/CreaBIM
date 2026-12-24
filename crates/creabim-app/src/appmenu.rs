@@ -2818,6 +2818,12 @@ mod tests {
                 let mut m = model.clone();
                 t.apply(&mut m).unwrap();
                 m.len() - model.len()
+            })
+            // and the elevations' legend of surface finishes
+            + creabim_geom::finishlegend::elevation_sheet_legends(&model).map_or(0, |t| {
+                let mut m = model.clone();
+                t.apply(&mut m).unwrap();
+                m.len() - model.len()
             });
         assert_eq!(app.doc.model().len(), model.len() + added);
     }

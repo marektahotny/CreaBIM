@@ -245,7 +245,7 @@ pub fn surfaces<S: std::borrow::Borrow<SceneItem> + Sync>(
 }
 
 /// No triangle in the cell.
-const EMPTY: u32 = u32::MAX;
+pub(crate) const EMPTY: u32 = u32::MAX;
 
 /// Cells x from, y from, x to, y to (the ends left out).
 type Window = (usize, usize, usize, usize);
@@ -260,7 +260,7 @@ const FLUSH: f32 = 0.002;
 
 /// The index of the nearest of `tris` (cells, depth in z) in each cell of
 /// a `w` × `h` grid, on every core.
-fn raster(tris: &[[DVec3; 3]], w: usize, h: usize) -> Vec<u32> {
+pub(crate) fn raster(tris: &[[DVec3; 3]], w: usize, h: usize) -> Vec<u32> {
     let mut nearest = vec![EMPTY; w * h];
     let mut depth = vec![f32::INFINITY; w * h];
     let rows = band_rows(h);

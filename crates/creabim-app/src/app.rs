@@ -1517,19 +1517,30 @@ impl CreaBimApp {
             model.get(id).map(|e| &e.kind),
             Some(ElementKind::View(View {
                 kind: ViewKind::Schedule {
-                    category: ScheduleCategory::MaterialLegend | ScheduleCategory::BuildUpLegend,
+                    category: ScheduleCategory::MaterialLegend
+                        | ScheduleCategory::BuildUpLegend
+                        | ScheduleCategory::FinishLegend,
                     ..
                 },
                 ..
             }))
         );
-        if !legend {
+        // an elevation carries the numbers of the legend of surface
+        // finishes beside it, which number what every elevation beside
+        // that one shows
+        let elevation = matches!(model.get(id).map(|e| &e.kind),
+            Some(ElementKind::View(v)) if creabim_geom::finishlegend::is_elevation(v));
+        if !legend && !elevation {
             return;
         }
+        let numbered = elevation
+            .then(|| creabim_geom::finishlegend::legend_beside(model, id))
+            .flatten();
+        let id_of = numbered.unwrap_or(id);
         let sheets: Vec<ElementId> = model
             .iter()
             .filter_map(|e| match &e.kind {
-                ElementKind::Viewport(vp) if vp.view == id => Some(vp.sheet),
+                ElementKind::Viewport(vp) if vp.view == id_of => Some(vp.sheet),
                 _ => None,
             })
             .collect();
@@ -1545,7 +1556,7 @@ impl CreaBimApp {
         beside.sort();
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        beside.hash(&mut h);
+        (numbered, &beside).hash(&mut h);
         let key = h.finish();
         if self.beside_keys.get(&id) != Some(&key) {
             self.beside_keys.insert(id, key);
@@ -2954,6 +2965,28 @@ impl CreaBimApp {
         let Some(&last) = ids.last() else {
             return;
         };
+        // a surface finish's number picked in an elevation: that number
+        // goes, not the elevation (George 2026-12-24)
+        if let Some((view, key)) = self.plan.finish_pick.take().filter(|p| ids == [p.0]) {
+            let r = self
+                .doc
+                .edit_merged(view, "Number of a surface finish", |e| {
+                    if let ElementKind::View(v) = &mut e.kind {
+                        if !v.finishes_off.contains(&key) {
+                            v.finishes_off.push(key.clone());
+                        }
+                    }
+                });
+            self.report(
+                r,
+                crate::i18n::t(
+                    "The number is off in this elevation; switch it on again in the view's Properties.",
+                )
+                .to_string(),
+            );
+            self.selection.clear();
+            return;
+        }
         // a level asks first what happens to what is on it
         if let Some(level) = ids.iter().find(|id| self.doc.model().level(**id).is_some()) {
             self.ask_delete_level(*level);
@@ -11667,6 +11700,47 @@ crate::props::row(ui, "File names", |ui| {
                             }
                         }
                     }
+                    // a legend of surface finishes: each to keep or leave
+                    // out, and its words (George 2026-12-24)
+                    if creabim_geom::finishlegend::is_legend(v) {
+                        crate::props::section(ui, "Surface finishes in the legend");
+                        for f in creabim_geom::finishlegend::candidates(self.doc.model(), id) {
+                            let mut on = !v.finishes_off.contains(&f.key);
+                            if ui.checkbox(&mut on, f.words.as_str()).changed() {
+                                v.finishes_off.retain(|k| *k != f.key);
+                                if !on {
+                                    v.finishes_off.push(f.key.clone());
+                                }
+                                label = "Surface finishes in the legend";
+                            }
+                            if !on {
+                                continue;
+                            }
+                            let mut own = v.row_texts.get(&f.key).cloned().unwrap_or_default();
+                            if ui
+                                .push_id(("legend-finish", &f.key), |ui| {
+                                    ui.add(
+                                        egui::TextEdit::multiline(&mut own)
+                                            .desired_rows(1)
+                                            .desired_width(f32::INFINITY)
+                                            .hint_text(crate::i18n::t(
+                                                "Own text of the finish in the legend",
+                                            )),
+                                    )
+                                })
+                                .inner
+                                .on_hover_text(crate::i18n::t("Empty: the material's name"))
+                                .changed()
+                            {
+                                if own.trim().is_empty() {
+                                    v.row_texts.remove(&f.key);
+                                } else {
+                                    v.row_texts.insert(f.key.clone(), own);
+                                }
+                                label = "Own text of the finish in the legend";
+                            }
+                        }
+                    }
                     // a services legend's notes: its own, or the usual ones
                     if matches!(
                         v.kind,
@@ -11813,6 +11887,43 @@ crate::props::row(ui, "File names", |ui| {
                     // on its sheets too, each viewport round its centre
                     if let Some(s) = sheetview::scale_picker(ui, id, v.scale) {
                         rescale = Some((id, s));
+                    }
+                    // an elevation numbers its surface finishes as the
+                    // legend beside it does (George 2026-12-24)
+                    if creabim_geom::finishlegend::is_elevation(v) {
+                        let mut on = !v.finish_marks_off;
+                        if crate::props::switch(ui, &mut on, "Numbers of surface finishes")
+                            .on_hover_text(crate::i18n::t(
+                                "The number of each surface finish on the facade, as the legend beside the elevation lists it. Drag a number to move it.",
+                            ))
+                            .changed()
+                        {
+                            v.finish_marks_off = !on;
+                            label = "Numbers of surface finishes";
+                        }
+                        match creabim_geom::finishlegend::legend_beside(self.doc.model(), id) {
+                            Some(legend) if on => {
+                                let rows =
+                                    creabim_geom::finishlegend::rows(self.doc.model(), legend);
+                                for (i, f) in rows.iter().enumerate() {
+                                    let mut on = !v.finishes_off.contains(&f.key);
+                                    let words = format!("{}  {}", i + 1, f.words);
+                                    if ui.checkbox(&mut on, words).changed() {
+                                        v.finishes_off.retain(|k| *k != f.key);
+                                        if !on {
+                                            v.finishes_off.push(f.key.clone());
+                                        }
+                                        label = "Numbers of surface finishes";
+                                    }
+                                }
+                            }
+                            None if on => {
+                                ui.weak(crate::i18n::t(
+                                    "Place the legend of surface finishes on this elevation's sheet to number the finishes.",
+                                ));
+                            }
+                            _ => {}
+                        }
                     }
                     // a VZT plan writes the rooms' air under their tags
                     // (George 2026-12-14: switchable)
@@ -16946,6 +17057,12 @@ pub(crate) fn with_plan_views(model: Model) -> Model {
     }
     // a VZT sheet with the legend of what it draws (George 2026-12-14)
     if let Some(t) = creabim_geom::docset::vzt_sheet_legends(&model) {
+        tx.ops.extend(t.ops);
+        any = true;
+    }
+    // the elevations with the legend of their surface finishes (George
+    // 2026-12-24)
+    if let Some(t) = creabim_geom::finishlegend::elevation_sheet_legends(&model) {
         tx.ops.extend(t.ops);
         any = true;
     }
