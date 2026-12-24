@@ -1755,7 +1755,7 @@ pub fn ground_snow(tables: &[ParamTable], zone: &str, altitude: f64) -> Option<f
     }
     let a = value(tables, T_SNOW_ZONES, zone, "a")?;
     let b = value(tables, T_SNOW_ZONES, zone, "b")?;
-    (b > 0.0).then(|| a + altitude / b)
+    (b > 0.0).then_some(a + altitude / b)
 }
 
 /// μ1 for a pitch from the table's intervals, linear inside each.

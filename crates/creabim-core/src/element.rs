@@ -3071,6 +3071,14 @@ pub struct View {
     /// background switched on and off).
     #[serde(default, skip_serializing_if = "is_false")]
     pub fitting_bare: bool,
+    /// The surface finishes a legend of them leaves out, or an elevation
+    /// leaves without a number, by the finish's key (George 2026-12-24).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub finishes_off: Vec<String>,
+    /// An elevation without the numbers of the surface finishes, though
+    /// their legend stands beside it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub finish_marks_off: bool,
 }
 
 /// How long a valve's symbol is on paper in a services scheme, mm, unless
@@ -3336,6 +3344,9 @@ pub enum ScheduleCategory {
     /// The legend of materials beside an architectural plan: each
     /// material cut in the plans with a patch of its hatch.
     MaterialLegend,
+    /// The legend of surface finishes beside the elevations: each finish
+    /// they show with its number, colour and words.
+    FinishLegend,
     /// The pipes and ducts of the services by system, type and size with
     /// their lengths, and the valves on them by kind.
     PipeList,
@@ -3475,7 +3486,7 @@ pub enum ScheduleCategory {
 }
 
 impl ScheduleCategory {
-    pub const ALL: [ScheduleCategory; 43] = [
+    pub const ALL: [ScheduleCategory; 44] = [
         ScheduleCategory::Doors,
         ScheduleCategory::Windows,
         ScheduleCategory::Walls,
@@ -3490,6 +3501,7 @@ impl ScheduleCategory {
         ScheduleCategory::ServicesLegend,
         ScheduleCategory::Documents,
         ScheduleCategory::MaterialLegend,
+        ScheduleCategory::FinishLegend,
         ScheduleCategory::PipeList,
         ScheduleCategory::ElectricalList,
         ScheduleCategory::GasList,
@@ -3538,6 +3550,7 @@ impl ScheduleCategory {
             ScheduleCategory::ServicesLegend => return "Services legend".into(),
             ScheduleCategory::Documents => return "List of documentation".into(),
             ScheduleCategory::MaterialLegend => return "Legend of materials".into(),
+            ScheduleCategory::FinishLegend => return "Legend of surface finishes".into(),
             ScheduleCategory::PipeList => return "Pipe list".into(),
             ScheduleCategory::ElectricalList => return "Electrical list".into(),
             ScheduleCategory::GasList => return "Gas list".into(),
@@ -3619,6 +3632,7 @@ impl ScheduleCategory {
             ScheduleCategory::ServicesLegend => "Services legend",
             ScheduleCategory::Documents => "List of documentation",
             ScheduleCategory::MaterialLegend => "Legend of materials",
+            ScheduleCategory::FinishLegend => "Legend of surface finishes",
             ScheduleCategory::PipeList => "Pipe list",
             ScheduleCategory::ElectricalList => "Electrical list",
             ScheduleCategory::GasList => "Gas list",
@@ -3665,6 +3679,7 @@ impl ScheduleCategory {
                 ScheduleCategory::ServicesLegend
                     | ScheduleCategory::Documents
                     | ScheduleCategory::MaterialLegend
+                    | ScheduleCategory::FinishLegend
                     | ScheduleCategory::BoardDiagram
                     | ScheduleCategory::FlashingTable
                     | ScheduleCategory::DrainSections
@@ -3775,6 +3790,8 @@ impl View {
             valve_mm: None,
             valve_bare: false,
             fitting_bare: false,
+            finishes_off: vec![],
+            finish_marks_off: false,
         }
     }
 
@@ -3835,6 +3852,8 @@ impl View {
             valve_mm: None,
             valve_bare: false,
             fitting_bare: false,
+            finishes_off: vec![],
+            finish_marks_off: false,
         }
     }
 }
@@ -3892,6 +3911,8 @@ impl View {
             valve_mm: None,
             valve_bare: false,
             fitting_bare: false,
+            finishes_off: vec![],
+            finish_marks_off: false,
         }
     }
 
@@ -3950,6 +3971,8 @@ impl View {
             valve_mm: None,
             valve_bare: false,
             fitting_bare: false,
+            finishes_off: vec![],
+            finish_marks_off: false,
         }
     }
 
@@ -4013,6 +4036,8 @@ impl View {
             valve_mm: None,
             valve_bare: false,
             fitting_bare: false,
+            finishes_off: vec![],
+            finish_marks_off: false,
         }
     }
 

@@ -61,7 +61,7 @@ impl Board {
 
     /// λ of its EPS, W/(m·K), so that the board's R is the maker's.
     pub fn eps_lambda(&self) -> Option<f64> {
-        (self.eps > 0.0).then(|| self.eps / (self.r - WSC.r))
+        (self.eps > 0.0).then_some(self.eps / (self.r - WSC.r))
     }
 }
 

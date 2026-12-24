@@ -1967,101 +1967,6 @@ fn stirrup_shape(p: &mut Pen2, d: &Detail, s: &Bar, k: f64, x: f64, y: f64, numb
     lo.y - 6.0 - used
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn bar(role: Role, phi: f64, shape: Shape, count: usize) -> Bar {
-        Bar {
-            role,
-            phi,
-            shape,
-            count,
-            spacing: None,
-            zones: vec![],
-        }
-    }
-
-    #[test]
-    fn a_list_column_weighs_its_metres_at_the_rounded_kilograms_a_metre() {
-        let row = |number: usize, metres: f64| ListRow {
-            number,
-            phi: 8.0,
-            length: Some(1.0),
-            count: 1,
-            metres,
-        };
-        // George's sample: R8 550 m at 0,395 kg/m
-        let (m, per, kg) = column_totals(&[row(1, 500.0), row(2, 50.0)], 8.0);
-        assert_eq!((m, per), (550.0, 0.395));
-        assert!((kg - 217.25).abs() < 1e-9, "{kg}");
-        assert_eq!(column_totals(&[row(1, 5.0)], 10.0).0, 0.0);
-    }
-
-    #[test]
-    fn a_ring_positions_runs_are_one_mark_its_metres_summed() {
-        let run = |m: f64| Shape::Run {
-            metres: m,
-            lap: 580.0,
-        };
-        let a = vec![
-            bar(Role::Bottom, 8.0, run(10.0), 2),
-            bar(Role::Top, 8.0, run(10.0), 2),
-        ];
-        let b = vec![
-            bar(Role::Bottom, 8.0, run(5.0), 2),
-            bar(Role::Top, 8.0, run(5.0), 2),
-        ];
-        let m = merged(&[&a, &b]);
-        assert_eq!(m.len(), 1, "{m:?}");
-        // 4 bars × 15 m
-        assert!((m[0].metres() - 60.0).abs() < 1e-9, "{}", m[0].metres());
-    }
-
-    /// Thicker bars typed on one piece of a ring beam run along it only:
-    /// neither they nor the others count over the whole length.
-    #[test]
-    fn a_piece_with_other_bars_does_not_double_the_ring_beams_steel() {
-        let run = |m: f64| Shape::Run {
-            metres: m,
-            lap: 0.0,
-        };
-        let piece = |phi: f64, n: usize, m: f64| ElementBars {
-            id: ElementId::new(),
-            name: String::new(),
-            bars: vec![bar(Role::Bottom, phi, run(m), n)],
-            manual: false,
-            short: vec![],
-            laps: vec![],
-            mandrel: None,
-            along: None,
-        };
-        let (a, b) = (piece(8.0, 4, 6.0), piece(12.0, 6, 3.0));
-        let out = ring_bars(&[(&a, 6.0), (&b, 3.0)], 9.0);
-        let metres = |phi: f64| out.iter().find(|x| x.phi == phi).unwrap().metres();
-        assert!((metres(8.0) - 24.0).abs() < 1e-9, "{out:?}");
-        assert!((metres(12.0) - 18.0).abs() < 1e-9, "{out:?}");
-    }
-
-    #[test]
-    fn the_same_bar_in_two_roles_stays_two_rows() {
-        let s = Shape::Straight { length: 4900.0 };
-        let a = vec![
-            bar(Role::Top, 12.0, s, 2),
-            bar(Role::Distribution, 12.0, s, 2),
-        ];
-        let m = merged(&[&a]);
-        assert_eq!(m.len(), 2);
-        assert_eq!(m[0].key(), m[1].key());
-    }
-
-    #[test]
-    fn levels_are_written_as_the_sample() {
-        assert_eq!(level_text(2.75), "+2,750");
-        assert_eq!(level_text(-0.15), "-0,150");
-    }
-}
-
 // ---- the list of reinforcement (výkaz výstuže) ----
 
 /// One row of the list of reinforcement: a bar mark of the project with
@@ -2496,4 +2401,99 @@ pub fn takeoff_lines(model: &Model) -> Vec<creabim_core::takeoff::Line> {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bar(role: Role, phi: f64, shape: Shape, count: usize) -> Bar {
+        Bar {
+            role,
+            phi,
+            shape,
+            count,
+            spacing: None,
+            zones: vec![],
+        }
+    }
+
+    #[test]
+    fn a_list_column_weighs_its_metres_at_the_rounded_kilograms_a_metre() {
+        let row = |number: usize, metres: f64| ListRow {
+            number,
+            phi: 8.0,
+            length: Some(1.0),
+            count: 1,
+            metres,
+        };
+        // George's sample: R8 550 m at 0,395 kg/m
+        let (m, per, kg) = column_totals(&[row(1, 500.0), row(2, 50.0)], 8.0);
+        assert_eq!((m, per), (550.0, 0.395));
+        assert!((kg - 217.25).abs() < 1e-9, "{kg}");
+        assert_eq!(column_totals(&[row(1, 5.0)], 10.0).0, 0.0);
+    }
+
+    #[test]
+    fn a_ring_positions_runs_are_one_mark_its_metres_summed() {
+        let run = |m: f64| Shape::Run {
+            metres: m,
+            lap: 580.0,
+        };
+        let a = vec![
+            bar(Role::Bottom, 8.0, run(10.0), 2),
+            bar(Role::Top, 8.0, run(10.0), 2),
+        ];
+        let b = vec![
+            bar(Role::Bottom, 8.0, run(5.0), 2),
+            bar(Role::Top, 8.0, run(5.0), 2),
+        ];
+        let m = merged(&[&a, &b]);
+        assert_eq!(m.len(), 1, "{m:?}");
+        // 4 bars × 15 m
+        assert!((m[0].metres() - 60.0).abs() < 1e-9, "{}", m[0].metres());
+    }
+
+    /// Thicker bars typed on one piece of a ring beam run along it only:
+    /// neither they nor the others count over the whole length.
+    #[test]
+    fn a_piece_with_other_bars_does_not_double_the_ring_beams_steel() {
+        let run = |m: f64| Shape::Run {
+            metres: m,
+            lap: 0.0,
+        };
+        let piece = |phi: f64, n: usize, m: f64| ElementBars {
+            id: ElementId::new(),
+            name: String::new(),
+            bars: vec![bar(Role::Bottom, phi, run(m), n)],
+            manual: false,
+            short: vec![],
+            laps: vec![],
+            mandrel: None,
+            along: None,
+        };
+        let (a, b) = (piece(8.0, 4, 6.0), piece(12.0, 6, 3.0));
+        let out = ring_bars(&[(&a, 6.0), (&b, 3.0)], 9.0);
+        let metres = |phi: f64| out.iter().find(|x| x.phi == phi).unwrap().metres();
+        assert!((metres(8.0) - 24.0).abs() < 1e-9, "{out:?}");
+        assert!((metres(12.0) - 18.0).abs() < 1e-9, "{out:?}");
+    }
+
+    #[test]
+    fn the_same_bar_in_two_roles_stays_two_rows() {
+        let s = Shape::Straight { length: 4900.0 };
+        let a = vec![
+            bar(Role::Top, 12.0, s, 2),
+            bar(Role::Distribution, 12.0, s, 2),
+        ];
+        let m = merged(&[&a]);
+        assert_eq!(m.len(), 2);
+        assert_eq!(m[0].key(), m[1].key());
+    }
+
+    #[test]
+    fn levels_are_written_as_the_sample() {
+        assert_eq!(level_text(2.75), "+2,750");
+        assert_eq!(level_text(-0.15), "-0,150");
+    }
 }

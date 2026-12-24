@@ -401,7 +401,7 @@ pub fn fraction(text: &str) -> Option<f64> {
                 creabim_core::fireparams::number(a)?,
                 creabim_core::fireparams::number(b)?,
             );
-            (b != 0.0).then(|| a / b)
+            (b != 0.0).then_some(a / b)
         }
         None => creabim_core::fireparams::number(t),
     }

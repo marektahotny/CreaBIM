@@ -388,249 +388,6 @@ pub fn trade_room_tags(model: &crate::Model) -> Vec<crate::Element> {
     out
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn a_towel_radiator_shows_in_the_architects_drawings_a_panel_does_not() {
-        use crate::catalogue::radiators::{Panel, PanelKind};
-        use crate::catalogue::towels::TowelRail;
-        let mut doc = crate::Document::from_model(crate::sample::sample_house());
-        let level = doc.model().levels().next().unwrap().0.id;
-        let mut put = |c: &crate::objects::CatalogueObject| {
-            let (tx, t) = crate::objects::add_to_model(doc.model(), c);
-            doc.commit(tx).unwrap();
-            let e = crate::objects::instance(t, "R", level, glam::DVec2::new(1.0, 1.0), 0.0);
-            let id = e.id;
-            doc.commit(crate::Transaction::new("r").insert(e)).unwrap();
-            id
-        };
-        let towel = put(&TowelRail {
-            height: 1220,
-            length: 500,
-            range: 0,
-        }
-        .object());
-        let panel = put(&Panel {
-            kind: PanelKind::ALL[2],
-            height: 600,
-            length: 1000,
-            range: 0,
-        }
-        .object());
-        let m = doc.model();
-        assert_eq!(super::belongs_id(m, towel), super::Belongs::Plant);
-        assert_eq!(
-            super::belongs_id(m, panel),
-            super::Belongs::Trade(super::Trade::Heating)
-        );
-    }
-
-    #[test]
-    fn a_room_heat_recovery_unit_shows_in_vzt_and_asr_not_in_zti() {
-        let mut doc = crate::Document::from_model(crate::sample::sample_house());
-        let level = doc.model().levels().next().unwrap().0.id;
-        let mut put = |c: &crate::objects::CatalogueObject| {
-            let (tx, t) = crate::objects::add_to_model(doc.model(), c);
-            doc.commit(tx).unwrap();
-            let e = crate::objects::instance(t, "U", level, glam::DVec2::new(1.0, 1.0), 0.0);
-            let id = e.id;
-            doc.commit(crate::Transaction::new("u").insert(e)).unwrap();
-            id
-        };
-        let room = put(&crate::catalogue::services::room_hrv(
-            "vzt/dec/A50-1",
-            "Blauberg VENTO Expert A50-1 W V.3",
-            0.16,
-            0.45,
-            2.0,
-        ));
-        let central = put(&crate::catalogue::services::hrv_unit(
-            "vzt/rek/duplex",
-            "ATREA DUPLEX",
-            0.6,
-            0.4,
-            0.7,
-            false,
-            None,
-        ));
-        let m = doc.model();
-        assert_eq!(
-            super::belongs_id(m, room),
-            super::Belongs::Device(super::Trade::Ventilation)
-        );
-        assert!(super::Trade::Ventilation.shows_element(m, room));
-        for t in [
-            super::Trade::Plumbing,
-            super::Trade::Heating,
-            super::Trade::Electrical,
-        ] {
-            assert!(!t.shows_element(m, room));
-        }
-        let e = m.get(room).unwrap();
-        assert!(super::Trade::Ventilation.owns(m, e));
-        assert!(!super::Trade::Heating.owns(m, e));
-        // the central unit stays plant, every drawing shows it
-        assert_eq!(super::belongs_id(m, central), super::Belongs::Plant);
-    }
-
-    /// Each trade's drawings show its own penetrations alone: the heat
-    /// recovery's holes the ventilation's, one drawn in ZTI the
-    /// plumbing's, one drawn in the architect's drawings no trade's
-    /// (George 2026-12-12: "v ZTI nechcem vidieť prestup z VZT a ASR").
-    #[test]
-    fn each_trade_shows_its_own_penetrations() {
-        let mut m = crate::sample::sample_house();
-        let wall = m
-            .iter()
-            .find(|e| matches!(e.kind, crate::ElementKind::Wall(_)))
-            .unwrap()
-            .id;
-        let hole = |name: &str, trade: Option<super::Trade>, sill: f64| {
-            crate::Element::new(
-                name,
-                crate::ElementKind::Opening(crate::Opening {
-                    host: wall,
-                    kind: crate::OpeningKind::Hole,
-                    offset: 0.5,
-                    sill,
-                    width: 0.18,
-                    height: 0.18,
-                    penetration: trade.map(|t| crate::Penetration {
-                        trade: Some(t),
-                        ..Default::default()
-                    }),
-                    niche_depth: None,
-                    head: None,
-                    garage: None,
-                    material: None,
-                    frame: Default::default(),
-                    flip_hand: false,
-                    flip_facing: false,
-                    no_outer_sill: false,
-                    no_inner_sill: false,
-                    threshold: false,
-                    threshold_material: None,
-                    setback: None,
-                    reveal: None,
-                    division: None,
-                    door: None,
-                    texts: None,
-                    performance: None,
-                }),
-            )
-        };
-        let vzt = hole(super::HRV_HOLE_NAME, None, 2.0);
-        let zti = hole("Penetration", Some(super::Trade::Plumbing), 1.0);
-        let asr = hole("Penetration", None, 1.0);
-        // a passage to the floor is no penetration: every drawing
-        let mut gap = hole("Opening", None, 0.0);
-        if let crate::ElementKind::Opening(o) = &mut gap.kind {
-            o.height = 2.0;
-            o.width = 0.9;
-        }
-        let ids = [vzt.id, zti.id, asr.id, gap.id];
-        for e in [vzt, zti, asr, gap] {
-            m.insert(e).unwrap();
-        }
-        use super::{Belongs, Trade};
-        assert_eq!(belongs_id(&m, ids[0]), Belongs::Device(Trade::Ventilation));
-        assert_eq!(belongs_id(&m, ids[1]), Belongs::Device(Trade::Plumbing));
-        assert_eq!(belongs_id(&m, ids[2]), Belongs::Architect);
-        assert_eq!(belongs_id(&m, ids[3]), Belongs::Building);
-        assert!(Trade::Ventilation.shows_element(&m, ids[0]));
-        assert!(!Trade::Plumbing.shows_element(&m, ids[0]));
-        assert!(Trade::Plumbing.shows_element(&m, ids[1]));
-        assert!(!Trade::Heating.shows_element(&m, ids[1]));
-        for t in Trade::ALL {
-            assert!(!t.shows_element(&m, ids[2]));
-            assert!(t.shows_element(&m, ids[3]));
-        }
-    }
-
-    use super::*;
-    use crate::{ElementKind, ViewKind};
-
-    fn plan() -> View {
-        let m = crate::sample::sample_house();
-        let v = m
-            .iter()
-            .find_map(|e| match &e.kind {
-                ElementKind::View(v) if matches!(v.kind, ViewKind::Plan { .. }) => Some(v.clone()),
-                _ => None,
-            })
-            .unwrap();
-        v
-    }
-
-    #[test]
-    fn a_blind_drawing_is_outlines_with_nothing_written_on_it() {
-        let mut v = plan();
-        assert_eq!(DisplayMode::of(&v), DisplayMode::Architecture);
-        DisplayMode::Blind.apply(&mut v);
-        assert_eq!(DisplayMode::of(&v), DisplayMode::Blind);
-        assert_eq!(v.graphics.drawing_style, DrawingStyle::Clean);
-        assert!(v.hidden.hides_category(Category::Dimensions));
-        assert!(v.hidden.hides_category(Category::Pipes));
-        // walls in one thin line, not halftone
-        let walls = v
-            .look
-            .overrides
-            .iter()
-            .find(|o| o.target == Target::Category(Category::Walls))
-            .unwrap();
-        assert!(walls.cut_weight.is_some() && !walls.halftone);
-        assert_eq!(v.room_tags, Some(false));
-    }
-
-    #[test]
-    fn services_stand_out_over_the_building_in_halftone_and_it_comes_back() {
-        let mut v = plan();
-        // the architect's drawing leaves the trades' pipes out
-        DisplayMode::Architecture.apply(&mut v);
-        assert!(v.hidden.hides_category(Category::Pipes));
-        let was = v.clone();
-        DisplayMode::Services.apply(&mut v);
-        assert_eq!(DisplayMode::of(&v), DisplayMode::Services);
-        assert!(!v.hidden.hides_category(Category::Pipes));
-        // the trade dimensions its own drawing
-        assert!(!v.hidden.hides_category(Category::Dimensions));
-        assert!(v.hidden.hides_category(Category::SectionMarks));
-        // one from before, with all of it hidden, shows it again once
-        let mut old = v.clone();
-        for c in ANNOTATION {
-            old.hidden.set_category(c, true);
-        }
-        assert!(DisplayMode::show_own_annotation(&mut old));
-        assert!(!DisplayMode::show_own_annotation(&mut old));
-        assert_eq!(old, v);
-        let half = |c: Category| {
-            v.look
-                .overrides
-                .iter()
-                .any(|o| o.target == Target::Category(c) && o.halftone)
-        };
-        assert!(half(Category::Walls) && half(Category::Stairs));
-        assert!(!half(Category::Pipes) && !half(Category::Objects));
-        DisplayMode::Architecture.apply(&mut v);
-        assert_eq!(v, was);
-    }
-
-    #[test]
-    fn a_drawing_is_for_the_architect_a_trade_or_the_coordination() {
-        let mut v = plan();
-        for p in Purpose::all() {
-            p.apply(&mut v);
-            assert_eq!(Purpose::of(&v), p);
-        }
-        // coordination: every trade, none left out
-        Purpose::Coordination.apply(&mut v);
-        assert!(v.coordination && v.trade.is_none());
-        assert_eq!(DisplayMode::of(&v), DisplayMode::Services);
-        Purpose::Architecture.apply(&mut v);
-        assert!(!v.coordination);
-    }
-}
-
 /// The trade a services drawing is for: it shows that trade's pipes and
 /// equipment only (ZTI and VYK plans of one storey differ by it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1018,5 +775,248 @@ pub fn belongs(model: &crate::Model, e: &crate::Element) -> Belongs {
             penetration_belongs(s.penetration.as_ref(), &e.name)
         }
         _ => Belongs::Building,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_towel_radiator_shows_in_the_architects_drawings_a_panel_does_not() {
+        use crate::catalogue::radiators::{Panel, PanelKind};
+        use crate::catalogue::towels::TowelRail;
+        let mut doc = crate::Document::from_model(crate::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let mut put = |c: &crate::objects::CatalogueObject| {
+            let (tx, t) = crate::objects::add_to_model(doc.model(), c);
+            doc.commit(tx).unwrap();
+            let e = crate::objects::instance(t, "R", level, glam::DVec2::new(1.0, 1.0), 0.0);
+            let id = e.id;
+            doc.commit(crate::Transaction::new("r").insert(e)).unwrap();
+            id
+        };
+        let towel = put(&TowelRail {
+            height: 1220,
+            length: 500,
+            range: 0,
+        }
+        .object());
+        let panel = put(&Panel {
+            kind: PanelKind::ALL[2],
+            height: 600,
+            length: 1000,
+            range: 0,
+        }
+        .object());
+        let m = doc.model();
+        assert_eq!(super::belongs_id(m, towel), super::Belongs::Plant);
+        assert_eq!(
+            super::belongs_id(m, panel),
+            super::Belongs::Trade(super::Trade::Heating)
+        );
+    }
+
+    #[test]
+    fn a_room_heat_recovery_unit_shows_in_vzt_and_asr_not_in_zti() {
+        let mut doc = crate::Document::from_model(crate::sample::sample_house());
+        let level = doc.model().levels().next().unwrap().0.id;
+        let mut put = |c: &crate::objects::CatalogueObject| {
+            let (tx, t) = crate::objects::add_to_model(doc.model(), c);
+            doc.commit(tx).unwrap();
+            let e = crate::objects::instance(t, "U", level, glam::DVec2::new(1.0, 1.0), 0.0);
+            let id = e.id;
+            doc.commit(crate::Transaction::new("u").insert(e)).unwrap();
+            id
+        };
+        let room = put(&crate::catalogue::services::room_hrv(
+            "vzt/dec/A50-1",
+            "Blauberg VENTO Expert A50-1 W V.3",
+            0.16,
+            0.45,
+            2.0,
+        ));
+        let central = put(&crate::catalogue::services::hrv_unit(
+            "vzt/rek/duplex",
+            "ATREA DUPLEX",
+            0.6,
+            0.4,
+            0.7,
+            false,
+            None,
+        ));
+        let m = doc.model();
+        assert_eq!(
+            super::belongs_id(m, room),
+            super::Belongs::Device(super::Trade::Ventilation)
+        );
+        assert!(super::Trade::Ventilation.shows_element(m, room));
+        for t in [
+            super::Trade::Plumbing,
+            super::Trade::Heating,
+            super::Trade::Electrical,
+        ] {
+            assert!(!t.shows_element(m, room));
+        }
+        let e = m.get(room).unwrap();
+        assert!(super::Trade::Ventilation.owns(m, e));
+        assert!(!super::Trade::Heating.owns(m, e));
+        // the central unit stays plant, every drawing shows it
+        assert_eq!(super::belongs_id(m, central), super::Belongs::Plant);
+    }
+
+    /// Each trade's drawings show its own penetrations alone: the heat
+    /// recovery's holes the ventilation's, one drawn in ZTI the
+    /// plumbing's, one drawn in the architect's drawings no trade's
+    /// (George 2026-12-12: "v ZTI nechcem vidieť prestup z VZT a ASR").
+    #[test]
+    fn each_trade_shows_its_own_penetrations() {
+        let mut m = crate::sample::sample_house();
+        let wall = m
+            .iter()
+            .find(|e| matches!(e.kind, crate::ElementKind::Wall(_)))
+            .unwrap()
+            .id;
+        let hole = |name: &str, trade: Option<super::Trade>, sill: f64| {
+            crate::Element::new(
+                name,
+                crate::ElementKind::Opening(crate::Opening {
+                    host: wall,
+                    kind: crate::OpeningKind::Hole,
+                    offset: 0.5,
+                    sill,
+                    width: 0.18,
+                    height: 0.18,
+                    penetration: trade.map(|t| crate::Penetration {
+                        trade: Some(t),
+                        ..Default::default()
+                    }),
+                    niche_depth: None,
+                    head: None,
+                    garage: None,
+                    material: None,
+                    frame: Default::default(),
+                    flip_hand: false,
+                    flip_facing: false,
+                    no_outer_sill: false,
+                    no_inner_sill: false,
+                    threshold: false,
+                    threshold_material: None,
+                    setback: None,
+                    reveal: None,
+                    division: None,
+                    door: None,
+                    texts: None,
+                    performance: None,
+                }),
+            )
+        };
+        let vzt = hole(super::HRV_HOLE_NAME, None, 2.0);
+        let zti = hole("Penetration", Some(super::Trade::Plumbing), 1.0);
+        let asr = hole("Penetration", None, 1.0);
+        // a passage to the floor is no penetration: every drawing
+        let mut gap = hole("Opening", None, 0.0);
+        if let crate::ElementKind::Opening(o) = &mut gap.kind {
+            o.height = 2.0;
+            o.width = 0.9;
+        }
+        let ids = [vzt.id, zti.id, asr.id, gap.id];
+        for e in [vzt, zti, asr, gap] {
+            m.insert(e).unwrap();
+        }
+        use super::{Belongs, Trade};
+        assert_eq!(belongs_id(&m, ids[0]), Belongs::Device(Trade::Ventilation));
+        assert_eq!(belongs_id(&m, ids[1]), Belongs::Device(Trade::Plumbing));
+        assert_eq!(belongs_id(&m, ids[2]), Belongs::Architect);
+        assert_eq!(belongs_id(&m, ids[3]), Belongs::Building);
+        assert!(Trade::Ventilation.shows_element(&m, ids[0]));
+        assert!(!Trade::Plumbing.shows_element(&m, ids[0]));
+        assert!(Trade::Plumbing.shows_element(&m, ids[1]));
+        assert!(!Trade::Heating.shows_element(&m, ids[1]));
+        for t in Trade::ALL {
+            assert!(!t.shows_element(&m, ids[2]));
+            assert!(t.shows_element(&m, ids[3]));
+        }
+    }
+
+    use super::*;
+    use crate::{ElementKind, ViewKind};
+
+    fn plan() -> View {
+        let m = crate::sample::sample_house();
+        let v = m
+            .iter()
+            .find_map(|e| match &e.kind {
+                ElementKind::View(v) if matches!(v.kind, ViewKind::Plan { .. }) => Some(v.clone()),
+                _ => None,
+            })
+            .unwrap();
+        v
+    }
+
+    #[test]
+    fn a_blind_drawing_is_outlines_with_nothing_written_on_it() {
+        let mut v = plan();
+        assert_eq!(DisplayMode::of(&v), DisplayMode::Architecture);
+        DisplayMode::Blind.apply(&mut v);
+        assert_eq!(DisplayMode::of(&v), DisplayMode::Blind);
+        assert_eq!(v.graphics.drawing_style, DrawingStyle::Clean);
+        assert!(v.hidden.hides_category(Category::Dimensions));
+        assert!(v.hidden.hides_category(Category::Pipes));
+        // walls in one thin line, not halftone
+        let walls = v
+            .look
+            .overrides
+            .iter()
+            .find(|o| o.target == Target::Category(Category::Walls))
+            .unwrap();
+        assert!(walls.cut_weight.is_some() && !walls.halftone);
+        assert_eq!(v.room_tags, Some(false));
+    }
+
+    #[test]
+    fn services_stand_out_over_the_building_in_halftone_and_it_comes_back() {
+        let mut v = plan();
+        // the architect's drawing leaves the trades' pipes out
+        DisplayMode::Architecture.apply(&mut v);
+        assert!(v.hidden.hides_category(Category::Pipes));
+        let was = v.clone();
+        DisplayMode::Services.apply(&mut v);
+        assert_eq!(DisplayMode::of(&v), DisplayMode::Services);
+        assert!(!v.hidden.hides_category(Category::Pipes));
+        // the trade dimensions its own drawing
+        assert!(!v.hidden.hides_category(Category::Dimensions));
+        assert!(v.hidden.hides_category(Category::SectionMarks));
+        // one from before, with all of it hidden, shows it again once
+        let mut old = v.clone();
+        for c in ANNOTATION {
+            old.hidden.set_category(c, true);
+        }
+        assert!(DisplayMode::show_own_annotation(&mut old));
+        assert!(!DisplayMode::show_own_annotation(&mut old));
+        assert_eq!(old, v);
+        let half = |c: Category| {
+            v.look
+                .overrides
+                .iter()
+                .any(|o| o.target == Target::Category(c) && o.halftone)
+        };
+        assert!(half(Category::Walls) && half(Category::Stairs));
+        assert!(!half(Category::Pipes) && !half(Category::Objects));
+        DisplayMode::Architecture.apply(&mut v);
+        assert_eq!(v, was);
+    }
+
+    #[test]
+    fn a_drawing_is_for_the_architect_a_trade_or_the_coordination() {
+        let mut v = plan();
+        for p in Purpose::all() {
+            p.apply(&mut v);
+            assert_eq!(Purpose::of(&v), p);
+        }
+        // coordination: every trade, none left out
+        Purpose::Coordination.apply(&mut v);
+        assert!(v.coordination && v.trade.is_none());
+        assert_eq!(DisplayMode::of(&v), DisplayMode::Services);
+        Purpose::Architecture.apply(&mut v);
+        assert!(!v.coordination);
     }
 }

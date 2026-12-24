@@ -48,6 +48,10 @@ Under each viewport is its **title**. In the viewport's *Properties*: show or hi
 
 Select a placed legend of rooms or any other list and its column lines show handles. Drag the line between two columns to make the column on its left wider or narrower, by half a millimetre; the columns after it move along. The legends of services and of materials have two columns, the sample or symbol and its words, which wrap to the width you set. Double-click a line to give its column its own width back. The widths belong to the list's view, so it looks the same on every sheet it is placed on.
 
+## Legend of surface finishes
+
+The sheet of the elevations carries a legend of their surface finishes: a number, a sample in the elevation's colour and the finish's name, read from the model. The same number stands on the façade in every elevation on that sheet. Drag a number to move it; a line leads back to its surface. `Delete` switches the picked number off in that elevation, and the elevation's Properties switch it on again. Open the legend itself to write a finish's own words over its name; its Properties leave a finish out.
+
 ## Title pages
 
 **Drawings to print** makes a title page for the project and one for each part of the documentation that has drawings (C, D.1 ASR, D.3 ZTI, D.4 VYK, D.5 ELI, D.6 VZT, D.7 PLY, D.8 MPL), numbered before the part's drawings (`S01_ZTI_000_TIT`). They are filled from *Project information*: the design office and its contact, the stage's heading (or your own *Heading*), the building, the client, the site and plots, the three names, the job number and the date. A part's page shows its mark and name, the project's page the building in 3D in its frame. Four A6 title pages fit an A4, one for each set, numbered volume 1 to 4. Set *Sets* in the sheet's properties: fewer than four leaves places empty, more than four adds pages numbered on (5 to 8 on the second, 9 to 12 on the third). A title page stays upright whatever paper is picked. Title pages are not listed in the list of documentation.

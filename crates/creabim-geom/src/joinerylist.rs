@@ -320,6 +320,33 @@ fn door_words(o: &Opening) -> String {
     out.join(", ")
 }
 
+/// The finish of a window's or door's frame as the lists write it (its
+/// own words, else its material), empty where the model names none.
+pub(crate) fn finish_words(model: &Model, id: ElementId, o: &Opening) -> String {
+    let own = o
+        .texts
+        .as_ref()
+        .map(|t| t.finish.trim())
+        .unwrap_or_default();
+    if !own.is_empty() {
+        return own.to_string();
+    }
+    model
+        .get(id)
+        .and_then(|e| creabim_core::material_of(model, e))
+        .map(|(m, _)| tr(&m.name))
+        .unwrap_or_default()
+}
+
+/// The finish of a roof window, as the lists write it.
+pub(crate) fn roof_finish_words(
+    model: &Model,
+    id: ElementId,
+    w: &creabim_core::roofwindow::RoofWindow,
+) -> String {
+    roof_told(model, id, w).1
+}
+
 /// What the list says of `o` where its own texts say nothing, worded
 /// as PilonDesigner's list and the lists of Slovak practice: how it is
 /// made and opens, exactly as its editor divides it (George 2026-12-16),
@@ -390,15 +417,7 @@ fn told(model: &Model, id: ElementId, o: &Opening) -> (String, String, String) {
             division_words(&node)
         )
     };
-    let finish = if !own.finish.is_empty() {
-        own.finish
-    } else {
-        model
-            .get(id)
-            .and_then(|e| creabim_core::material_of(model, e))
-            .map(|(m, _)| tr(&m.name))
-            .unwrap_or_default()
-    };
+    let finish = finish_words(model, id, o);
     let note = if !own.note.is_empty() {
         own.note
     } else if let Some(g) = o.garage.filter(|_| o.is_garage()) {

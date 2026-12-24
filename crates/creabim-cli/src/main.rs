@@ -1541,6 +1541,11 @@ fn load(path: &str) -> Result<Model, String> {
     if let Some(tx) = creabim_geom::docset::vzt_sheet_legends(&m) {
         let _ = tx.apply(&mut m);
     }
+    // and the elevations with the legend of their surface finishes
+    // (George 2026-12-24)
+    if let Some(tx) = creabim_geom::finishlegend::elevation_sheet_legends(&m) {
+        let _ = tx.apply(&mut m);
+    }
     Ok(m)
 }
 
