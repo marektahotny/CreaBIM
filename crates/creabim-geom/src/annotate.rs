@@ -428,12 +428,18 @@ pub fn centre(model: &Model, id: ElementId) -> Option<DVec3> {
             let middle = o.iter().copied().sum::<DVec2>() / o.len().max(1) as f64;
             middle.extend(c.span(model).0)
         }
-        // columns, beams, roofs, stairs and railings: the middle of their shape
+        // a dormer: the middle of its front, halfway up to its eaves (its
+        // walls and roof are elements of their own)
+        ElementKind::Dormer(d) => d.at.extend(elevation(d.level) + d.eave / 2.0),
+        // columns, beams, roofs, stairs, railings, chimneys, pipes...: the
+        // middle of their shape
         k if creabim_core::members::is_member(k) => {
             let (mesh, _) = crate::members::member_mesh(model, e)?;
             let (lo, hi) = mesh.bounds()?;
             ((lo + hi) / 2.0).as_dvec3()
         }
+        // a hole through the floors: its middle in plan, at its foot
+        ElementKind::Shaft(s) => s.centre().extend(s.span(model).0),
         _ => return None,
     })
 }
@@ -493,7 +499,9 @@ pub fn door_hand(model: &Model, id: ElementId) -> Option<&'static str> {
 /// The way a door's or window's tag may stand off its wall in a plan (a
 /// unit vector square to the wall, in the view); none for other tags.
 pub fn tag_normal(model: &Model, view: &View, tag: &creabim_core::Tag) -> Option<DVec2> {
-    if !matches!(view.kind, ViewKind::Plan { .. }) {
+    // (one showing parameters picked for it is a block of lines, placed
+    // freely)
+    if !matches!(view.kind, ViewKind::Plan { .. }) || tag.is_custom() {
         return None;
     }
     let ElementKind::Opening(o) = &model.get(tag.host)?.kind else {
@@ -777,6 +785,20 @@ pub fn pump_text(v: &creabim_core::mep::Valve) -> String {
     s
 }
 
+/// What tag `t` reads: the parameters picked for it, its host's material,
+/// or its usual text; and whether it sits in a circle.
+pub fn tag_reads(model: &Model, t: &creabim_core::Tag) -> (String, bool) {
+    if t.is_custom() {
+        if let Some(text) = crate::tagfields::text(model, t.host, &t.shows) {
+            return (text, false);
+        }
+    }
+    if t.material {
+        return (material_text(model, t.host), false);
+    }
+    tag_text(model, t.host)
+}
+
 pub fn tag_text(model: &Model, id: ElementId) -> (String, bool) {
     let Some(e) = model.get(id) else {
         return (String::new(), false);
@@ -860,27 +882,14 @@ pub fn tag_text(model: &Model, id: ElementId) -> (String, bool) {
             Some(m) => (m, true),
             None => (e.name.clone(), false),
         },
-        ElementKind::Footing(f) => (
-            match f.kind {
-                creabim_core::FootingKind::Strip => {
-                    format!("{} × {}", tag(f.width), tag(f.thickness))
-                }
-                creabim_core::FootingKind::Pad => format!(
-                    "{} × {} × {}",
-                    tag(f.width),
-                    tag(f.length),
-                    tag(f.thickness)
-                ),
-                creabim_core::FootingKind::Pile => {
-                    format!("Ø {} L {}", tag(f.width), tag(f.thickness))
-                }
-            },
-            false,
-        ),
+        ElementKind::Footing(f) => (crate::tagfields::footing_size(model, f), false),
         ElementKind::Room(_) => (room_tag_text(model, id, &[]), false),
         // a ceiling: its height above the floor, as reflected ceiling plans write it
         ElementKind::Ceiling(c) => (format!("CLG +{}", tag(c.height)), false),
-        _ => (e.name.clone(), false),
+        ElementKind::Pipe(p) => (crate::mep::pipe_text(p), false),
+        // what else there is: a chimney with its flues and size, a valve
+        // by its kind, the rest by its name (George 2026-12-25)
+        _ => (crate::tagfields::usual(model, e), false),
     }
 }
 
@@ -3262,8 +3271,9 @@ pub fn annotations_of(
                     continue;
                 }
                 // a material tag reads the build-up (Annotate step 5)
-                let (text, round) = if t.material {
-                    (material_text(model, t.host), false)
+                let own = t.is_custom();
+                let (text, round) = if own || t.material {
+                    tag_reads(model, t)
                 } else if t.top {
                     // read where its leader ends (a gable's crown rises)
                     let at = t.end.map(|e| c.truncate() + e);
@@ -3283,7 +3293,7 @@ pub fn annotations_of(
                 // alone, moved freely (George 2026-12-03)
                 // in its network's colour, as the samples write them
                 let abbreviation = model.get(t.host).filter(|h| {
-                    !t.material && crate::siteobjects::abbreviation(model, h).is_some()
+                    !t.material && !own && crate::siteobjects::abbreviation(model, h).is_some()
                 });
                 if let Some(h) = abbreviation {
                     look.shape = TagShape::TextOnly;
@@ -3297,6 +3307,7 @@ pub fn annotations_of(
                 // background, moved freely with no line back to the
                 // radiator (George 2026-11-28)
                 let radiator = !t.material
+                    && !own
                     && model
                         .get(t.host)
                         .is_some_and(|h| radiator_text(model, h).is_some());

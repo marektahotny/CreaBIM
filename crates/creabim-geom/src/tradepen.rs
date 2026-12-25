@@ -614,11 +614,7 @@ fn labels(t: &creabim_core::Tag, c: &Crossing, anchor: DVec2) -> bool {
 /// A penetration's label tag: on the pipe, its `end` where the
 /// penetration is in plan (so a pipe through several walls has one each).
 pub fn is_label_tag(model: &Model, t: &creabim_core::Tag) -> bool {
-    t.end.is_some()
-        && matches!(
-            model.get(t.host).map(|h| &h.kind),
-            Some(ElementKind::Pipe(_))
-        )
+    t.labels_penetration(model)
 }
 
 /// The floor plans the penetrations are taken over into: the architect's

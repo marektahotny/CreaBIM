@@ -16,6 +16,7 @@ pub mod fence;
 pub mod netlines;
 pub mod retaining;
 pub mod roadplan;
+pub mod tagfields;
 pub mod turn;
 pub mod turningplan;
 

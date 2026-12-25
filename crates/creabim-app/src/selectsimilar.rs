@@ -46,6 +46,49 @@ fn host_category(model: &Model, host: ElementId) -> Option<Category> {
         .and_then(|h| Category::of(h, &cutters(model)))
 }
 
+/// Make the tags like `tag` (of the same kind of host, in its view) show
+/// what it shows, in one step. Returns how many changed.
+pub(super) fn same_shows(
+    doc: &mut creabim_core::Document,
+    tag: ElementId,
+) -> Result<usize, creabim_core::ModelError> {
+    let model = doc.model();
+    let Some(ElementKind::Tag(t)) = model.get(tag).map(|e| &e.kind) else {
+        return Ok(0);
+    };
+    let (view, shows, material) = (t.view, t.shows.clone(), t.material);
+    let kind = host_category(model, t.host);
+    let mut tx = Transaction::new("Tag shows");
+    let mut n = 0;
+    for e in model.iter() {
+        let ElementKind::Tag(x) = &e.kind else {
+            continue;
+        };
+        // (the program's own labels and tables stay what they are)
+        if x.view != view
+            || x.ufh
+            || x.underside
+            || x.top
+            || x.labels_penetration(model)
+            || (x.shows == shows && x.material == material)
+            || host_category(model, x.host) != kind
+        {
+            continue;
+        }
+        let mut after = e.clone();
+        if let ElementKind::Tag(x) = &mut after.kind {
+            x.shows = shows.clone();
+            x.material = material;
+        }
+        tx = tx.replace(e.clone(), after);
+        n += 1;
+    }
+    if n > 0 {
+        doc.commit(tx)?;
+    }
+    Ok(n)
+}
+
 /// The elements of `model` like those in `seeds`, by `how`; with `within`,
 /// only those among it (what a view shows).
 pub(super) fn similar(

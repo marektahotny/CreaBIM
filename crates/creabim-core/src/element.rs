@@ -1208,6 +1208,10 @@ pub struct Tag {
     /// number and area.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<crate::room::RoomField>,
+    /// For any other element's tag, what it shows, a line each, in order;
+    /// none shows the element's usual text (George 2026-12-25).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shows: Vec<crate::tagfield::TagField>,
     /// A bend in its leader, from the host's centre like `offset`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub elbow: Option<DVec2>,
@@ -1225,6 +1229,8 @@ pub struct Tag {
     pub material: bool,
     /// Its leader is as long as it was dragged: a door's or window's mark
     /// keeps no room clear for the leaf or the numbers on its leader.
+    /// On a pipe: put there by hand, not a penetration's label
+    /// ([`Tag::labels_penetration`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub placed: bool,
     /// A roof timber's or steel member's underside height in a box
@@ -1264,6 +1270,7 @@ impl Tag {
             style: None,
             color: None,
             fields: Vec::new(),
+            shows: Vec::new(),
             elbow: None,
             end: None,
             leader_end: None,
@@ -1276,6 +1283,28 @@ impl Tag {
             back: false,
             size: None,
         }
+    }
+
+    /// Does it show parameters picked for it, not its host's usual text?
+    /// (The mark alone is what it reads anyway.)
+    pub fn is_custom(&self) -> bool {
+        !self.material
+            && !matches!(
+                self.shows.as_slice(),
+                [] | [crate::tagfield::TagField::Mark]
+            )
+    }
+
+    /// Is it a penetration's label, which the program puts on the pipe
+    /// that makes it with its leader's end at the penetration? A tag put
+    /// on a pipe by hand is `placed`.
+    pub fn labels_penetration(&self, model: &crate::Model) -> bool {
+        self.end.is_some()
+            && !self.placed
+            && matches!(
+                model.get(self.host).map(|h| &h.kind),
+                Some(ElementKind::Pipe(_))
+            )
     }
 }
 

@@ -5,12 +5,20 @@
 ## Označovanie {#tagging}
 
 1. Zvoľte nástroj **Značka**.
-2. Kliknite na dvere, okno, stenu, dosku, strechu, stĺp, nosník, schodisko, zábradlie, kus nábytku alebo zariaďovací predmet.
+2. Kliknite na ľubovoľný prvok: dvere, stenu, strechu, nosník, komín, základ, potrubie, armatúru, žľab, spevnenú plochu, kus nábytku...
 3. Kliknite, kam má ísť jeho značka.
 
 Keď nie je nič vybrané, `T` zvolí nástroj Značka.
 
 **Označiť všetko** (karta *Anotácie*, `Shift+T`) označí každé dvere, okno, zariaďovací predmet a miestnosť v pohľade v popredí, ktoré ešte nemajú značku. **Označiť otvory** v hlavičke pohľadu označí len dvere a okná a **Označiť predmety** každú zásuvku, vypínač, svietidlo, vpust, vykurovacie teleso a ďalší prvok TZB na jeho podlaží; nábytok a sanitárnu keramiku označujte jednotlivo.
+
+## Čo značka popisuje {#what-a-tag-describes}
+
+**Zobrazuje** vo voľbách nástroja určuje, čo popisujú nové značky: ID prvku (jeho označenie), názov, typ alebo výrobok, materiál, skladbu, rozmer, prieduch, hrúbku, šírku, výšku, dĺžku, plochu, objem, hmotnosť, sklon, podlažie, hornú a spodnú hranu, os, systém a izoláciu potrubia, súčiniteľ U, požiarnu odolnosť. Vyberte jeden alebo viac parametrov; značka napíše každý na samostatný riadok, ID prvku ako prvé. Parameter, ktorý prvok nemá, vynechá.
+
+*Vlastnosti* umiestnenej značky uvádzajú, čo jej prvok má, aj s hodnotami: zaškrtnite, čo má značka zobrazovať, a šípkou posuniete riadok vyššie. Ak prvok ešte nemá ID, zadáte ho tam v poli **ID prvku**; je to to isté označenie ako vo *Vlastnostiach* prvku. Keď nie je zaškrtnuté nič, značka uvádza zvyčajný text prvku. **Rovnako pre podobné značky** dá rovnaké riadky všetkým značkám rovnakého druhu prvkov v pohľade.
+
+Hodnoty sa čítajú z modelu, takže sa menia s ním. Plochy a objemy sú z vlastných rozmerov prvku; kde z nich nevychádza presná hodnota (stena pod šikmou strechou), značka ich neponúka.
 
 ## Značky materiálu {#material-tags}
 
