@@ -68,7 +68,7 @@ impl CreaBimApp {
             let tables = creabim_core::room::project_tables(model);
             let rules = Rules::read(&tables)?;
             let scene = creabim_geom::scene::shared_scene(model);
-            let s = timed!("sunlight", sunlight::check(model, &scene, &rules, &st));
+            let s = sunlight::check(model, &scene, &rules, &st);
             let set = sunlight::results(&s, &st);
             let written = results::is_written(model, &set);
             Some((rules, s, set, written))
