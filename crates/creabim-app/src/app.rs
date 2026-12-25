@@ -13959,7 +13959,10 @@ crate::props::row(ui, "File names", |ui| {
                     }
                     // the bar marks of concrete beams and columns (George
                     // 2026-12-09, columns 2026-12-22)
-                    if matches!(k, ElementKind::Beam(_) | ElementKind::Column(_)) {
+                    if matches!(
+                        k,
+                        ElementKind::Beam(_) | ElementKind::Column(_) | ElementKind::Stair(_)
+                    ) {
                         let l = self.rebar_fields(ui, &e, k);
                         if !l.is_empty() {
                             label = l;

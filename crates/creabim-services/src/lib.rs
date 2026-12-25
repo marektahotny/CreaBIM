@@ -71,6 +71,7 @@ pub mod radiators;
 pub mod rcbars;
 pub mod rccolumn;
 pub mod rclintel;
+pub mod rcstair;
 pub mod recuperation;
 pub mod refrigerant;
 pub mod resize;

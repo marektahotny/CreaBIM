@@ -114,6 +114,7 @@ pub mod soffit;
 pub mod split;
 pub mod staircheck;
 pub mod stairdraw;
+pub mod stairjoint;
 pub mod stairshape;
 pub mod starter;
 pub mod steeltables;

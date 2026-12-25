@@ -91,6 +91,22 @@ pub enum Shape {
     /// bent up 90° by `hook` (outer sizes): a lintel's bottom bars that
     /// anchor only with hooks (STN EN 1992-1-1 Figure 8.1 b).
     Hooked { length: f64, hook: f64 },
+    /// A bar bent several times in one plane (a stair flight's): its legs
+    /// one after another and, between them, how far it turns, degrees,
+    /// to the left positive; the legs not used are 0.
+    Bent { legs: [f64; 5], turns: [f64; 4] },
+}
+
+/// Where a bar lies in the elevation of the element it is drawn in (a
+/// stair's): the flight, its start from the flight's first riser, mm
+/// (along, up), and which way it sets off, degrees. Bars seen end on
+/// (distribution bars) lie one after another from there, at their
+/// spacing.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BarAt {
+    pub flight: usize,
+    pub at: [f64; 2],
+    pub dir: f64,
 }
 
 /// Which ends a closer zone is at.
@@ -148,6 +164,9 @@ pub struct Bar {
     /// middle's).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub zones: Vec<Zone>,
+    /// Where it lies, for a stair's bars (else by its role).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<BarAt>,
 }
 
 /// An element's reinforcement typed by hand.
@@ -214,6 +233,16 @@ impl Bar {
             Shape::Hooked { length, hook } => {
                 format!("U{}/{}+{}", n(self.phi), n(length), n(hook))
             }
+            Shape::Bent { legs, turns } => {
+                let k = legs.iter().filter(|l| **l > 0.0).count();
+                let list = |v: &[f64]| v.iter().map(|x| n(*x)).collect::<Vec<_>>().join(",");
+                format!(
+                    "B{}/{}@{}",
+                    n(self.phi),
+                    list(&legs[..k]),
+                    list(&turns[..k.saturating_sub(1).min(4)])
+                )
+            }
         }
     }
 
@@ -229,7 +258,38 @@ impl Bar {
             Shape::Run { metres, .. } => metres * 1000.0,
             Shape::Angle { a, b } => a + b,
             Shape::Hooked { length, hook } => length + 2.0 * hook,
+            Shape::Bent { legs, .. } => legs.iter().sum(),
         }
+    }
+
+    /// The bar's line in its element's elevation, mm, as it is placed;
+    /// none for bars not placed or seen end on.
+    pub fn path(&self) -> Option<Vec<[f64; 2]>> {
+        let at = self.at?;
+        let (legs, turns): (Vec<f64>, Vec<f64>) = match self.shape {
+            Shape::Bent { legs, turns } => (
+                legs.iter().copied().filter(|l| *l > 0.0).collect(),
+                turns.to_vec(),
+            ),
+            Shape::Angle { a, b } => (vec![a, b], vec![-90.0]),
+            _ => return None,
+        };
+        Some(walk(at.at, at.dir, &legs, &turns))
+    }
+
+    /// Where the bars seen end on lie, mm.
+    pub fn dots(&self) -> Vec<[f64; 2]> {
+        let (Some(at), Shape::Straight { .. }) = (self.at, self.shape) else {
+            return vec![];
+        };
+        let (s, c) = at.dir.to_radians().sin_cos();
+        let step = self.spacing.unwrap_or(0.0);
+        (0..self.count)
+            .map(|i| {
+                let d = i as f64 * step;
+                [at.at[0] + c * d, at.at[1] + s * d]
+            })
+            .collect()
     }
 
     /// All of this mark in the element, m.
@@ -268,6 +328,20 @@ impl Bar {
             }
         }
     }
+}
+
+/// The points of a line from `at` setting off `dir` degrees, by its
+/// legs and the turns between them.
+pub fn walk(at: [f64; 2], dir: f64, legs: &[f64], turns: &[f64]) -> Vec<[f64; 2]> {
+    let mut out = vec![at];
+    let (mut p, mut a) = (at, dir);
+    for (i, l) in legs.iter().enumerate() {
+        let (s, c) = a.to_radians().sin_cos();
+        p = [p[0] + c * l, p[1] + s * l];
+        out.push(p);
+        a += turns.get(i).copied().unwrap_or(0.0);
+    }
+    out
 }
 
 impl Reinforcement {
@@ -328,6 +402,7 @@ pub fn beam_bars(b: &BeamBars) -> Vec<Bar> {
             count: b.bottom.0,
             spacing: None,
             zones: vec![],
+            at: None,
         });
     }
     if b.top.0 > 0 {
@@ -343,6 +418,7 @@ pub fn beam_bars(b: &BeamBars) -> Vec<Bar> {
             count: b.top.0,
             spacing: None,
             zones: vec![],
+            at: None,
         });
     }
     if b.sides.0 > 0 {
@@ -353,6 +429,7 @@ pub fn beam_bars(b: &BeamBars) -> Vec<Bar> {
             count: b.sides.0,
             spacing: None,
             zones: vec![],
+            at: None,
         });
     }
     let (phi_w, s, legs) = b.stirrups;
@@ -382,6 +459,7 @@ pub fn beam_bars(b: &BeamBars) -> Vec<Bar> {
                 count: n,
                 spacing: Some(s),
                 zones: b.zones.clone(),
+                at: None,
             });
         }
     }
@@ -431,6 +509,7 @@ pub fn run_bars(role: Role, n: usize, phi: f64, length_m: f64, lap: f64, stock_m
         count: n,
         spacing: None,
         zones: vec![],
+        at: None,
     }
 }
 
@@ -504,6 +583,38 @@ pub fn stirrup_places(len: f64, cover: f64, spacing: f64, zones: &[Zone]) -> Vec
 mod tests {
     use super::*;
 
+    /// A stair's bar: up its slope, level, a hook down.
+    #[test]
+    fn a_bent_bar_runs_leg_after_leg() {
+        let (legs, turns) = ([1000.0, 500.0, 100.0, 0.0, 0.0], [-30.0, -90.0, 0.0, 0.0]);
+        let s = Shape::Bent { legs, turns };
+        let b = Bar {
+            role: Role::Bottom,
+            phi: 10.0,
+            count: 7,
+            shape: s,
+            spacing: Some(150.0),
+            zones: vec![],
+            at: None,
+        };
+        let mut there = b.clone();
+        there.at = Some(BarAt {
+            flight: 0,
+            at: [0.0, 0.0],
+            dir: 30.0,
+        });
+        let p = there.path().unwrap();
+        assert_eq!(p.len(), 4);
+        assert!((p[1][1] - 500.0).abs() < 1e-6 && (p[2][1] - 500.0).abs() < 1e-6);
+        assert!((p[3][1] - 400.0).abs() < 1e-6);
+        assert_eq!(b.length(), 1600.0);
+        assert_eq!(b.key(), "B10/1000,500,100@-30,-90");
+        // one without a place keeps no trace of it in the file
+        let j = serde_json::to_string(&b).unwrap();
+        assert!(!j.contains("\"at\""));
+        assert_eq!(serde_json::from_str::<Bar>(&j).unwrap(), b);
+    }
+
     #[test]
     fn a_zone_at_the_start_alone_may_pass_the_middle() {
         let z = |length, spacing, at| Zone {
@@ -557,6 +668,7 @@ mod tests {
             count: 23,
             spacing: Some(150.0),
             zones: vec![],
+            at: None,
         };
         assert_eq!(b.length(), 1050.0);
         assert_eq!(b.text(), "ØR8/1050 ks=23 á 150 mm");
@@ -673,6 +785,7 @@ mod tests {
             count: p.len(),
             spacing: Some(200.0),
             zones: z.to_vec(),
+            at: None,
         };
         assert_eq!(b.text(), format!("ØR8/1050 ks={} á 125, 200 mm", p.len()));
     }
@@ -686,6 +799,7 @@ mod tests {
             count: 4,
             spacing: None,
             zones: vec![],
+            at: None,
         };
         assert_eq!(b.length(), 1200.0);
         assert_eq!(b.text(), "ØR8/1200 ks=4");
@@ -712,6 +826,7 @@ mod tests {
                 count: 2,
                 spacing: None,
                 zones: vec![],
+                at: None,
             }],
             whole: false,
         };
@@ -729,6 +844,7 @@ mod tests {
             count: 2,
             spacing: None,
             zones: vec![],
+            at: None,
         };
         assert_eq!(
             b(Role::Top, 4900.0).key(),
@@ -746,6 +862,7 @@ mod tests {
             count: 23,
             spacing: Some(150.0),
             zones: vec![],
+            at: None,
         };
         assert_eq!(w.key(), "W8/190x260+80");
     }

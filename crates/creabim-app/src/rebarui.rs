@@ -59,6 +59,7 @@ impl super::CreaBimApp {
                     && matches!(c.profile, creabim_core::Profile::Rectangle { .. })
                     && creabim_core::structural::is_rc_material(model, c.material)
             }
+            ElementKind::Stair(_) => creabim_core::structural::is_rc_stair(model, e),
             _ => false,
         };
         if !concrete {
@@ -76,7 +77,8 @@ impl super::CreaBimApp {
             None
         };
         let (ElementKind::Beam(creabim_core::Beam { rebar: own, .. })
-        | ElementKind::Column(creabim_core::Column { rebar: own, .. })) = k
+        | ElementKind::Column(creabim_core::Column { rebar: own, .. })
+        | ElementKind::Stair(creabim_core::members::Stair { rebar: own, .. })) = k
         else {
             return "";
         };
@@ -176,6 +178,7 @@ impl super::CreaBimApp {
                         count: 2,
                         spacing: None,
                         zones: vec![],
+                        at: None,
                     });
                     label = "Reinforcement";
                 }
@@ -278,6 +281,26 @@ fn edit_bar(ui: &mut egui::Ui, id: creabim_core::ElementId, i: usize, bar: &mut 
                 changed = true;
             }
             changed |= mm(ui, "Hook", hook, 50.0, 600.0, 10.0);
+        }
+        Shape::Bent { legs, turns } => {
+            // each leg, and between two how far the bar turns
+            let n = legs.iter().filter(|l| **l > 0.0).count();
+            for i in 0..n {
+                let name = format!("{} {}", tr("Bar leg"), i + 1);
+                changed |= mm(ui, &name, &mut legs[i], 10.0, 12000.0, 10.0);
+                if i + 1 < n {
+                    crate::props::row(ui, "Bend", |ui| {
+                        changed |= crate::props::fill(
+                            ui,
+                            egui::DragValue::new(&mut turns[i])
+                                .range(-180.0..=180.0)
+                                .speed(1.0)
+                                .suffix("°"),
+                        )
+                        .changed();
+                    });
+                }
+            }
         }
         Shape::Angle { a, b } => {
             for (label, v) in [("Leg a", a), ("Leg b", b)] {
@@ -458,7 +481,7 @@ impl super::CreaBimApp {
             .default_size(egui::Vec2::new(520.0, 480.0))
             .constrain_to(area)
             .show(ctx, |ui| {
-                ui.label(tr("Each cast lintel, RC beam, ring beam and RC column position as a reinforcement detail at 1:25, as the sample drawing: its elevation and section, the bars drawn out with their numbers. Members of one position with the same bars are one detail with their pieces. The bar marks are numbered for the whole project."));
+                ui.label(tr("Each cast lintel, RC beam, ring beam, RC column and concrete stair position as a reinforcement detail at 1:25, as the sample drawing: its elevation and section, the bars drawn out with their numbers. Members of one position with the same bars are one detail with their pieces. The bar marks are numbered for the whole project."));
                 if let Err(miss) = &*marks {
                     ui.colored_label(
                         egui::Color32::from_rgb(200, 60, 40),
@@ -563,14 +586,27 @@ impl super::CreaBimApp {
         let model = self.doc.model();
         let mut work = model.clone();
         let mut tx = Transaction::new("Place reinforcement details");
-        // a new reinforcement drawing in the structure's part, A2
+        // a new reinforcement drawing in the structure's part, A2; a
+        // stair's detail takes A1
+        let stairs = ids
+            .iter()
+            .filter(|id| {
+                matches!(
+                    model.get(**id).map(|e| &e.kind),
+                    Some(ElementKind::Stair(_))
+                )
+            })
+            .count();
+        let size = if stairs > 0 { "A1" } else { "A2" };
+        let name = if stairs > 0 && stairs == ids.len() {
+            tr("Reinforcement drawing of the stair")
+        } else {
+            tr("Reinforcement drawing of lintels and ring beams")
+        };
         let new_sheet = |work: &mut creabim_core::Model, tx: &mut Transaction| {
             let number = creabim_geom::docset::next_in_part(work, STA_PART)
                 .unwrap_or_else(|| "S01_STA_001".into());
-            let e = Element::new(
-                tr("Reinforcement drawing of lintels and ring beams"),
-                ElementKind::Sheet(Sheet::a(number, "A2")),
-            );
+            let e = Element::new(name.clone(), ElementKind::Sheet(Sheet::a(number, size)));
             let id = e.id;
             let one = Transaction::new("sheet").insert(e.clone());
             one.apply(work).ok()?;

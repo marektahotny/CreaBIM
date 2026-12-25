@@ -2501,6 +2501,19 @@ pub fn properties(ui: &mut egui::Ui, model: &Model, kind: &mut ElementKind) -> &
             if num(ui, "Waist", &mut s.waist, 0.05, 0.6) {
                 label = "Stair waist"
             }
+            if s.carrier.is_concrete()
+                && matches!(
+                    s.form(),
+                    creabim_core::members::StairShape::L | creabim_core::members::StairShape::U
+                )
+                && !s.winders
+            {
+                let mut deep = s.bearing.unwrap_or(creabim_services::rcstair::BEARING);
+                if num(ui, "Landing into the wall", &mut deep, 0.0, 0.5) {
+                    s.bearing = Some(deep);
+                    label = "Landing's bearing"
+                }
+            }
             if deg(ui, "Direction", &mut s.direction, -360.0, 360.0) {
                 label = "Turn stair"
             }

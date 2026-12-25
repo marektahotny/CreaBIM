@@ -1286,6 +1286,15 @@ pub struct Stair {
     /// from its sizes and form; none for most stairs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drawn: Option<Box<crate::stairdraw::DrawnSteps>>,
+    /// How far a concrete stair's landing goes into the wall that carries
+    /// it, m; none: as in the office's sample (150 mm, no more than the
+    /// wall).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bearing: Option<f64>,
+    /// A concrete stair's reinforcement typed by hand; none takes the one
+    /// its check designs (see [`crate::rebar`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rebar: Option<crate::rebar::Reinforcement>,
 }
 
 fn default_well() -> f64 {
@@ -1645,6 +1654,8 @@ impl Stair {
             lift: false,
             to_norm: true,
             drawn: None,
+            bearing: None,
+            rebar: None,
         }
     }
 

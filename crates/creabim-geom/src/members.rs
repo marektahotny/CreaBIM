@@ -927,40 +927,7 @@ fn extrude_profile(m: &mut TriMesh, profile: &[DVec2], origin: DVec3, dir: DVec2
 /// steps on top, a sloping waist underneath. Its top is the last tread; the
 /// last riser climbs onto the floor or landing beyond.
 pub fn flight_profile(risers: u32, riser: f64, tread: f64, waist: f64) -> Vec<DVec2> {
-    let n = risers.max(1);
-    if n == 1 {
-        return vec![
-            DVec2::ZERO,
-            DVec2::new(tread, 0.0),
-            DVec2::new(tread, riser),
-            DVec2::new(0.0, riser),
-        ];
-    }
-    let run = (n - 1) as f64 * tread;
-    let slope = riser / tread;
-    // the underside runs parallel to the line through the inner corners
-    let wv = waist * (1.0 + slope * slope).sqrt();
-    let u0 = wv / slope;
-    let mut p = vec![DVec2::new(0.0, riser), DVec2::ZERO];
-    if u0 < run - 1e-9 {
-        p.push(DVec2::new(u0, 0.0));
-        p.push(DVec2::new(run, (n - 1) as f64 * riser - wv));
-    } else {
-        p.push(DVec2::new(run, 0.0));
-    }
-    // back down the steps: the last riser is the edge of the floor (or
-    // landing) it climbs to, so the flight stops at its top tread
-    let mut steps = Vec::new();
-    for i in 1..n {
-        let u = i as f64 * tread;
-        steps.push(DVec2::new(u, i as f64 * riser));
-        if i + 1 < n {
-            steps.push(DVec2::new(u, (i + 1) as f64 * riser));
-        }
-    }
-    p.extend(steps.into_iter().rev());
-    p.dedup_by(|a, b| a.distance(*b) < 1e-9);
-    p
+    creabim_core::stairjoint::flight_profile(risers, riser, tread, waist, None, None)
 }
 
 /// Solid steps for every flight, and the landing between them.
@@ -1082,7 +1049,7 @@ pub fn stair_parts(s: &Stair, base: f64, rise: f64) -> StairParts {
     let (tt, tr) = (s.tread_t(), s.riser_t());
     let concrete = s.carrier.is_concrete() || s.ramp.is_some() || s.stringer.is_none();
     let w = s.width / 2.0;
-    for f in &lay.flights {
+    for (k, f) in lay.flights.iter().enumerate() {
         let origin = f.start.extend(base + f.z0);
         if let Some(len) = f.length {
             let (slab, finish) = s.ramp_profiles(len, r, f.z0);
@@ -1098,7 +1065,17 @@ pub fn stair_parts(s: &Stair, base: f64, rise: f64) -> StairParts {
             // the cast flight under its finishes: set back by the riser
             // finish, down by the tread finish, so the finished steps are
             // the steps as laid out
-            let prof = flight_profile(n, r, t, s.waist);
+            // (its waist running on into the landings' slabs)
+            let th = s.waist.max(r);
+            let landed = !lay.landings.is_empty();
+            let prof = creabim_core::stairjoint::flight_profile(
+                n,
+                r,
+                t,
+                s.waist,
+                (landed && k > 0).then_some(th),
+                (landed && k + 1 < lay.flights.len()).then_some((th, s.width)),
+            );
             let at = origin + (f.dir * tr).extend(-tt);
             extrude_profile(&mut p.carrier, &prof, at, f.dir, s.width);
         } else if let Some(st) = &s.stringer {
