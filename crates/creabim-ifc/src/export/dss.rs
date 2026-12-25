@@ -84,6 +84,9 @@ fn values_on(c: &mut Ctx, object: Ref, class: &dss::Class, props: &[Filled]) {
     );
 }
 
+/// What is written with no element of its own: its class and its values.
+pub(super) type Classed = (Ref, &'static dss::Class, Vec<Filled>);
+
 /// The classes and values of every element written, of the pipe systems
 /// (`systems`, by code) and of the building.
 pub(super) fn write(
@@ -91,7 +94,7 @@ pub(super) fn write(
     model: &Model,
     building: Ref,
     systems: &HashMap<String, Ref>,
-    coils: &[(Ref, Vec<Filled>)],
+    others: &[Classed],
 ) {
     let cx = dss::Ctx::new(model);
     // by class code, the objects in it
@@ -109,12 +112,11 @@ pub(super) fn write(
             values_on(c, r, class, &props);
         }
     }
-    // the underfloor heating's loops (no element of their own)
-    if let Some(class) = dss::class(super::ufh::CLASS) {
-        for (r, props) in coils {
-            members.entry(class.code).or_default().push(*r);
-            values_on(c, *r, class, props);
-        }
+    // the underfloor heating's loops and the fences' gates (no element of
+    // their own)
+    for (r, class, props) in others {
+        members.entry(class.code).or_default().push(*r);
+        values_on(c, *r, class, props);
     }
     let mut codes: Vec<&String> = systems.keys().collect();
     codes.sort();

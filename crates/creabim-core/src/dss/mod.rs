@@ -1657,6 +1657,9 @@ fn known(model: &Model, cx: &Ctx, e: &crate::Element) -> Vec<(&'static str, Know
         .map_or(&[][..], |v| v.as_slice())
         .iter()
         .filter(|l| l.category != "Reinforcement")
+        // a fence's are its bill of materials: its rails and boards run
+        // longer than it does
+        .filter(|_| !matches!(e.kind, ElementKind::Fence(_)))
         .collect();
     if !lines.is_empty() {
         let vol: f64 = lines.iter().map(|l| l.quantity.volume).sum();
@@ -2541,11 +2544,19 @@ pub fn filled(
     cx: &Ctx,
     e: &crate::Element,
 ) -> Option<(&'static Class, Vec<Filled>)> {
-    let d = &cx.data;
-    let c = class_in(model, d, e)?;
-    let req: Vec<usize> = c.required(&cx.phases).iter().map(|p| p.index).collect();
+    let c = class_in(model, &cx.data, e)?;
     let known = known(model, cx, e);
-    let typed = d.of(e.id);
+    Some((c, fill(c, &cx.phases, &known, cx.data.of(e.id))))
+}
+
+/// A class's properties, each typed in or known.
+fn fill(
+    c: &'static Class,
+    phases: &[Phase],
+    known: &[(&'static str, Known, Source)],
+    typed: Option<&Entry>,
+) -> Vec<Filled> {
+    let req: Vec<usize> = c.required(phases).iter().map(|p| p.index).collect();
     let mut out: Vec<Filled> = c
         .all_props()
         .into_iter()
@@ -2573,7 +2584,63 @@ pub fn filled(
         })
         .collect();
     out.sort_by_key(|f| !f.required);
-    Some((c, out))
+    out
+}
+
+/// A gate of a fence, an item of its own in the standard.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FencedGate {
+    /// Which of the fence's gates.
+    pub gate: usize,
+    pub name: &'static str,
+    pub class: &'static Class,
+    pub props: Vec<Filled>,
+}
+
+/// The gates of fence `f` that stand in it: the fence is fencing, each of
+/// them a gate.
+pub fn fence_gates(model: &Model, phases: &[Phase], f: &crate::fence::Fence) -> Vec<FencedGate> {
+    use crate::fence::GateKind;
+    let Some(class) = class("QQF001") else {
+        return vec![];
+    };
+    f.layout(model)
+        .gates
+        .iter()
+        .map(|place| {
+            let g = &f.gates[place.gate];
+            let (name, opens) = match g.kind {
+                GateKind::Wicket => ("bránka", "otváravá, jednokrídlová"),
+                GateKind::Double => ("dvojkrídlová brána", "otváravá, dvojkrídlová"),
+                GateKind::Sliding => ("posuvná brána", "posuvná na koľajnici"),
+                GateKind::Cantilever => ("samonosná posuvná brána", "posuvná, samonosná"),
+            };
+            let leaves = if g.kind == GateKind::Double { 2.0 } else { 1.0 };
+            let mut known = vec![];
+            put(&mut known, "počet krídel", Known::Raw(leaves));
+            let drive = if g.motor { ", s pohonom" } else { "" };
+            put(
+                &mut known,
+                "typ otvárania",
+                Known::Text(format!("{opens}{drive}")),
+            );
+            put(&mut known, "šírka", Known::Len(place.width()));
+            put(&mut known, "výška", Known::Len(place.top - place.ground));
+            // a sliding leaf is longer than the passage
+            let leaf = if g.kind.slides() {
+                g.leaf()
+            } else {
+                place.width() / leaves
+            };
+            put(&mut known, "šírka aktívneho krídla", Known::Len(leaf));
+            FencedGate {
+                gate: place.gate,
+                name,
+                class,
+                props: fill(class, phases, &known, None),
+            }
+        })
+        .collect()
 }
 
 /// The properties of a system's class with what is typed in.
@@ -3199,8 +3266,8 @@ mod coverage {
         }
     }
 
-    /// Every code the program gives is a class of the table (a cesspit's
-    /// was not, and cesspits stood without a class: George 2026-12-25).
+    /// The fence is fencing; each gate in it a gate, all the standard
+    /// asks of it known.
     #[test]
     fn a_fence_with_its_gates_is_fencing() {
         use crate::fence::{Fence, Gate, GateKind};
@@ -3212,15 +3279,40 @@ mod coverage {
         );
         let mut f = Fence::new(level, path);
         f.gates
-            .push(Gate::new(glam::DVec2::new(8.0, 0.0), GateKind::Double));
+            .push(Gate::new(glam::DVec2::new(5.0, 0.0), GateKind::Wicket));
+        f.gates
+            .push(Gate::new(glam::DVec2::new(12.0, 0.0), GateKind::Double));
+        let fence = f.clone();
         let e = crate::Element::new("F", ElementKind::Fence(Box::new(f)));
         crate::Transaction::new("f")
             .insert(e.clone())
             .apply(&mut m)
             .unwrap();
-        assert_eq!(auto_class(&m, &e).map(|c| c.code), Some("RUA002"));
+        let (class, props) = filled(&m, &Ctx::new(&m), &e).unwrap();
+        assert_eq!(class.code, "RUA002");
+        let length = props.iter().find(|p| p.prop.name == "dĺžka").unwrap();
+        let length = length.value.as_ref().unwrap().0.shown(length.prop);
+        assert!(length.starts_with("20 "), "{length}");
+        let gates = fence_gates(&m, &[Phase::Permit, Phase::Build], &fence);
+        assert_eq!(gates.len(), 2);
+        for g in &gates {
+            assert_eq!(g.class.code, "QQF001");
+            assert!(g.props.iter().any(|p| p.required));
+            assert!(g.props.iter().all(|p| !p.required || p.value.is_some()));
+        }
+        let of = |g: &FencedGate, name: &str| {
+            let p = g.props.iter().find(|p| p.prop.name == name).unwrap();
+            p.value.as_ref().unwrap().0.shown(p.prop)
+        };
+        assert!(of(&gates[1], "počet krídel").starts_with('2'));
+        assert_eq!(
+            of(&gates[0], "šírka"),
+            of(&gates[0], "šírka aktívneho krídla")
+        );
     }
 
+    /// Every code the program gives is a class of the table (a cesspit's
+    /// was not, and cesspits stood without a class: George 2026-12-25).
     #[test]
     fn every_code_given_is_in_the_table() {
         let source = include_str!("mod.rs");

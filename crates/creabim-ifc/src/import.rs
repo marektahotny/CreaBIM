@@ -406,6 +406,10 @@ impl<'a> Importer<'a> {
             "IFCWINDOWSTANDARDCASE",
         ] {
             for &id in self.ids(class) {
+                // a gate read with its fence
+                if self.done.contains(&id) {
+                    continue;
+                }
                 self.import_filling(id);
             }
         }

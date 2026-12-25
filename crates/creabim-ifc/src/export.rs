@@ -5,6 +5,7 @@ use crate::params::{
 use crate::step::{list, point2, point3, real, string, Ref, StepWriter};
 
 mod dss;
+mod gates;
 mod results;
 mod ufh;
 use creabim_core::{Element, ElementId, ElementKind, Model, OpeningKind};
@@ -491,6 +492,8 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
     let mut typed: HashMap<ElementId, Vec<Ref>> = HashMap::new();
     // ceilings over rooms, to tie to their spaces
     let mut ceilings: Vec<(ElementId, Ref)> = vec![];
+    // the gates in the fences, for their classes
+    let mut fence_gates: Vec<dss::Classed> = vec![];
     let mut of_type = |e: &Element, r: Ref| {
         if let Some(t) = &e.of_type {
             typed.entry(t.id).or_default().push(r);
@@ -903,9 +906,18 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
                 let Some(&(_, spl)) = level.and_then(|l| storeys.get(&l)) else {
                     continue;
                 };
+                // a fence's gates are doors of their own, but for one cut or
+                // turned into a free form, which is one body
+                let apart = match k {
+                    ElementKind::Fence(f) if cut.is_none() && e.free.is_none() => {
+                        Some(creabim_geom::fence::apart(model, f))
+                    }
+                    _ => None,
+                };
                 // the shape as built, tessellated in the storey's frame
                 let mesh = match cut {
                     Some(m) => Some(m.clone()),
+                    None if apart.is_some() => apart.as_ref().map(|a| a.0.clone()),
                     None => creabim_geom::members::member_mesh(model, e).map(|m| m.0),
                 };
                 let Some(mesh) = mesh else { continue };
@@ -923,6 +935,9 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
                 let r = product(&mut c, &class, e, pl, shape, &tail);
                 of_type(e, r);
                 contained.entry(level).or_default().push(r);
+                if let (ElementKind::Fence(f), Some((_, bodies))) = (k, &apart) {
+                    fence_gates.extend(gates::write(&mut c, model, e, f, bodies, (r, pl), z0));
+                }
                 if let ElementKind::Footing(f) = k {
                     // its own values, so CreaBIM reads it back as a footing
                     let host = f.host.filter(|h| model.get(*h).is_some());
@@ -1458,8 +1473,10 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
     for (level, r, _) in &coils {
         contained.entry(Some(*level)).or_default().push(*r);
     }
-    let coils: Vec<(Ref, Vec<creabim_core::dss::Filled>)> =
-        coils.into_iter().map(|(_, r, p)| (r, p)).collect();
+    let mut classed: Vec<dss::Classed> = fence_gates;
+    if let Some(class) = creabim_core::dss::class(ufh::CLASS) {
+        classed.extend(coils.into_iter().map(|(_, r, p)| (r, class, p)));
+    }
     let mut keys: Vec<_> = contained.keys().copied().collect();
     keys.sort_by_key(|k| {
         k.map(|id| storeys.get(&id).map(|s| s.0 .0))
@@ -1483,7 +1500,7 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
     // the walls', slabs' and roofs' U
     results::thermal(&mut c, model);
     // the classes of the data standard and their values
-    dss::write(&mut c, model, building, &systems, &coils);
+    dss::write(&mut c, model, building, &systems, &classed);
 
     let header = format!(
         "FILE_DESCRIPTION(('ViewDefinition [DesignTransferView]'),'2;1');\n\

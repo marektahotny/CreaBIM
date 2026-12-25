@@ -376,6 +376,12 @@ impl Gate {
         }
     }
 
+    /// Are its hinges, or where it slides to, on the left of who looks the
+    /// way it opens?
+    pub fn left(&self) -> bool {
+        self.far == self.right
+    }
+
     /// How long a sliding leaf is: a self-supporting one with its
     /// counterweight, one on a track 100 mm over each post (Lapin).
     pub fn leaf(&self) -> f64 {
@@ -1441,6 +1447,14 @@ impl Fence {
     /// Everything it is made of, piece by piece.
     pub fn pieces(&self, model: &Model) -> Vec<FencePiece> {
         self.pieces_of(&self.layout(model))
+    }
+
+    /// What one of its gates is made of: the leaves, what they slide on
+    /// and the motor. Its posts are the fence's.
+    pub fn pieces_of_gate(&self, lay: &FenceLayout, place: &GatePlace) -> Vec<FencePiece> {
+        let mut out = vec![];
+        self.gate_pieces(lay, place, &mut out);
+        out
     }
 
     pub fn pieces_of(&self, lay: &FenceLayout) -> Vec<FencePiece> {
