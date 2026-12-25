@@ -1118,6 +1118,9 @@ impl CreaBimApp {
                     .icon("unlink")
                     .hint("List the elements detached from what they were made from (a railing from its stair, a profile from its wall, insulation from its column, a dormer from its roof, a downpipe from its facade); from here each can follow it again"),
                 Item::Separator,
+                Item::new("roomsize:check", "Room sizes (STN 73 4301)…")
+                    .icon("ruler")
+                    .hint("The rooms against the least areas, dimensions and clear heights of STN 73 4301, chapter 8: living rooms, kitchen, entrance, corridors, bathroom and WC, with their doorways"),
                 Item::new("sunlight:check", "Sunlight in rooms (STN 73 4301)…")
                     .icon("sun")
                     .hint("How long the sun reaches the living rooms and whether each dwelling is sunlit (STN 73 4301, 5.2.1): every window tried minute by minute against the building itself, the terrain and all that is modelled around"),

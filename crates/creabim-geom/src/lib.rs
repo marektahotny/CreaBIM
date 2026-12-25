@@ -106,6 +106,7 @@ pub mod roofreport;
 pub mod roofwindow;
 pub mod roomlegend;
 pub mod rooms;
+pub mod roomsize;
 pub mod scene;
 pub mod schedule;
 pub mod section;

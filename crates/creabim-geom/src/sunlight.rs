@@ -374,14 +374,24 @@ fn meets(o: DVec3, d: DVec3, t: &[DVec3; 3]) -> Option<f64> {
 
 /// An opening the sun may come in by.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Light {
+pub(crate) struct Light {
     id: ElementId,
-    level: ElementId,
+    pub(crate) level: ElementId,
     form: Form,
     width: f64,
     height: f64,
     /// A point of the room behind it.
-    inside: DVec2,
+    pub(crate) inside: DVec2,
+}
+
+impl Light {
+    /// The way out of a window in a wall; none for one in a roof.
+    pub(crate) fn way_out(&self) -> Option<DVec2> {
+        match self.form {
+            Form::Wall { out, .. } => Some(out),
+            Form::Roof { .. } => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -408,7 +418,7 @@ enum Form {
 }
 
 /// The windows and the curtain walls of the model, and its roof windows.
-fn lights(model: &Model) -> Vec<Light> {
+pub(crate) fn lights(model: &Model) -> Vec<Light> {
     let floor = |l: ElementId| model.level(l).map_or(0.0, |l| l.elevation);
     let mut out = vec![];
     for e in model.iter() {
