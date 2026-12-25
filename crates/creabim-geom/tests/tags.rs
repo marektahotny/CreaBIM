@@ -244,6 +244,37 @@ fn a_chimney_takes_a_tag_that_shows_what_is_picked() {
         drawn(&m, plan, tid).unwrap(),
         format!("Schiedel KERASTAR Ø200\nh. 7500\nm = {kg} kg\nH.H.=+7,500")
     );
+    // its ID, once given, is offered first and alone is what a plain tag
+    // reads (George 2026-12-25: "prvoradý parameter by mal byť ID prvku")
+    let mut shows = vec![F::Size];
+    F::Mark.toggle(&mut shows);
+    assert_eq!(shows, [F::Mark, F::Size]);
+    let picked = |m: &mut Model, shows: Vec<F>| {
+        let te = m.get(tid).unwrap().clone();
+        let mut after = te.clone();
+        if let ElementKind::Tag(t) = &mut after.kind {
+            t.shows = shows;
+        }
+        Transaction::new("Shows")
+            .replace(te, after)
+            .apply(m)
+            .unwrap();
+        drawn(m, plan, tid).unwrap()
+    };
+    assert_eq!(picked(&mut m, shows.clone()), c.size());
+    let host = m.get(id).unwrap().clone();
+    let mut named = host.clone();
+    named.mark = Some("KM1".into());
+    Transaction::new("Mark")
+        .replace(host, named)
+        .apply(&mut m)
+        .unwrap();
+    assert_eq!(
+        creabim_geom::tagfields::available(&m, id)[0],
+        (F::Mark, "KM1".to_string())
+    );
+    assert_eq!(picked(&mut m, vec![F::Mark]), "KM1");
+    assert_eq!(picked(&mut m, shows), format!("KM1\n{}", c.size()));
     // and it is kept in the file
     let json = serde_json::to_string(m.get(tid).unwrap()).unwrap();
     let back: Element = serde_json::from_str(&json).unwrap();
@@ -308,4 +339,53 @@ fn every_element_offers_its_own_values() {
             _ => {}
         }
     }
+}
+
+/// A wall with a build-up of its own doesn't read its type's name, which
+/// says another one.
+#[test]
+fn a_type_overridden_by_an_own_build_up_reads_that() {
+    use creabim_core::tagfield::TagField as F;
+    let mut m = sample::layered_house();
+    let wall = m
+        .iter()
+        .find(|e| {
+            matches!(e.kind, ElementKind::Wall(_)) && creabim_core::assembly_of(&m, e).is_some()
+        })
+        .unwrap()
+        .clone();
+    // a type of its own, under another name than its build-up's
+    let params = creabim_core::types::from_instance(&wall).unwrap();
+    let of = Element::new(
+        "W9",
+        ElementKind::ElementType(creabim_core::types::ElementType::new(params)),
+    );
+    let mut typed = wall.clone();
+    typed.of_type = Some(creabim_core::types::TypeRef::new(of.id));
+    Transaction::new("Type")
+        .insert(of)
+        .replace(wall, typed.clone())
+        .apply(&mut m)
+        .unwrap();
+    let wall = typed;
+    let reads = |m: &Model| {
+        creabim_geom::tagfields::available(m, wall.id)
+            .into_iter()
+            .find(|h| h.0 == F::Type)
+            .map(|h| h.1)
+    };
+    assert_eq!(reads(&m).as_deref(), Some("W9"));
+    let own = creabim_core::assembly_of(&m, &wall).unwrap().0.name.clone();
+    let mut after = wall.clone();
+    after
+        .of_type
+        .as_mut()
+        .unwrap()
+        .overrides
+        .push(creabim_core::types::Param::Assembly);
+    Transaction::new("Own")
+        .replace(wall.clone(), after)
+        .apply(&mut m)
+        .unwrap();
+    assert_eq!(reads(&m), Some(own));
 }

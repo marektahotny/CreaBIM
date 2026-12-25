@@ -14,9 +14,9 @@ With nothing selected, `T` picks the Tag tool.
 
 ## What a tag describes
 
-**Shows** in the tool options picks what new tags describe: the mark, name, type or product, material, build-up, size, flue, thickness, width, height, length, area, volume, weight, slope, storey, top and bottom edge, a pipe's axis, system and insulation, the U-value, the fire resistance. Pick one or more; the tag writes a line for each. An element without one of them leaves it out.
+**Shows** in the tool options picks what new tags describe: the element's ID (its mark), name, type or product, material, build-up, size, flue, thickness, width, height, length, area, volume, weight, slope, storey, top and bottom edge, a pipe's axis, system and insulation, the U-value, the fire resistance. Pick one or more; the tag writes a line for each, the ID first. An element without one of them leaves it out.
 
-A placed tag's *Properties* list what its element has, each with its value: tick what the tag shows, and move a line up with its arrow. Nothing ticked, the tag reads the element's usual text. **Show the same on similar tags** gives every tag of the same kind of element in the view the same lines.
+A placed tag's *Properties* list what its element has, each with its value: tick what the tag shows, and move a line up with its arrow. An element with no ID yet gets one there in **Element ID**, the same mark as in the element's own *Properties*. Nothing ticked, the tag reads the element's usual text. **Show the same on similar tags** gives every tag of the same kind of element in the view the same lines.
 
 The values are read from the model, so they change with it. Areas and volumes come from the element's own sizes; where these do not give the exact figure (a wall under a sloped roof), the tag does not offer them.
 

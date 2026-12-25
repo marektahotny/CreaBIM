@@ -17,8 +17,10 @@ pub(super) struct MarksUi {
     only: Option<MarkClass>,
 }
 
-/// Can this element carry a mark?
-pub(super) fn markable(kind: &ElementKind) -> bool {
+/// Can this element carry a mark? All that a tag describes can, its ID
+/// (George 2026-12-25); sheet-metal work has its own (K-1), a room its
+/// number.
+pub(crate) fn markable(kind: &ElementKind) -> bool {
     MarkClass::of(kind).is_some()
         || matches!(
             kind,
@@ -26,7 +28,17 @@ pub(super) fn markable(kind: &ElementKind) -> bool {
                 | ElementKind::FreeMesh(_)
                 | ElementKind::Opening(_)
                 | ElementKind::Ceiling(_)
+                | ElementKind::Site(_)
+                | ElementKind::Pipe(_)
+                | ElementKind::Valve(_)
+                | ElementKind::Soffit(_)
+                | ElementKind::Dormer(_)
+                | ElementKind::Lift(_)
+                | ElementKind::Escalator(_)
+                | ElementKind::RetainingWall(_)
+                | ElementKind::Shaft(_)
         )
+        || matches!(kind, ElementKind::Part(p) if !p.void)
 }
 
 impl CreaBimApp {

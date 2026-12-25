@@ -71,7 +71,7 @@ fn wrapped(s: &str) -> String {
 
 /// What a tag reads on an element with no text of its own kind's: a
 /// chimney with its flues and outer size (no maker's name, which is there
-/// to pick), a valve by its kind, a sheet-metal item by its description,
+/// to pick), a valve by its kind, a sheet-metal item by its mark (K-1),
 /// anything else by its name.
 pub(crate) fn usual(model: &Model, e: &Element) -> String {
     match &e.kind {
@@ -85,9 +85,12 @@ pub(crate) fn usual(model: &Model, e: &Element) -> String {
             }
             s
         }
-        ElementKind::Valve(_) | ElementKind::Flashing(_) => {
+        ElementKind::Valve(_) => {
             value(model, e, TagField::Type).map_or_else(|| tr(&e.name), |v| wrapped(&v))
         }
+        ElementKind::Flashing(_) => value(model, e, TagField::Mark)
+            .or_else(|| value(model, e, TagField::Type).map(|v| wrapped(&v)))
+            .unwrap_or_else(|| tr(&e.name)),
         _ => tr(&e.name),
     }
 }
@@ -221,6 +224,9 @@ pub fn value(model: &Model, e: &Element, field: TagField) -> Option<String> {
                 .find(|p| p.valves.contains(&e.id))
                 .map(|p| p.label())
                 .or_else(|| creabim_core::marks::mark_of(model, e.id))?,
+            // its row in the list of sheet-metal work (K-1)
+            ElementKind::Flashing(_) => creabim_core::flashing::mark_of(model, e.id)
+                .or_else(|| creabim_core::marks::mark_of(model, e.id))?,
             _ => creabim_core::marks::mark_of(model, e.id)?,
         },
         TagField::Name => tr(&e.name),
@@ -232,7 +238,12 @@ pub fn value(model: &Model, e: &Element, field: TagField) -> Option<String> {
             ElementKind::Valve(v) => creabim_core::mep::valve_kind(&v.kind)?.name.to_string(),
             ElementKind::Flashing(f) => f.description(),
             ElementKind::RoofWindow(w) => format!("{} {}", w.series, w.size).trim().to_string(),
-            _ => name_of(e.of_type.as_ref().map(|t| t.id))
+            // (one with a build-up of its own is not built as its type says)
+            _ => e
+                .of_type
+                .as_ref()
+                .filter(|t| !t.overrides.contains(&creabim_core::types::Param::Assembly))
+                .and_then(|t| name_of(Some(t.id)))
                 .or_else(|| assembly().map(|(a, _)| a.name.clone()))?,
         },
         TagField::Material => match &e.kind {

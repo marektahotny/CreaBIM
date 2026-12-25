@@ -405,12 +405,13 @@ fn grips(model: &Model, it: &PlanItem, mm: f64) -> Vec<(DVec2, Grab)> {
 /// What a tag of any element but a room shows (George 2026-12-25), as
 /// tick boxes of what its host has, each with its value: ticked ones first,
 /// in the order the tag writes them, the arrow moving one up. Returns the
-/// edit's label, and whether to show the same on the like tags of its view.
+/// edit's label, whether to show the same on the like tags of its view,
+/// and the ID typed for the host.
 pub fn tag_shows_ui(
     ui: &mut egui::Ui,
     model: &Model,
     t: &mut creabim_core::Tag,
-) -> (Option<&'static str>, bool) {
+) -> (Option<&'static str>, bool, Option<Option<String>>) {
     use creabim_core::tagfield::TagField;
     // the values once per revision, not every frame
     type Kept = Option<(u64, ElementId, std::rc::Rc<Vec<(TagField, String)>>)>;
@@ -421,7 +422,12 @@ pub fn tag_shows_ui(
     let has = KEPT.with_borrow_mut(|k| match k {
         Some((r, id, v)) if *r == rev && *id == t.host => v.clone(),
         _ => {
-            let v = std::rc::Rc::new(creabim_geom::tagfields::available(model, t.host));
+            let mut v = creabim_geom::tagfields::available(model, t.host);
+            // the ID is always there, given or not (George 2026-12-25)
+            if v.first().is_none_or(|h| h.0 != TagField::Mark) {
+                v.insert(0, (TagField::Mark, "–".to_string()));
+            }
+            let v = std::rc::Rc::new(v);
             *k = Some((rev, t.host, v.clone()));
             v
         }
@@ -431,11 +437,39 @@ pub fn tag_shows_ui(
         .on_hover_text(crate::i18n::t(
             "What the tag describes, a line each. Nothing ticked: the element's usual text",
         ));
+    // the element's ID, to give it here
+    let mut typed = None;
+    if let Some(host) = model
+        .get(t.host)
+        .filter(|h| crate::app::marksui::markable(&h.kind))
+    {
+        let mut id = host.mark.clone().unwrap_or_default();
+        let hint = has.first().map(|h| h.1.clone()).unwrap_or_default();
+        crate::props::row(ui, "Element ID", |ui| {
+            if crate::props::fill(
+                ui,
+                egui::TextEdit::singleline(&mut id)
+                    .vertical_align(egui::Align::Center)
+                    .hint_text(hint),
+            )
+            .on_hover_text(crate::i18n::t("The element's own mark, the same as in its Properties. Leave it empty for the number the project's rules give it"))
+            .changed()
+            {
+                typed = Some((!id.trim().is_empty()).then_some(id));
+            }
+        });
+    }
     let on: Vec<TagField> = if t.material { vec![] } else { t.shows.clone() };
     let first = on.iter().filter_map(|f| has.iter().find(|h| h.0 == *f));
-    let rest = has.iter().filter(|h| !on.contains(&h.0));
+    let rest = has
+        .iter()
+        .filter(|h| h.0 != TagField::Mark && !on.contains(&h.0));
+    // the ID heads the list, picked or not
+    let id_row = has
+        .iter()
+        .filter(|h| h.0 == TagField::Mark && !on.contains(&h.0));
     let mut next = on.clone();
-    for (i, (f, value)) in first.chain(rest).enumerate() {
+    for (f, value) in id_row.chain(first).chain(rest) {
         let mut ticked = on.contains(f);
         ui.horizontal(|ui| {
             let name = crate::i18n::tr(f.label());
@@ -443,21 +477,26 @@ pub fn tag_shows_ui(
             let mut lines = value.lines();
             let head = lines.next().unwrap_or_default();
             let more = if lines.next().is_some() { " …" } else { "" };
-            if ui
-                .checkbox(&mut ticked, format!("{name}: {head}{more}"))
-                .on_hover_text(value)
-                .changed()
-            {
-                if ticked {
-                    next.push(*f);
-                } else {
-                    next.retain(|x| x != f);
+            let up = ticked && on.iter().position(|x| x == f).is_some_and(|i| i > 0);
+            // a long value wraps before the arrow, not under the panel's edge
+            let wide = ui.available_width() - if up { 34.0 } else { 0.0 };
+            let clicked = ui
+                .scope(|ui| {
+                    ui.set_max_width(wide);
+                    ui.checkbox(&mut ticked, format!("{name}: {head}{more}"))
+                        .on_hover_text(value)
+                        .changed()
+                })
+                .inner;
+            if clicked {
+                // the first parameter picked goes under the ID
+                if next.is_empty() && *f != TagField::Mark {
+                    next.push(TagField::Mark);
                 }
+                f.toggle(&mut next);
                 label = Some("Tag shows");
             }
-            if ticked
-                && i > 0
-                && on.contains(f)
+            if up
                 && ui
                     .small_button("⏶")
                     .on_hover_text(crate::i18n::t("A line up"))
@@ -480,7 +519,7 @@ pub fn tag_shows_ui(
             "Every tag of the same kind of element in this view shows what this one does",
         ))
         .clicked();
-    (label, same)
+    (label, same, typed)
 }
 
 /// The tools' clicks so far, and their options.
@@ -507,8 +546,8 @@ pub struct Draft {
     pub tag_style: Option<ElementId>,
     /// New tags read their host's material build-up (Annotate step 5).
     pub tag_material: bool,
-    /// What new tags show, in order (those of it their host has); none is
-    /// the element's usual text.
+    /// What new tags show, in order (those of it their host has), its ID
+    /// first; none is the element's usual text.
     pub tag_fields: Vec<creabim_core::tagfield::TagField>,
     /// The spot level tool writes the point's S-JTSK coordinates instead,
     /// as PilonDesigner's cadastre mark.
@@ -545,7 +584,7 @@ impl Default for Draft {
             note_style: None,
             tag_style: None,
             tag_material: false,
-            tag_fields: vec![],
+            tag_fields: vec![creabim_core::tagfield::TagField::Mark],
             spot_coords: false,
             spot_bpv: false,
             edge_rows: 0,

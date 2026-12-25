@@ -9560,16 +9560,19 @@ fn new_tag(
     at: DVec2,
     state: &PlanState,
 ) -> Tag {
+    use creabim_core::tagfield::TagField;
     let mut t = Tag::new(view, host, at - centre);
     t.material = state.anno.tag_material;
-    if !t.material && !state.anno.tag_fields.is_empty() {
+    let room = matches!(model.get(host).map(|e| &e.kind), Some(ElementKind::Room(_)));
+    if !t.material && !room && !state.anno.tag_fields.is_empty() {
         let has = creabim_geom::tagfields::available(model, host);
         t.shows = state
             .anno
             .tag_fields
             .iter()
             .copied()
-            .filter(|f| has.iter().any(|(h, _)| h == f))
+            // (the ID shows once it is given)
+            .filter(|f| *f == TagField::Mark || has.iter().any(|(h, _)| h == f))
             .collect();
     }
     let kind = model.get(host).map(|e| &e.kind);

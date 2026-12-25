@@ -162,7 +162,8 @@ impl CreaBimApp {
                 opt(
                     "tag.reads:0".into(),
                     "Mark",
-                    !self.plan.anno.tag_material && self.plan.anno.tag_fields.is_empty(),
+                    !self.plan.anno.tag_material
+                        && matches!(self.plan.anno.tag_fields.as_slice(), [] | [TagField::Mark]),
                     "The tag reads the element's mark, or its size",
                 ),
                 opt(
@@ -350,14 +351,13 @@ impl CreaBimApp {
             }
             "tag.reads" => {
                 self.plan.anno.tag_material = index == Some(1);
-                self.plan.anno.tag_fields.clear();
+                self.plan.anno.tag_fields = vec![TagField::Mark];
             }
             "tag.field" => {
                 self.plan.anno.tag_material = false;
                 let picked = &mut self.plan.anno.tag_fields;
                 match index.and_then(|i| TagField::ALL.get(i)) {
-                    Some(f) if picked.contains(f) => picked.retain(|x| x != f),
-                    Some(f) => picked.push(*f),
+                    Some(f) => f.toggle(picked),
                     None => picked.clear(),
                 }
             }

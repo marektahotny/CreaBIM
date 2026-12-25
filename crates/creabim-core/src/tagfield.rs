@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 /// [`crate::room::RoomField`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TagField {
-    /// Its mark (D01, P1), typed or numbered.
+    /// Its ID: its mark (D01, P1), typed or numbered. It comes first
+    /// (George 2026-12-25).
     Mark,
     Name,
     /// Its type, build-up or product.
@@ -72,11 +73,23 @@ impl TagField {
         TagField::Fire,
     ];
 
+    /// Pick `self` into `shows`, or drop it when it is there: the ID goes
+    /// first, anything else last.
+    pub fn toggle(self, shows: &mut Vec<TagField>) {
+        if shows.contains(&self) {
+            shows.retain(|x| *x != self);
+        } else if self == TagField::Mark {
+            shows.insert(0, self);
+        } else {
+            shows.push(self);
+        }
+    }
+
     /// Its name, a key the application translates (with a context, as the
     /// plain words mean other things elsewhere).
     pub fn label(self) -> &'static str {
         match self {
-            TagField::Mark => "tag\u{4}Mark",
+            TagField::Mark => "tag\u{4}Element ID (mark)",
             TagField::Name => "tag\u{4}Name",
             TagField::Type => "tag\u{4}Type or product",
             TagField::Material => "tag\u{4}Material",

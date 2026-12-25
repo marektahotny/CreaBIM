@@ -14,9 +14,9 @@ Keď nie je nič vybrané, `T` zvolí nástroj Značka.
 
 ## Čo značka popisuje {#what-a-tag-describes}
 
-**Zobrazuje** vo voľbách nástroja určuje, čo popisujú nové značky: označenie, názov, typ alebo výrobok, materiál, skladbu, rozmer, prieduch, hrúbku, šírku, výšku, dĺžku, plochu, objem, hmotnosť, sklon, podlažie, hornú a spodnú hranu, os, systém a izoláciu potrubia, súčiniteľ U, požiarnu odolnosť. Vyberte jeden alebo viac parametrov; značka napíše každý na samostatný riadok. Parameter, ktorý prvok nemá, vynechá.
+**Zobrazuje** vo voľbách nástroja určuje, čo popisujú nové značky: ID prvku (jeho označenie), názov, typ alebo výrobok, materiál, skladbu, rozmer, prieduch, hrúbku, šírku, výšku, dĺžku, plochu, objem, hmotnosť, sklon, podlažie, hornú a spodnú hranu, os, systém a izoláciu potrubia, súčiniteľ U, požiarnu odolnosť. Vyberte jeden alebo viac parametrov; značka napíše každý na samostatný riadok, ID prvku ako prvé. Parameter, ktorý prvok nemá, vynechá.
 
-*Vlastnosti* umiestnenej značky uvádzajú, čo jej prvok má, aj s hodnotami: zaškrtnite, čo má značka zobrazovať, a šípkou posuniete riadok vyššie. Keď nie je zaškrtnuté nič, značka uvádza zvyčajný text prvku. **Rovnako pre podobné značky** dá rovnaké riadky všetkým značkám rovnakého druhu prvkov v pohľade.
+*Vlastnosti* umiestnenej značky uvádzajú, čo jej prvok má, aj s hodnotami: zaškrtnite, čo má značka zobrazovať, a šípkou posuniete riadok vyššie. Ak prvok ešte nemá ID, zadáte ho tam v poli **ID prvku**; je to to isté označenie ako vo *Vlastnostiach* prvku. Keď nie je zaškrtnuté nič, značka uvádza zvyčajný text prvku. **Rovnako pre podobné značky** dá rovnaké riadky všetkým značkám rovnakého druhu prvkov v pohľade.
 
 Hodnoty sa čítajú z modelu, takže sa menia s ním. Plochy a objemy sú z vlastných rozmerov prvku; kde z nich nevychádza presná hodnota (stena pod šikmou strechou), značka ich neponúka.
 
