@@ -237,6 +237,7 @@ pub fn value(model: &Model, e: &Element, field: TagField) -> Option<String> {
                 .clone(),
             ElementKind::Valve(v) => creabim_core::mep::valve_kind(&v.kind)?.name.to_string(),
             ElementKind::Flashing(f) => f.description(),
+            ElementKind::Fence(f) => tr(f.kind()?.label),
             ElementKind::RoofWindow(w) => format!("{} {}", w.series, w.size).trim().to_string(),
             // (one with a build-up of its own is not built as its type says)
             _ => e
@@ -326,6 +327,7 @@ pub fn value(model: &Model, e: &Element, field: TagField) -> Option<String> {
                 ElementKind::Column(c) => c.height_in(model),
                 ElementKind::Stair(s) => s.rise(model),
                 ElementKind::Railing(r) => r.height,
+                ElementKind::Fence(f) => f.top(),
                 ElementKind::RetainingWall(w) if w.height_end.is_none() => w.height,
                 ElementKind::Site(s) => match &s.form {
                     creabim_core::site::SiteForm::Plant { height, .. } => *height,
@@ -349,6 +351,7 @@ pub fn value(model: &Model, e: &Element, field: TagField) -> Option<String> {
                     _ => return None,
                 },
                 ElementKind::Railing(_)
+                | ElementKind::Fence(_)
                 | ElementKind::RetainingWall(_)
                 | ElementKind::Footing(_) => creabim_core::takeoff::whole_of(model, e)?.length,
                 _ => return None,

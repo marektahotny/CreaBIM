@@ -36,6 +36,7 @@ pub(crate) fn markable(kind: &ElementKind) -> bool {
                 | ElementKind::Lift(_)
                 | ElementKind::Escalator(_)
                 | ElementKind::RetainingWall(_)
+                | ElementKind::Fence(_)
                 | ElementKind::Shaft(_)
         )
         || matches!(kind, ElementKind::Part(p) if !p.void)

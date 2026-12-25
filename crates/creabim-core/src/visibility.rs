@@ -71,6 +71,8 @@ pub enum Category {
     Terrain,
     /// Hard landscape: paths, drives.
     Paving,
+    /// The plot's fences with their gates.
+    Fences,
     /// Building pits and platforms.
     Earthworks,
     /// Utility networks and the site plan's symbols.
@@ -82,7 +84,7 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Category; 40] = [
+    pub const ALL: [Category; 41] = [
         Category::Walls,
         Category::Slabs,
         Category::Doors,
@@ -114,6 +116,7 @@ impl Category {
         Category::Site,
         Category::Terrain,
         Category::Paving,
+        Category::Fences,
         Category::Earthworks,
         Category::Networks,
         Category::Planting,
@@ -165,6 +168,7 @@ impl Category {
             Category::Terminals => "Terminals of the trades",
             Category::Terrain => "Terrain",
             Category::Paving => "Paved areas",
+            Category::Fences => "Fences",
             Category::Earthworks => "Earthworks",
             Category::Networks => "Utility networks",
             Category::Other => "Other",
@@ -184,7 +188,9 @@ impl Category {
             | Category::Soffits => Category::Roofs,
             Category::Valves => Category::Pipes,
             Category::Terminals => Category::Objects,
-            Category::Terrain | Category::Paving | Category::Earthworks => Category::Site,
+            Category::Terrain | Category::Paving | Category::Fences | Category::Earthworks => {
+                Category::Site
+            }
             Category::Networks => Category::Sketches,
             _ => return None,
         })
@@ -243,6 +249,7 @@ impl Category {
                 Category::Stairs
             }
             ElementKind::Railing(_) => Category::Railings,
+            ElementKind::Fence(_) => Category::Fences,
             ElementKind::Object(_) if kinds.terminals.contains(&e.id) => Category::Terminals,
             ElementKind::Object(_) => Category::Objects,
             ElementKind::Footing(_) => Category::Footings,

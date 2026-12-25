@@ -1561,6 +1561,7 @@ fn outline_grips(e: &Element) -> usize {
         ElementKind::Roof(r) => r.boundary.len(),
         ElementKind::Railing(r) if r.stair.is_none() => r.path.len(),
         ElementKind::RetainingWall(w) => w.points.len(),
+        ElementKind::Fence(f) => f.points.len(),
         ElementKind::Dormer(d) => d.own.as_ref().map_or(0, |h| h.len()),
         ElementKind::Soffit(s) if s.own.is_some() => s.points(),
         _ => 0,

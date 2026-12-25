@@ -201,7 +201,8 @@ impl DrawingKind {
             Category::Earthworks => !self.is_plan() || self == K::Excavation,
             // George 2026-12-03: "spevnené plochy chcem kresliť a vidieť
             // iba v situácii"
-            Category::Paving => !self.is_plan() || self == K::Site,
+            // and what else stands round the house
+            Category::Paving | Category::Fences => !self.is_plan() || self == K::Site,
             Category::Networks => self == K::Site,
             Category::Walls
             | Category::Slabs

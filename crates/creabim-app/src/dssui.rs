@@ -574,6 +574,18 @@ impl CreaBimApp {
                                 }
                             });
                     }
+                    if !check.outside.is_empty() {
+                        egui::CollapsingHeader::new(format!("Štandard pre ne triedu nemá ({})", check.outside.len()))
+                            .default_open(false)
+                            .show(ui, |ui| {
+                                for id in check.outside.iter().take(300) {
+                                    let Some(e) = model.get(*id) else { continue };
+                                    if ui.link(format!("{} ({})", e.name, kind_label(&e.kind))).clicked() {
+                                        select = Some(*id);
+                                    }
+                                }
+                            });
+                    }
                     if !check.missing.is_empty() {
                         egui::CollapsingHeader::new(format!("Chýbajúce povinné hodnoty ({})", check.missing.len()))
                             .default_open(true)
@@ -619,6 +631,10 @@ fn kind_label(k: &ElementKind) -> &'static str {
         ElementKind::Pipe(_) => "potrubie",
         ElementKind::Valve(_) => "armatúra",
         ElementKind::Site(_) => "terén / pozemok",
+        ElementKind::Fence(_) => "plot",
+        ElementKind::Flashing(_) => "klampiarsky výrobok",
+        ElementKind::Soffit(_) => "podhľad strechy",
+        ElementKind::RoofWindow(_) => "strešné okno",
         ElementKind::Part(_) | ElementKind::FreeMesh(_) => "teleso",
         _ => "prvok",
     }

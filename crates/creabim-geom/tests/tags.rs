@@ -389,3 +389,25 @@ fn a_type_overridden_by_an_own_build_up_reads_that() {
         .unwrap();
     assert_eq!(reads(&m), Some(own));
 }
+
+/// A fence drawn since takes a tag too, with its height and length.
+#[test]
+fn a_fence_offers_its_height_and_length() {
+    use creabim_core::tagfield::TagField as F;
+    let mut m = sample::layered_house();
+    let (_, level) = a_plan(&m);
+    let path = creabim_core::drawpath::DrawnPath {
+        points: vec![glam::DVec2::ZERO, glam::DVec2::new(10.0, 0.0)],
+        ..Default::default()
+    };
+    let f = creabim_core::fence::Fence::new(level, path);
+    let top = f.top();
+    let e = Element::new("Fence", ElementKind::Fence(Box::new(f)));
+    let id = e.id;
+    Transaction::new("Fence").insert(e).apply(&mut m).unwrap();
+    assert!(creabim_geom::annotate::centre(&m, id).is_some());
+    let has = creabim_geom::tagfields::available(&m, id);
+    let of = |f| has.iter().find(|h| h.0 == f).map(|h| h.1.clone());
+    assert_eq!(of(F::Height), Some(format!("h. {:.0}", top * 1000.0)));
+    assert_eq!(of(F::Length).as_deref(), Some("len. 10000"));
+}
