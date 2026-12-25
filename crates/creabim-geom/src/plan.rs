@@ -79,7 +79,9 @@ pub fn hatch_of(model: &Model, id: ElementId) -> Hatch {
         ElementKind::Wall(_) => Hatch::Diagonal,
         ElementKind::Slab(_) => Hatch::Cross,
         // its shaft is of reinforced concrete unless set
-        ElementKind::Lift(_) | ElementKind::RetainingWall(_) => Hatch::Reinforced,
+        ElementKind::Lift(_) | ElementKind::RetainingWall(_) | ElementKind::Fence(_) => {
+            Hatch::Reinforced
+        }
         _ => Hatch::Solid,
     }
 }
@@ -250,6 +252,11 @@ impl CutPiece {
             Some(l) => match l.material {
                 Some(m) if model.get(m).is_some() => (Some(m), 0),
                 _ if l.function == creabim_core::LayerFunction::AirGap => AIR,
+                // a fence's parts, each of its own stuff
+                _ if crate::fence::part_of(model, self.id, l).is_some() => {
+                    let look = crate::fence::cut_look(model, self.id, l);
+                    (None, look.map_or(0, |k| k.1))
+                }
                 _ => (None, 1 + cut_priority(model, self.id)),
             },
         }
@@ -307,6 +314,9 @@ impl CutPiece {
                     chimney_layer(model, self.id, l).map_or(Hatch::Solid, |c| c.hatch())
                 }
                 _ if l.function == creabim_core::LayerFunction::AirGap => Hatch::Empty,
+                _ if crate::fence::part_of(model, self.id, l).is_some() => {
+                    crate::fence::cut_look(model, self.id, l).map_or(Hatch::Solid, |k| k.0)
+                }
                 _ => match model.get(self.id).map(|e| &e.kind) {
                     Some(ElementKind::Wall(_)) => Hatch::Diagonal,
                     Some(ElementKind::Slab(_)) => Hatch::Cross,
@@ -2685,6 +2695,17 @@ pub fn plan_view_with(
             {
                 let z = model.level(level).map_or(0.0, |l| l.elevation);
                 items.extend(crate::retaining::plan_items(model, e, w, z + cut_height));
+            }
+            // a fence, likewise
+            ElementKind::Fence(f)
+                if e.free.is_none()
+                    && (on_level || {
+                        let z = model.level(level).map_or(0.0, |l| l.elevation);
+                        crate::fence::cut_at(model, f, z + cut_height)
+                    }) =>
+            {
+                let z = model.level(level).map_or(0.0, |l| l.elevation);
+                items.extend(crate::fence::plan_items(model, e, f, z + cut_height));
             }
             // an escalator, on every storey it is seen from
             ElementKind::Escalator(x) => {

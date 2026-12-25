@@ -570,6 +570,10 @@ pub fn member_mesh(model: &Model, e: &Element) -> Option<(TriMesh, [f32; 3])> {
         ElementKind::RetainingWall(w) => {
             (crate::retaining::mesh(model, w), crate::retaining::COLOR)
         }
+        ElementKind::Fence(f) => (
+            crate::fence::mesh(model, f),
+            crate::fence::color(f, creabim_core::fence::FencePart::Concrete),
+        ),
         ElementKind::Escalator(x) => (crate::escalator::mesh(model, x), [0.67, 0.69, 0.71]),
         ElementKind::Lift(l) => (crate::lift::mesh(model, l), [0.78, 0.78, 0.76]),
         ElementKind::Flashing(f) => (

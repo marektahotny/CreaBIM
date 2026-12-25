@@ -34,6 +34,7 @@ pub mod editmesh;
 pub mod electrical;
 pub mod element;
 pub mod escalator;
+pub mod fence;
 pub mod firecode;
 pub mod fireparams;
 pub mod firesetup;

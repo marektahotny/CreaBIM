@@ -5,7 +5,7 @@
 //! rest. What it offers is after Lapin BIM's retaining walls (MIT License,
 //! Copyright (c) 2026 Ciuntuc BIM Studio S.R.L.).
 
-use crate::drawways::{self, Choice, Side, Way};
+use crate::drawways::{self, Choice, PathClick, PathStep};
 use crate::planview::PlanState;
 use creabim_core::drawpath::DrawnPath;
 use creabim_core::retaining::RetainingWall;
@@ -13,8 +13,6 @@ use creabim_core::{Document, Element, ElementId, ElementKind, Model, ModelError,
 use eframe::egui;
 use glam::DVec2;
 
-/// How close to a point clicked before a click takes it.
-const NEAR: f64 = 0.05;
 /// How far over the high ground a new one that follows the terrain ends.
 const ABOVE: f64 = 0.1;
 
@@ -55,13 +53,6 @@ impl RetainingDraft {
     }
 }
 
-/// Which way the path leaves its last point.
-fn dir(path: &DrawnPath) -> Option<DVec2> {
-    path.pieces()
-        .last()
-        .map(|(a, b, k)| creabim_core::drawpath::end_direction(*a, *b, *k))
-}
-
 /// A click of the Retaining wall tool.
 pub fn click(
     doc: &mut Document,
@@ -73,79 +64,18 @@ pub fn click(
     if drawways::hold_click(doc.model(), level, p, state) {
         return Ok(());
     }
-    let path = &state.members.retaining.path;
-    let Some(last) = path.points.last().copied() else {
-        let hold = state.ways.hold;
-        state.ways.reset();
-        state.ways.hold = hold;
-        state.ways.first = Some(p);
-        state.members.retaining.path = DrawnPath::open(vec![p], vec![]);
-        state.pending = Some(p);
-        state.status = Some(hint(state).into());
-        return Ok(());
-    };
-    let (first, n) = (path.points[0], path.points.len());
-    if state.ways.held.is_none() {
-        if n >= 2 && last.distance(p) < NEAR {
-            return finish(doc, level, state, selection);
-        }
-        if state.ways.side == Way::Line && n >= 3 && first.distance(p) < 2.0 * NEAR {
-            return close(doc, level, state, selection);
-        }
+    let path = &mut state.members.retaining.path;
+    match drawways::path_click(path, &mut state.ways, &mut state.pending, p) {
+        PathClick::Nothing => {}
+        PathClick::On => state.status = Some(hint(state).into()),
+        PathClick::Finish => return finish(doc, level, state, selection),
     }
-    let w = &state.ways;
-    match drawways::side(w.side, last, dir(path), w.held, w.turn, p) {
-        Side::Held(q) => {
-            state.ways.held = Some(q);
-            state.ways.turn = 0.0;
-        }
-        Side::Done(end, k) if last.distance(end) >= NEAR => {
-            state.ways.held = None;
-            state.ways.turn = 0.0;
-            state.ways.hold = None;
-            let path = &mut state.members.retaining.path;
-            path.bulges.push(k);
-            // an arc that ends where the path began closes it
-            if n >= 2 && end.distance(first) < 2.0 * NEAR {
-                path.closed = true;
-                return finish(doc, level, state, selection);
-            }
-            path.points.push(end);
-            state.ways.dir = dir(path);
-            state.pending = Some(end);
-        }
-        _ => return Ok(()),
-    }
-    state.status = Some(hint(state).into());
     Ok(())
 }
 
 /// What the next click is.
 fn hint(state: &PlanState) -> &'static str {
-    match (state.ways.side, state.ways.held.is_some()) {
-        (Way::Arc, false) => "Arc: click its end, then a point it passes through.",
-        (Way::Arc, true) => "Arc: click a point it passes through, or type its radius.",
-        (Way::ArcCentre, false) => "Arc about a centre: click its centre, then its end.",
-        (Way::ArcCentre, true) => "Arc about a centre: click its end.",
-        (Way::ArcTangent, _) => "Tangent arc: click its end.",
-        _ => "Click the wall's next corner, or type a length. Enter or the last point again finishes it, C closes it up, Backspace takes a point back.",
-    }
-}
-
-/// Back to where it began with a straight piece.
-fn close(
-    doc: &mut Document,
-    level: ElementId,
-    state: &mut PlanState,
-    selection: &mut crate::selection::Selection,
-) -> Result<(), ModelError> {
-    let path = &mut state.members.retaining.path;
-    if path.points.len() < 3 {
-        return Ok(());
-    }
-    path.bulges.push(0.0);
-    path.closed = true;
-    finish(doc, level, state, selection)
+    drawways::path_hint(&state.ways).unwrap_or("Click the wall's next corner, or type a length. Enter or the last point again finishes it, C closes it up, Backspace takes a point back.")
 }
 
 /// Make the wall along the points clicked.
@@ -188,23 +118,17 @@ pub fn keys(
     if state.members.retaining.path.points.is_empty() || ctx.egui_wants_keyboard_input() {
         return None;
     }
-    let (enter, shut, back) = ctx.input_mut(|i| {
-        let none = egui::Modifiers::NONE;
-        (
-            i.consume_key(none, egui::Key::Enter),
-            i.consume_key(none, egui::Key::C),
-            i.consume_key(none, egui::Key::Backspace),
-        )
-    });
-    let r = if enter {
-        finish(doc, level, state, selection)
-    } else if shut {
-        close(doc, level, state, selection)
-    } else if back {
-        step_back(state);
-        Ok(())
-    } else {
-        return None;
+    let r = match drawways::path_key(ctx)? {
+        PathStep::Finish => finish(doc, level, state, selection),
+        PathStep::Close if state.members.retaining.path.points.len() < 3 => Ok(()),
+        PathStep::Close => {
+            drawways::path_close(&mut state.members.retaining.path);
+            finish(doc, level, state, selection)
+        }
+        PathStep::Back => {
+            step_back(state);
+            Ok(())
+        }
     };
     ctx.request_repaint();
     r.err()
@@ -212,35 +136,17 @@ pub fn keys(
 
 /// Take back the last click.
 pub fn step_back(state: &mut PlanState) {
-    if state.ways.hold.take().is_some() || state.ways.held.take().is_some() {
-        return;
-    }
     let path = &mut state.members.retaining.path;
-    path.points.pop();
-    path.bulges.pop();
-    state.pending = path.points.last().copied();
-    state.ways.dir = dir(path);
-    if state.pending.is_none() {
-        state.ways.reset();
-    }
+    drawways::path_back(path, &mut state.ways, &mut state.pending);
 }
 
 /// The rings to draw while the pointer is at `p`: the stem at its crown and
 /// the footing under it, of what is clicked and the piece it would add.
 pub fn ghost(model: &Model, level: ElementId, state: &PlanState, p: DVec2) -> Vec<Vec<DVec2>> {
     let d = &state.members.retaining;
-    let mut path = d.path.clone();
-    let Some(last) = path.points.last().copied() else {
+    let Some(path) = drawways::path_to(&d.path, &state.ways, p) else {
         return vec![];
     };
-    let w = &state.ways;
-    let g = drawways::side_ghost(w.side, last, dir(&path), w.held, w.turn, p);
-    if let Some((_, b, k)) = g.paths.first().and_then(|g| g.pieces().first().copied()) {
-        if last.distance(b) > 0.02 {
-            path.points.push(b);
-            path.bulges.push(k);
-        }
-    }
     let mut own = d.make(level, path);
     if own.validate().is_err() {
         return vec![];
@@ -253,22 +159,7 @@ pub fn ghost(model: &Model, level: ElementId, state: &PlanState, p: DVec2) -> Ve
 
 /// The ways of the palette.
 pub fn choices(state: &PlanState) -> Vec<Choice> {
-    Way::SIDES
-        .iter()
-        .enumerate()
-        .map(|(i, w)| Choice {
-            id: format!("retaining.way:{i}"),
-            label: w.label(),
-            hint: match w {
-                Way::Line => "Click the wall's corners",
-                Way::Arc => "The next piece is an arc: click its end, then a point on it",
-                Way::ArcCentre => "The next piece is an arc: click its centre, then its end",
-                _ => "The next piece goes on smoothly from the one before: click its end",
-            },
-            icon: w.icon(),
-            on: state.ways.side == *w,
-        })
-        .collect()
+    drawways::path_choices(state, "retaining.way", "Click the wall's corners")
 }
 
 /// A pick from the palette; false when it isn't the tool's.
@@ -276,11 +167,7 @@ pub fn action(state: &mut PlanState, head: &str, arg: &str) -> bool {
     if head != "retaining.way" {
         return false;
     }
-    if let Some(w) = arg.parse::<usize>().ok().and_then(|i| Way::SIDES.get(i)) {
-        state.ways.side = *w;
-        state.ways.held = None;
-        state.ways.turn = 0.0;
-        state.ways.hold = None;
+    if drawways::path_way(&mut state.ways, arg) {
         state.status = Some(hint(state).into());
     }
     true

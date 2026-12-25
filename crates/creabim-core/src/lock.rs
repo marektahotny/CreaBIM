@@ -23,6 +23,7 @@ pub fn lockable(kind: &ElementKind) -> bool {
             | ElementKind::Lift(_)
             | ElementKind::Escalator(_)
             | ElementKind::RetainingWall(_)
+            | ElementKind::Fence(_)
             | ElementKind::Railing(_)
             | ElementKind::Footing(_)
             | ElementKind::Pipe(_)
@@ -52,6 +53,7 @@ pub fn placement(model: &Model, e: &Element) -> Option<Vec<f64>> {
         ElementKind::Lift(l) => vec![l.at.x, l.at.y, l.rotation],
         ElementKind::Escalator(x) => vec![x.at.x, x.at.y, x.rotation],
         ElementKind::RetainingWall(w) => w.points.iter().flat_map(|p| [p.x, p.y]).collect(),
+        ElementKind::Fence(f) => f.points.iter().flat_map(|p| [p.x, p.y]).collect(),
         ElementKind::Railing(r) => r.path.iter().flat_map(|p| [p.x, p.y]).collect(),
         ElementKind::Footing(f) => vec![f.start.x, f.start.y, f.end.x, f.end.y, f.rotation],
         ElementKind::Pipe(p) => vec![p.start.x, p.start.y, p.start.z, p.end.x, p.end.y, p.end.z],

@@ -510,7 +510,7 @@ pub fn way_of(mode: SlabMode) -> Option<Way> {
 fn shape_way(state: &PlanState) -> Option<Way> {
     if state.tool == Tool::Wall {
         Some(state.ways.wall)
-    } else if state.tool == Tool::RetainingWall {
+    } else if state.tool.draws_path() {
         Some(state.ways.side)
     } else if state.tool.draws_outline() {
         way_of(state.slab_mode)
@@ -1077,6 +1077,9 @@ pub fn wall_keys(
     if state.tool == Tool::RetainingWall {
         return crate::retainingui::keys(ctx, doc, level, state, selection);
     }
+    if state.tool == Tool::Fence {
+        return crate::fenceui::keys(ctx, doc, level, state, selection);
+    }
     if state.tool != Tool::Wall
         || (state.pending.is_none() && !state.ways.has_input())
         || ctx.egui_wants_keyboard_input()
@@ -1392,6 +1395,179 @@ fn ask_hold(model: &Model, level: ElementId, p: DVec2, square: bool, state: &mut
     );
 }
 
+/// How close to a point clicked before a click takes it.
+const NEAR: f64 = 0.05;
+
+/// What a click of a path drawn corner by corner did (a retaining wall, a
+/// fence).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PathClick {
+    Nothing,
+    /// It goes on: the next click is another.
+    On,
+    /// The last point again, or the first one closing it.
+    Finish,
+}
+
+/// Which way a path leaves its last point.
+fn path_dir(path: &DrawnPath) -> Option<DVec2> {
+    path.pieces()
+        .last()
+        .map(|(a, b, k)| drawpath::end_direction(*a, *b, *k))
+}
+
+/// A click at `p` of a path drawn corner by corner, its pieces straight or
+/// in arcs by [`Ways::side`].
+pub fn path_click(
+    path: &mut DrawnPath,
+    ways: &mut Ways,
+    pending: &mut Option<DVec2>,
+    p: DVec2,
+) -> PathClick {
+    let Some(last) = path.points.last().copied() else {
+        let hold = ways.hold;
+        ways.reset();
+        ways.hold = hold;
+        ways.first = Some(p);
+        *path = DrawnPath::open(vec![p], vec![]);
+        *pending = Some(p);
+        return PathClick::On;
+    };
+    let (first, n) = (path.points[0], path.points.len());
+    if ways.held.is_none() {
+        if n >= 2 && last.distance(p) < NEAR {
+            return PathClick::Finish;
+        }
+        if ways.side == Way::Line && n >= 3 && first.distance(p) < 2.0 * NEAR {
+            path_close(path);
+            return PathClick::Finish;
+        }
+    }
+    match side(ways.side, last, path_dir(path), ways.held, ways.turn, p) {
+        Side::Held(q) => {
+            ways.held = Some(q);
+            ways.turn = 0.0;
+        }
+        Side::Done(end, k) if last.distance(end) >= NEAR => {
+            ways.held = None;
+            ways.turn = 0.0;
+            ways.hold = None;
+            path.bulges.push(k);
+            // an arc that ends where the path began closes it
+            if n >= 2 && end.distance(first) < 2.0 * NEAR {
+                path.closed = true;
+                return PathClick::Finish;
+            }
+            path.points.push(end);
+            ways.dir = path_dir(path);
+            *pending = Some(end);
+        }
+        _ => return PathClick::Nothing,
+    }
+    PathClick::On
+}
+
+/// Back to where a path began with a straight piece.
+pub fn path_close(path: &mut DrawnPath) {
+    path.bulges.push(0.0);
+    path.closed = true;
+}
+
+/// Take back a path's last click.
+pub fn path_back(path: &mut DrawnPath, ways: &mut Ways, pending: &mut Option<DVec2>) {
+    if ways.hold.take().is_some() || ways.held.take().is_some() {
+        return;
+    }
+    path.points.pop();
+    path.bulges.pop();
+    *pending = path.points.last().copied();
+    ways.dir = path_dir(path);
+    if pending.is_none() {
+        ways.reset();
+    }
+}
+
+/// `path` with the piece a click at `p` would add; none before its first
+/// point.
+pub fn path_to(path: &DrawnPath, ways: &Ways, p: DVec2) -> Option<DrawnPath> {
+    let last = path.points.last().copied()?;
+    let g = side_ghost(ways.side, last, path_dir(path), ways.held, ways.turn, p);
+    let mut path = path.clone();
+    if let Some((_, b, k)) = g.paths.first().and_then(|g| g.pieces().first().copied()) {
+        if last.distance(b) > 0.02 {
+            path.points.push(b);
+            path.bulges.push(k);
+        }
+    }
+    Some(path)
+}
+
+/// What the next click of a path in arcs is; none for a straight piece.
+pub fn path_hint(ways: &Ways) -> Option<&'static str> {
+    Some(match (ways.side, ways.held.is_some()) {
+        (Way::Arc, false) => "Arc: click its end, then a point it passes through.",
+        (Way::Arc, true) => "Arc: click a point it passes through, or type its radius.",
+        (Way::ArcCentre, false) => "Arc about a centre: click its centre, then its end.",
+        (Way::ArcCentre, true) => "Arc about a centre: click its end.",
+        (Way::ArcTangent, _) => "Tangent arc: click its end.",
+        _ => return None,
+    })
+}
+
+/// A key pressed while a path is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PathStep {
+    Finish,
+    Close,
+    Back,
+}
+
+pub fn path_key(ctx: &egui::Context) -> Option<PathStep> {
+    ctx.input_mut(|i| {
+        [
+            (egui::Key::Enter, PathStep::Finish),
+            (egui::Key::C, PathStep::Close),
+            (egui::Key::Backspace, PathStep::Back),
+        ]
+        .into_iter()
+        .find(|(k, _)| i.consume_key(egui::Modifiers::NONE, *k))
+        .map(|k| k.1)
+    })
+}
+
+/// The palette of ways of a path, their actions under `head`; `line` says
+/// what a straight one asks for.
+pub fn path_choices(state: &PlanState, head: &str, line: &'static str) -> Vec<Choice> {
+    Way::SIDES
+        .iter()
+        .enumerate()
+        .map(|(i, w)| Choice {
+            id: format!("{head}:{i}"),
+            label: w.label(),
+            hint: match w {
+                Way::Line => line,
+                Way::Arc => "The next piece is an arc: click its end, then a point on it",
+                Way::ArcCentre => "The next piece is an arc: click its centre, then its end",
+                _ => "The next piece goes on smoothly from the one before: click its end",
+            },
+            icon: w.icon(),
+            on: state.ways.side == *w,
+        })
+        .collect()
+}
+
+/// Pick way number `arg` of [`Way::SIDES`]; false when there is none.
+pub fn path_way(ways: &mut Ways, arg: &str) -> bool {
+    let Some(w) = arg.parse::<usize>().ok().and_then(|i| Way::SIDES.get(i)) else {
+        return false;
+    };
+    ways.side = *w;
+    ways.held = None;
+    ways.turn = 0.0;
+    ways.hold = None;
+    true
+}
+
 /// The same, for a click of an outline tool or its outline. True when the
 /// click was for that.
 pub fn hold_click(model: &Model, level: ElementId, p: DVec2, state: &mut PlanState) -> bool {
@@ -1629,6 +1805,7 @@ pub fn draw_marks(
     let w = &state.ways;
     let first = match state.tool {
         Tool::RetainingWall if state.members.retaining.path.points.len() >= 3 => w.first,
+        Tool::Fence if state.members.fence.path.points.len() >= 3 => w.first,
         Tool::Wall if w.laid.len() >= 2 && w.held.is_none() => w.first,
         _ if shape_way(state) == Some(Way::Curve) && w.clicks.len() >= 3 => {
             w.clicks.first().copied()
@@ -1685,6 +1862,9 @@ pub fn choices(state: &PlanState) -> Vec<Choice> {
     if state.tool == Tool::RetainingWall {
         return crate::retainingui::choices(state);
     }
+    if state.tool == Tool::Fence {
+        return crate::fenceui::choices(state);
+    }
     let redrawing = state.outline.as_ref().is_some_and(|o| !o.is_wall());
     if !state.tool.draws_outline() && !redrawing {
         return vec![];
@@ -1737,7 +1917,7 @@ pub fn choices(state: &PlanState) -> Vec<Choice> {
 fn straight_now(state: &PlanState) -> bool {
     match state.tool {
         Tool::Wall => state.ways.wall == Way::Line,
-        Tool::RetainingWall => state.ways.side == Way::Line,
+        t if t.draws_path() => state.ways.side == Way::Line,
         _ => state.ways.side == Way::Line && state.slab_mode == SlabMode::Polygon,
     }
 }

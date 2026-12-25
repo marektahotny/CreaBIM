@@ -701,6 +701,7 @@ pub fn apply(model: &Model, full: &Model, v: &View, items: &mut Vec<PlanItem>) {
                 | ElementKind::Lift(_)
                 | ElementKind::Escalator(_)
                 | ElementKind::RetainingWall(_)
+                | ElementKind::Fence(_)
                 | ElementKind::Railing(_)
                 | ElementKind::Opening(_)
                 | ElementKind::Pipe(_)

@@ -2221,10 +2221,15 @@ fn product(c: &mut Ctx, class: &str, e: &Element, pl: Ref, shape: Ref, tail: &st
         }
         _ => tail,
     };
+    // what IFC4 has no predefined type for is named by its ObjectType
+    let kind = match e.kind {
+        ElementKind::Fence(_) => "'FENCE'",
+        _ => "$",
+    };
     let r = c.w.add(
         class,
         format!(
-            "{},$,{},$,$,{pl},{shape}{tail}",
+            "{},$,{},$,{kind},{pl},{shape}{tail}",
             string(&e.id.ifc_guid()),
             string(&e.name)
         ),
@@ -2304,6 +2309,9 @@ fn member_entity(model: &Model, k: &ElementKind) -> (&'static str, &'static str)
         ElementKind::Escalator(x) if x.walkway => ("IFCTRANSPORTELEMENT", ",$,.MOVINGWALKWAY."),
         ElementKind::Escalator(_) => ("IFCTRANSPORTELEMENT", ",$,.ESCALATOR."),
         ElementKind::RetainingWall(_) => ("IFCWALL", ",$,.RETAININGWALL."),
+        // IFC4 has no fence among its railings (IFC4x3 FENCE): named by
+        // its ObjectType
+        ElementKind::Fence(_) => ("IFCRAILING", ",$,.USERDEFINED."),
         ElementKind::Stair(_) => ("IFCSTAIR", ",$,.STRAIGHT_RUN_STAIR."),
         ElementKind::Footing(f) => match f.kind {
             creabim_core::FootingKind::Strip => ("IFCFOOTING", ",$,.STRIP_FOOTING."),

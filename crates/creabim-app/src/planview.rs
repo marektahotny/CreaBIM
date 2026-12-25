@@ -64,6 +64,10 @@ pub enum Tool {
     Lift,
     /// A retaining wall on its footing (oporná stena).
     RetainingWall,
+    /// A plot's fence: posts, a low wall, infill (oplotenie).
+    Fence,
+    /// A gate in a fence (brána, bránka).
+    Gate,
     /// An escalator or a moving walkway (eskalátor).
     Escalator,
     /// A ramp: a sloping flight or several with landings (rampa).
@@ -162,7 +166,7 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 73] = [
+    pub const ALL: [Tool; 75] = [
         Tool::Select,
         Tool::Wall,
         Tool::Door,
@@ -237,7 +241,14 @@ impl Tool {
         Tool::Escalator,
         Tool::Ramp,
         Tool::RetainingWall,
+        Tool::Fence,
+        Tool::Gate,
     ];
+
+    /// The tools that draw a path corner by corner, straight or in arcs.
+    pub fn draws_path(self) -> bool {
+        matches!(self, Tool::RetainingWall | Tool::Fence)
+    }
 
     /// Dimensions, tags and notes: tools that annotate a view.
     pub fn is_annotation(self) -> bool {
@@ -273,6 +284,8 @@ impl Tool {
             Tool::Escalator => "Escalator",
             Tool::Ramp => "Ramp",
             Tool::RetainingWall => "Retaining wall",
+            Tool::Fence => "Fence",
+            Tool::Gate => "Gate in a fence",
             Tool::Radius => "Radius",
             Tool::Diameter => "Diameter",
             Tool::ArcLength => "Arc length",
@@ -366,6 +379,8 @@ impl Tool {
             Tool::Gutter => "Click along a roof's eave, corner by corner: the gutter hangs at the offsets set in the top bar. Click the last point again or press Enter to finish.",
             Tool::Escalator => "Click where the middle of its lower end goes, then the way it climbs. It goes up to the next level, as long as its inclination asks; a horizontal walkway ends where you click. The floors open for it. Pick its kind in the bar.",
             Tool::RetainingWall => "Click the wall's corners along the middle of its crown, straight or in arcs (the palette of ways); Enter or the last point again finishes it, C closes it up. Its footing, an L, runs back under the high ground: pick the side and the sizes in the bar.",
+            Tool::Fence => "Click the fence's corners, straight or in arcs (the palette of ways); Enter or the last point again finishes it, C closes it up. Pick its kind and height in the bar: posts, a low wall, slabs, panels, mesh or boards. Gates are put in with the Gate tool.",
+            Tool::Gate => "Click on a fence where the middle of the gate goes. Pick a pedestrian, two-leaf or sliding gate, its passage and the side it opens to in the bar; the rest is in the fence's Properties.",
             Tool::Ramp => "Click the middle of the ramp's lower end, then the way it climbs. It goes up to the next level (or the top in the bar) by its slope, split into flights with landings. Down from a porch: click its upper end first.",
             Tool::Lift => "Click where the middle of the elevator's shaft goes; Space turns it a quarter. It stops on every storey up to the highest one with walls, the floors open for it. Pick its kind, its doors and its shaft in the bar; the Properties set the doors of each stop, half-landings, the car, the pit and the machine room.",
             Tool::RoofWindow => "Click on a sloped roof face where the window's middle goes: it is set into the roof there, the build-up cut round it and lined. Pick its series, size and glazing in the bar; drag its edges to the next size.",
@@ -1057,6 +1072,7 @@ impl PlanState {
         self.outline = None;
         self.members.path.clear();
         self.members.retaining.path = Default::default();
+        self.members.fence.path = Default::default();
         self.members.flashing.trace.clear();
         self.members.flashing.roof = None;
         self.parts.path.clear();
@@ -2444,6 +2460,7 @@ fn show_pane(
             | Tool::Pipe
             | Tool::Railing
             | Tool::RetainingWall
+            | Tool::Fence
             | Tool::Footing
             | Tool::Gutter
             | Tool::Soffit
@@ -3838,7 +3855,7 @@ fn show_pane(
     // the walls or the whole shape the pointer would make now
     if let (PaneKind::Plan { level }, true) = (
         kind,
-        matches!(tool, Tool::Wall | Tool::RetainingWall) || tool.draws_outline(),
+        tool == Tool::Wall || tool.draws_path() || tool.draws_outline(),
     ) {
         let at = |p: DVec2| Some(xf.to_screen(p));
         crate::drawways::draw_marks(&painter, &at, state, hover_world);
@@ -3887,6 +3904,7 @@ fn show_pane(
             | Tool::Escalator
             | Tool::Ramp
             | Tool::RetainingWall
+            | Tool::Fence
             | Tool::Railing
             | Tool::Footing
             | Tool::Gutter
@@ -3910,7 +3928,7 @@ fn show_pane(
                 // an arc or a whole shape of walls draws its own ghost
                 // below: no straight line to the pointer, which read as a
                 // straight wall (MU40)
-                let shape = matches!(tool, Tool::Wall | Tool::RetainingWall)
+                let shape = (tool == Tool::Wall || tool.draws_path())
                     && crate::drawways::ghost(state, Some(a), b).is_some();
                 if shape {
                     // drawn below, with the whole shapes of outlines
@@ -4919,15 +4937,18 @@ fn plan_click(
     selection: &mut Selection,
 ) -> Result<(), creabim_core::ModelError> {
     // hard landscape is drawn and shown on the site plan alone (George
-    // 2026-12-03)
-    if tool == Tool::Paving
+    // 2026-12-03), and so are the plot's fences
+    if matches!(tool, Tool::Paving | Tool::Fence | Tool::Gate)
         && state.in_view.is_some_and(|v| {
             matches!(doc.model().get(v).map(|e| &e.kind),
                 Some(ElementKind::View(w)) if matches!(w.kind, creabim_core::ViewKind::Plan { .. })
                     && !w.graphics.range.is_site())
         })
     {
-        state.status = Some("Hard landscape is drawn on the site plan.".into());
+        state.status = Some(match tool {
+            Tool::Paving => "Hard landscape is drawn on the site plan.".into(),
+            _ => "Fences and gates are drawn on the site plan.".into(),
+        });
         return Ok(());
     }
     match tool {
@@ -5021,6 +5042,8 @@ fn plan_click(
         | Tool::Escalator
         | Tool::Ramp
         | Tool::RetainingWall
+        | Tool::Fence
+        | Tool::Gate
         | Tool::Railing
         | Tool::Footing
         | Tool::Gutter

@@ -765,7 +765,15 @@ pub(crate) fn hidden_lines<S: std::borrow::Borrow<SceneItem> + Sync>(
         // a roof truss's members butt one another flush: each keeps its
         // outline, a chord's edge running on past the webs on it (George
         // 2026-12-09, Rez G)
-        let joints = model.get(s.id).is_some_and(creabim_core::truss::is_truss);
+        // so do a fence's slabs and boards, one on another
+        let slats = s
+            .layer
+            .and_then(|l| crate::fence::part_of(model, s.id, l))
+            .is_some_and(|p| {
+                use creabim_core::fence::FencePart;
+                matches!(p, FencePart::Concrete | FencePart::Boards)
+            });
+        let joints = slats || model.get(s.id).is_some_and(creabim_core::truss::is_truss);
         let revealed = seen_through || reveal.is_some_and(|r| r.contains(&s.id));
         // wholly behind what is drawn in front of it: no edge can show
         if !wire && !revealed {
@@ -797,7 +805,23 @@ pub(crate) fn hidden_lines<S: std::borrow::Borrow<SceneItem> + Sync>(
                     if p.height_mm.is_none()
                         && creabim_services::fittings::is_drain(p.kind()))
         });
-        let edges = if outline_only {
+        // a fence's mesh by its wires, thinned out, drawn on their near side
+        let wires = s.layer.and_then(|l| {
+            let part = crate::fence::part_of(model, s.id, l)?;
+            let ElementKind::Fence(f) = &model.get(s.id)?.kind else {
+                return None;
+            };
+            (part == creabim_core::fence::FencePart::Mesh).then(|| {
+                let near = view.normalize_or_zero().as_dvec3() * -0.01;
+                crate::fence::wire_lines(model, f)
+                    .into_iter()
+                    .map(|(a, b)| (a + near, b + near))
+                    .collect::<Vec<_>>()
+            })
+        });
+        let edges = if let Some(wires) = wires {
+            wires
+        } else if outline_only {
             outline_edges_seen(s, view)
         } else {
             feature_edges_seen(s, view)
@@ -1963,11 +1987,11 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
     if let creabim_core::ViewKind::Plan { level, cut_height } = kind {
         if v.graphics.range.from_above && v.graphics.range.footprint {
             // retaining walls by their stems, not with the footings the
-            // ground covers
+            // ground covers; fences seen from above, uncut
             let is_retaining = |id: ElementId| {
                 matches!(
                     model.get(id).map(|e| &e.kind),
-                    Some(ElementKind::RetainingWall(_))
+                    Some(ElementKind::RetainingWall(_) | ElementKind::Fence(_))
                 )
             };
             let mut retaining: Vec<ElementId> = vec![];
@@ -1982,11 +2006,13 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
                 false
             });
             for e in retaining.iter().filter_map(|id| model.get(*id)) {
-                if let ElementKind::RetainingWall(w) = &e.kind {
-                    let mut items = crate::retaining::site_items(model, e, w);
-                    crate::plan::category_pens(model, &mut items, &v.graphics);
-                    d.items.append(&mut items);
-                }
+                let mut items = match &e.kind {
+                    ElementKind::RetainingWall(w) => crate::retaining::site_items(model, e, w),
+                    ElementKind::Fence(f) => crate::fence::site_items(model, e, f),
+                    _ => continue,
+                };
+                crate::plan::category_pens(model, &mut items, &v.graphics);
+                d.items.append(&mut items);
             }
             d.items
                 .retain(|it| by_choice(it.id()) || !crate::sitefoot::hides(model, it.id()));

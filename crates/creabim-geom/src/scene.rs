@@ -1059,6 +1059,31 @@ fn build_scene_unjoined(
                 }
                 continue;
             }
+            // each part in its look, the slabs, blocks and boards in the
+            // fence's own material
+            ElementKind::Fence(f) => {
+                use crate::fence;
+                for (part, mesh) in fence::parts(model, f) {
+                    let own =
+                        creabim_core::material_of(model, e).filter(|_| fence::takes_material(part));
+                    let metal = fence::is_metal(part);
+                    out.push(SceneItem {
+                        id: e.id,
+                        mesh,
+                        color: own.map_or(fence::color(f, part), |(_, m)| m.color),
+                        surface: match own {
+                            Some((_, m)) => m.surface(),
+                            None if metal => METAL_SURFACE,
+                            None => PLAIN_SURFACE,
+                        },
+                        ghost: false,
+                        layer: Some(fence::layer(f, part)),
+                        // its metal, not of the fence's own material
+                        finish: metal.then_some("Metal"),
+                    });
+                }
+                continue;
+            }
             // each part in its look; the shaft in the lift's own material
             ElementKind::Lift(l) => {
                 for (part, mesh) in crate::lift::parts(model, l) {

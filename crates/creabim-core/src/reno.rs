@@ -173,6 +173,7 @@ pub fn has_state(kind: &ElementKind) -> bool {
             | ElementKind::Lift(_)
             | ElementKind::Escalator(_)
             | ElementKind::RetainingWall(_)
+            | ElementKind::Fence(_)
             | ElementKind::Railing(_)
             | ElementKind::Object(_)
             | ElementKind::Footing(_)

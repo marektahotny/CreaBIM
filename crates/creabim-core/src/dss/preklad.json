@@ -634,6 +634,11 @@
    "nazov": "hydroizolácia"
   },
   {
+   "kod": "RUA002",
+   "skupina": "K",
+   "nazov": "oplotenie"
+  },
+  {
    "kod": "SJA002",
    "skupina": "K",
    "nazov": "spínač"
