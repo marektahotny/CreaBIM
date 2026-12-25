@@ -853,6 +853,12 @@ pub fn system_name(code: &str) -> String {
 
 /// The class of a pipe system by its code.
 pub fn system_class(code: &str) -> Option<&'static Class> {
+    // the ducts outdoors: fresh air in and used air out
+    match code {
+        "VZC" => return class("JJ02"),
+        "VZE" => return class("JJ03"),
+        _ => {}
+    }
     let kind = crate::mep::system(code).map(|s| s.kind)?;
     use crate::mep::SystemKind as K;
     let c = match kind {
@@ -869,7 +875,11 @@ pub fn system_class(code: &str) -> Option<&'static Class> {
         K::Flue => "JE03",
         K::AirSupply => "JJ04",
         K::AirExhaust => "JJ05",
-        K::MedGas | K::Refrigerant | K::Other => return None,
+        // "medicinální plyn, vakuum, stlačený vzduch"
+        K::MedGas => "HA00",
+        // both ways in one run: neither the supply nor the return
+        K::Refrigerant => "JF00",
+        K::Other => return None,
     };
     class(c)
 }
@@ -895,6 +905,35 @@ fn by_ifc(entity: &str, predefined: &str) -> Option<&'static str> {
                 .find(|c| c.ifc_entity().0.eq_ignore_ascii_case(entity))
         })
         .map(|c| c.code)
+}
+
+/// The class of a body by the IFC class it is given (a modelled part, a
+/// free or an imported mesh). A plate, a proxy or a civil element says
+/// nothing of what it is for: its class is picked by hand.
+fn body_class(ifc: &str) -> Option<&'static str> {
+    Some(match ifc {
+        "IfcWall" | "IfcWallStandardCase" => "ULM001",
+        "IfcSlab" => "ULK001",
+        "IfcBeam" | "IfcMember" => "ULE001",
+        "IfcColumn" => "ULD001",
+        "IfcFooting" => "ULG004",
+        "IfcPile" => "ULC006",
+        "IfcRoof" => "NCE001",
+        "IfcStair" | "IfcStairFlight" => "XSB001",
+        "IfcRamp" | "IfcRampFlight" => "XSD001",
+        "IfcRailing" => "FQD002",
+        "IfcChimney" => "WPA002",
+        "IfcCovering" => "NCB001",
+        "IfcCurtainWall" => "NAA003",
+        "IfcShadingDevice" => "RQD002",
+        "IfcWindow" => "QQA002",
+        "IfcDoor" => "QQC001",
+        "IfcFurniture" => "CMB001",
+        "IfcPlate" | "IfcBuildingElementProxy" | "IfcBuildingElementPart" | "IfcCivilElement" => {
+            return None
+        }
+        other => return object_class(other, "", ""),
+    })
 }
 
 pub(crate) fn object_class(class: &str, predefined: &str, key: &str) -> Option<&'static str> {
@@ -942,7 +981,8 @@ pub(crate) fn object_class(class: &str, predefined: &str, key: &str) -> Option<&
         // the main earthing terminal: where the protective bonding
         // conductors (PB) meet
         ("IfcCableFitting", _) if key.contains("main-earthing-terminal") => "XEB000",
-        // a pole of an overhead line on the plot
+        // a pole of an overhead line on the plot: "stožár"
+        ("IfcColumn", _) if key.contains("pole") => "UBD001",
         ("IfcColumn", _) => "ULD001",
         ("IfcOutlet", _) => "XDB001",
         ("IfcSensor", "SMOKESENSOR") => "BQF002",
@@ -951,10 +991,12 @@ pub(crate) fn object_class(class: &str, predefined: &str, key: &str) -> Option<&
         // a gas boiler (the catalogue's are condensing gas boilers)
         ("IfcBoiler", _) if key.contains("elektr") => "EBA003",
         ("IfcBoiler", _) => "EMB002",
-        ("IfcFan", _) => "GQB002",
+        ("IfcFan", "PROPELLORAXIAL") => "GQB002",
+        ("IfcFan", _) => "GQB001",
         ("IfcSpaceHeater", "RADIATOR") => "EPC001",
         ("IfcTank", _) if key.contains("zasobnik") => "CPA001",
-        ("IfcTank", _) if key.contains("retention") || key.contains("soakaway") => "CMA008",
+        ("IfcTank", _) if key.contains("retention") => "CMA005",
+        ("IfcTank", _) if key.contains("soakaway") => "CMA008",
         // a cesspit: a closed tank at atmospheric pressure ("nádrž
         // kanalizace, jímky a poklopy")
         ("IfcTank", _) if key.contains("cesspit") => "CMA002",
@@ -965,6 +1007,12 @@ pub(crate) fn object_class(class: &str, predefined: &str, key: &str) -> Option<&
         ("IfcDistributionChamberElement", _) => "XMC001",
         ("IfcUnitaryEquipment", _) if key.contains("heat-tc") => "EGA002",
         ("IfcUnitaryEquipment", "SPLITSYSTEM") => "EQD001",
+        // a ventilation unit with heat recovery, central or of one room
+        ("IfcUnitaryEquipment", "AIRHANDLER") => "GQB010",
+        // any other unit: nothing says what it does
+        ("IfcUnitaryEquipment", _) => return None,
+        // the distribution box of a radial duct system
+        ("IfcDuctFitting", "JUNCTION") => "XZA001",
         ("IfcFlowMeter", "GASMETER") => "BFA006",
         ("IfcFlowMeter", "WATERMETER") => "BFA002",
         ("IfcMedicalDevice", _) => "XZA003",
@@ -972,15 +1020,21 @@ pub(crate) fn object_class(class: &str, predefined: &str, key: &str) -> Option<&
     })
 }
 
-fn valve_class(code: &str) -> Option<&'static str> {
+/// The class of a valve or accessory by its kind's code; `gas`: on a pipe
+/// of gas or medical gas; `name`: its own name, a fan's telling its type.
+fn valve_class(code: &str, gas: bool, name: &str) -> Option<&'static str> {
     Some(match code {
-        "uzaver" | "rohovy" | "spiatocka" | "krabica" => "RNA001",
+        // a valve box of medical gases, a ball valve on a gas pipe
+        "krabica" => "RNB001",
+        "uzaver" if gas => "RNB001",
+        "uzaver" | "rohovy" | "spiatocka" => "RNA001",
         "spatna" => "RMA001",
         "filter" | "filterVzt" => "HQB003",
         "redukcny" | "vyvazovaci" | "termostaticky" => "RNA002",
         "rtd" => "KHA001",
         "vodomer" => "BFA002",
-        "kohut" | "hup" => "RNB001",
+        "kohut" => "RNB001",
+        "hup" => "RNB004",
         "plynomer" => "BFA006",
         "regulator" => "RNB010",
         "tap" => "RNB011",
@@ -992,39 +1046,204 @@ fn valve_class(code: &str) -> Option<&'static str> {
         "klapkaReg" => "RNB006",
         "klapkaPoz" => "FMA001",
         "tlmic" => "RQC002",
-        "ventilator" => "GQB002",
+        // S&P's MIXVENT-TD, the in-line fans the extraction places, are
+        // mixed-flow (diagonal) ones
+        "ventilator" if name.contains("TD-") => "GQB003",
+        "ventilator" => "GQB001",
         "vyvod" => "XZA003",
+        "cerpadlo" => "GPB002",
+        "odvzdusnenie" => "FLA003",
+        "vypustenie" => "RNA003",
+        "privzdus" => "FLC001",
+        "chranicka" => "FNB002",
+        "ppUtesnenie" => "FMG001",
+        "lapac" => "HQB004",
+        // a condensate funnel with its trap: "sifon"
+        "kondenzat" => "RMD001",
+        // a soil stack's cap: "střešní hlavice"
+        "hlavica" => "RND003",
+        "vyfukVzt" => "RND013",
         _ => return None,
     })
 }
 
-fn room_class(rt: crate::roomtype::RoomType) -> Option<&'static str> {
+/// The class of a room of type `rt`: first what its name (and use) says
+/// more closely than the type does, by the examples the standard gives.
+/// `above`: its storey is over the ground floor.
+fn room_class(
+    rt: crate::roomtype::RoomType,
+    name: &str,
+    occupancy: &str,
+    above: bool,
+) -> Option<&'static str> {
     use crate::roomtype::RoomType as R;
+    let name = name.trim().to_lowercase();
+    let both = format!("{name} {}", occupancy.to_lowercase());
+    let has = |words: &[&str]| words.iter().any(|w| both.contains(w));
+    let named = |words: &[&str]| words.iter().any(|w| name.contains(w));
+    let starts = |words: &[&str]| words.iter().any(|w| name.starts_with(w));
+    const BALCONY: [&str; 6] = ["balk", "lodž", "lodz", "loggi", "logia", "strešná teras"];
+    const TERRACE: [&str; 2] = ["teras", "terrace"];
+    // outdoors, whatever room it belongs to ("Terasa pri obývacej izbe")
+    if starts(&BALCONY) || rt == R::Other && has(&BALCONY) {
+        return Some("AAB02");
+    }
+    if starts(&TERRACE) || rt == R::Other && has(&TERRACE) {
+        return Some(if above { "AAB02" } else { "AAD01" });
+    }
+    if named(&["upratov"]) {
+        return Some("CBB01");
+    }
+    let accessible = has(&["bezbar", "imobil", "accessible"]);
     Some(match rt {
+        R::Bathroom if accessible => "ABA02",
+        R::Toilet if accessible => "ABB02",
+        R::Bathroom if named(&["sprch", "shower"]) && !named(&["kúpeľ", "kupel", "koupel"]) => {
+            "ABE01"
+        }
+        R::Bathroom => "ABA01",
+        R::Toilet => "ABB01",
+        // "Izba" is a room to live and sleep in, "Obývacia izba" the
+        // living space
+        R::Living
+            if named(&["izba", "pokoj"]) && !has(&["obýv", "obyv", "living", "denn", "spoloč"]) =>
+        {
+            "AAA01"
+        }
         R::Living => "AAB01",
         R::Bedroom | R::Children => "AAA01",
         R::Dining => "BEA01",
         R::Kitchen => "BBA02",
-        R::Bathroom => "ABA01",
-        R::Toilet => "ABB01",
+        // "vestibul: zádveří, závětří, vchod, vstupní hala"
+        R::Hall if named(&["zádver", "zadver", "závetr", "vstup", "entrance", "lobby"]) => {
+            "EAA01"
+        }
         R::Hall => "EAC01",
         R::Staircase => "EAD01",
         R::Wardrobe => "ABD01",
+        // "sklad potravin: spíž"; "sklad vybavení: komora"
+        R::Pantry if named(&["špajz", "spajz", "spíž", "spiz", "potrav", "pantry"]) => "CAG01",
+        R::Pantry if named(&["odpad"]) => "CAA01",
+        R::Pantry if named(&["komor", "sklad", "store"]) => "CBA01",
         R::Pantry => "CAG01",
         R::Laundry => "BAG01",
-        R::Utility => "DAC01",
+        // "společný instalační prostor: technická místnost, kotelna"; a
+        // lift's machine room is of machinery alone
+        R::Utility if has(&["výťah", "vytah"]) => "DAC01",
+        R::Utility => "DAD01",
         R::Garage => "CBD01",
+        R::Office if named(&["zasad", "meeting"]) => "BAB01",
+        R::Office if named(&["učeb", "class"]) => "BAE01",
         R::Office => "BAA01",
+        R::Ward if named(&["lôžk"]) => "AAA01",
+        R::Ward if named(&["ordin"]) => "BAJ06",
         R::Ward => "BAH01",
-        _ => return None,
+        R::Other => {
+            const MORE: [(&[&str], &str); 17] = [
+                (&["čakár", "cakar", "waiting"], "AAC01"),
+                (&["dvor", "átri", "atri", "courtyard"], "AAD01"),
+                (&["saun"], "ABF01"),
+                (&["recepc", "reception"], "BAC01"),
+                (&["dieln", "dielň", "workshop"], "BBB01"),
+                (&["predajň", "predajn", "obchod", "shop"], "BAD01"),
+                (&["knižn", "študov", "library"], "BAF01"),
+                (&["bazén", "telocvič", "swimming"], "BDA01"),
+                (&["posilň", "cvičeb", "fitn", "gym"], "BDB01"),
+                (&["odpad", "waste"], "CAA01"),
+                (&["archív", "archiv"], "CAD01"),
+                (&["pivnic", "povala", "podkrov", "cellar", "attic"], "CBA01"),
+                (&["bicyk", "kočik"], "CBD01"),
+                (&["server"], "DAB01"),
+                (&["výťah", "vytah", "lift"], "EAE01"),
+                (&["šacht", "sacht", "shaft"], "EBB01"),
+                (&["pasáž", "prejazd", "podjazd"], "EAF01"),
+            ];
+            return MORE.iter().find(|(w, _)| has(w)).map(|(_, c)| *c);
+        }
     })
+}
+
+/// Whether a door's leaves slide (one that opens at least, none turning).
+fn slides(o: &crate::Opening) -> bool {
+    let (fields, _) = crate::joinery::division_of(o).layout_of(
+        true,
+        o.width,
+        o.height,
+        crate::joinery::frame_width(o),
+    );
+    let mut opens = fields
+        .iter()
+        .map(|f| f.sash.op)
+        .filter(|op| *op != crate::LeafOp::Fixed)
+        .peekable();
+    opens.peek().is_some() && opens.all(|op| op.slides_left().is_some())
+}
+
+/// The class of a beam or column that is a member of a timber roof or a
+/// steel frame, by what it does there: what pushes is a column, what
+/// pulls a tie, the rest beams (the standard's own examples: "věnec,
+/// pozednice, vaznice, krokev, příhradový vazník").
+fn role_class(r: crate::framing::Role) -> &'static str {
+    use crate::framing::Role as R;
+    match r {
+        R::Post | R::SteelColumn | R::Strut | R::KneeBrace => "ULD001",
+        R::Collar | R::TieRod => "ULF001",
+        // "zavětrování"
+        R::BracingRod => "UML001",
+        R::Rafter
+        | R::Purlin
+        | R::RidgePurlin
+        | R::WallPlate
+        | R::TieBeam
+        | R::Trimmer
+        | R::ValleyRafter
+        | R::HipRafter
+        | R::Sprocket
+        | R::SteelBeam
+        | R::Truss
+        | R::Joist => "ULE001",
+    }
+}
+
+/// Whether a material insulates: its design conductivity, or its name
+/// where it gives none.
+fn insulates(model: &Model, id: Option<ElementId>) -> bool {
+    let Some((e, m)) = id.and_then(|id| model.get(id)).and_then(|e| match &e.kind {
+        ElementKind::Material(m) => Some((e, m)),
+        _ => None,
+    }) else {
+        return false;
+    };
+    match m.lambda.filter(|l| *l > 0.0) {
+        Some(l) => l <= INSULATING,
+        None => {
+            let n = e.name.to_lowercase();
+            ["xps", "eps", "insulation", "tepelná izol", "minerálna vlna"]
+                .iter()
+                .any(|w| n.contains(w))
+        }
+    }
+}
+
+/// The greatest λ of a thermal insulation, W/(m·K): EN ISO 9229 has a
+/// material under 0,065 as one.
+const INSULATING: f64 = 0.065;
+
+/// A board of insulation or render round a beam or a column.
+fn wrap_class(p: &crate::wrap::WrapPiece) -> &'static str {
+    if p.plaster {
+        "FSA001"
+    } else {
+        "RQA002"
+    }
 }
 
 /// The class an element has by what it is, if the standard has one for
 /// it.
 pub fn auto_class(model: &Model, e: &crate::Element) -> Option<&'static Class> {
     let code = match &e.kind {
-        ElementKind::Wall(w) if w.curtain.is_some() => None,
+        // "průsvitná stěna: stěna – sklo, výkladec"
+        ElementKind::Wall(w) if w.curtain.is_some() => Some("NAA003"),
         ElementKind::Wall(w) => {
             let rules = crate::masonry::rules(model);
             Some(if crate::masonry::is_bearing(model, w, &rules) {
@@ -1049,6 +1268,8 @@ pub fn auto_class(model: &Model, e: &crate::Element) -> Option<&'static Class> {
         }
         ElementKind::Slab(_) => Some("ULK001"),
         ElementKind::Opening(o) => match o.kind {
+            crate::OpeningKind::Door if o.garage.is_some() => Some("QQE001"),
+            crate::OpeningKind::Door if slides(o) => Some("QQC003"),
             crate::OpeningKind::Door => Some("QQC001"),
             crate::OpeningKind::Window => {
                 let in_roof = model
@@ -1062,7 +1283,11 @@ pub fn auto_class(model: &Model, e: &crate::Element) -> Option<&'static Class> {
                     "QQA002"
                 })
             }
-            crate::OpeningKind::Hole | crate::OpeningKind::Niche => None,
+            crate::OpeningKind::Hole if o.is_penetration() => Some("XTA003"),
+            crate::OpeningKind::Hole => Some("XTA001"),
+            // the standard's example of its "šachta" (IfcOpeningElement
+            // RECESS) is a niche: "výklenek"
+            crate::OpeningKind::Niche => Some("XTB001"),
         },
         // a roof window is a window (DSS "okno – vnější"), the IFC export
         // giving it the predefined type SKYLIGHT; a rooflight on a kerb is
@@ -1072,8 +1297,18 @@ pub fn auto_class(model: &Model, e: &crate::Element) -> Option<&'static Class> {
         ElementKind::RoofWindow(w) if w.is_tunnel() => Some("QQA004"),
         ElementKind::RoofWindow(_) => Some("QQA002"),
         ElementKind::Shaft(_) => Some("XTB001"),
-        ElementKind::Column(_) => Some("ULD001"),
-        ElementKind::Beam(_) => Some("ULE001"),
+        ElementKind::Column(c) => Some(match (&c.piece, &c.framing) {
+            (Some(p), _) => wrap_class(p),
+            // a board of insulation drawn as a column
+            (_, None) if insulates(model, c.material) => "RQA002",
+            _ => "ULD001",
+        }),
+        ElementKind::Beam(b) => Some(match (&b.piece, &b.framing) {
+            (Some(p), _) => wrap_class(p),
+            (_, Some(f)) => role_class(f.role),
+            (_, None) if insulates(model, b.material) => "RQA002",
+            _ => "ULE001",
+        }),
         ElementKind::Roof(r) => Some(match r.effective_shape() {
             crate::RoofShape::Flat => "NCE003",
             _ => "NCE004",
@@ -1081,39 +1316,69 @@ pub fn auto_class(model: &Model, e: &crate::Element) -> Option<&'static Class> {
         ElementKind::Stair(s) if s.ramp.is_some() => Some("XSD001"),
         ElementKind::Stair(_) => Some("XSB001"),
         ElementKind::Lift(_) => Some("GMB001"),
-        // a walkway without steps has no class of its own
-        ElementKind::Escalator(x) => (!x.walkway).then_some("GLE000"),
+        ElementKind::Escalator(x) => Some(if x.walkway { "GLA001" } else { "GLE001" }),
         ElementKind::RetainingWall(_) => Some("ULL001"),
         ElementKind::Fence(_) => Some("RUA002"),
+        // only a handrail on a wall
+        ElementKind::Railing(r) if r.wall.is_some() => Some("FQC002"),
         ElementKind::Railing(_) => Some("FQD002"),
-        // the data standard's table has no class for a pile
         ElementKind::Footing(f) => match f.kind {
             crate::FootingKind::Strip => Some("ULC011"),
             crate::FootingKind::Pad => Some("ULG004"),
-            crate::FootingKind::Pile => None,
+            crate::FootingKind::Pile => Some("ULC006"),
         },
-        ElementKind::Ceiling(_) | ElementKind::Soffit(_) => Some("NCD001"),
+        // tiles in a grid, or one whole surface
+        ElementKind::Ceiling(c) => Some(if c.grid > 0.0 { "NCD003" } else { "NCD002" }),
+        ElementKind::Soffit(_) => Some("NCD001"),
         // roof flashing: gutters, downpipes, outlets and the rest
         ElementKind::Flashing(f) => Some(match &f.item {
             crate::flashing::FlashingItem::Gutter(_) => "WMB001",
+            crate::flashing::FlashingItem::Downpipe(d)
+                if d.profile == crate::flashing::DownpipeProfile::Square =>
+            {
+                "WPB001"
+            }
             crate::flashing::FlashingItem::Downpipe(_) => "WPA001",
             crate::flashing::FlashingItem::Outlet(_) => "XKE001",
             _ => "NED002",
         }),
-        ElementKind::Room(r) => room_class(crate::roomtype::RoomType::of(&r.occupancy, &e.name)),
+        ElementKind::Room(r) => room_class(
+            crate::roomtype::RoomType::of(&r.occupancy, &e.name),
+            &e.name,
+            &r.occupancy,
+            crate::members::elevation(model, r.level) > 1.0,
+        ),
         ElementKind::Site(s) => match &s.form {
             crate::SiteForm::Plant { form, .. } => Some(match form {
                 crate::site::PlantForm::Shrub => "TRA001",
                 _ => "TRA002",
             }),
-            _ => None,
+            // a lawn, or the paved surface with its courses
+            crate::SiteForm::Area { .. } => {
+                let n = e.name.to_lowercase();
+                let lawn = ["trávn", "travn", "lawn", "grass"];
+                Some(if lawn.iter().any(|w| n.contains(w)) {
+                    "NCG002"
+                } else {
+                    "NCA001"
+                })
+            }
+            // a pit dug, or the ground levelled ("srovnaný terén")
+            crate::SiteForm::Earthwork { .. } => Some("UTB001"),
+            crate::SiteForm::Terrain { .. } => None,
         },
         ElementKind::Pipe(p) => Some(if p.kind().is_air() && p.height_mm.is_some() {
             "WPB001"
         } else {
             "WPA001"
         }),
-        ElementKind::Valve(v) => valve_class(&v.kind),
+        ElementKind::Valve(v) => {
+            use crate::mep::SystemKind as K;
+            let gas = v
+                .host(model)
+                .is_some_and(|p| matches!(p.kind(), K::Gas | K::MedGas));
+            valve_class(&v.kind, gas, &e.name)
+        }
         ElementKind::Circuit(_) => Some("JK01"),
         // a cooker with gas burners is a gas appliance
         ElementKind::Object(_)
@@ -1140,8 +1405,8 @@ pub fn auto_class(model: &Model, e: &crate::Element) -> Option<&'static Class> {
                 t.catalogue.as_deref().unwrap_or(""),
             )
         }),
-        ElementKind::Part(p) if !p.void => by_ifc(&p.ifc_class, ""),
-        ElementKind::FreeMesh(m) => by_ifc(&m.ifc_class, ""),
+        ElementKind::Part(p) if !p.void => body_class(&p.ifc_class),
+        ElementKind::FreeMesh(m) => body_class(&m.ifc_class),
         _ => None,
     };
     code.and_then(class)
@@ -1162,12 +1427,32 @@ pub fn class_of(model: &Model, e: &crate::Element) -> Option<&'static Class> {
     class_in(model, &data(model), e)
 }
 
-/// The building's class: picked by hand, else a one-dwelling house.
-pub fn building_class(d: &DssData) -> Option<&'static Class> {
-    match d.building.class.as_deref() {
-        Some(c) => class(c),
-        None => class("AA01"),
+/// The building's class: picked by hand, else by the kind of building the
+/// project information names ("1121 – …", the classification of decree
+/// 59/2025), else a one-dwelling house. A kind with no class here is
+/// left without one, never taken for a house.
+pub fn building_class(model: &Model, d: &DssData) -> Option<&'static Class> {
+    if let Some(c) = d.building.class.as_deref() {
+        return class(c);
     }
+    let kind = model
+        .project_info()
+        .map(|(_, p)| p.building_kind.trim().to_string())
+        .unwrap_or_default();
+    let digits: String = kind.chars().take_while(|c| c.is_ascii_digit()).collect();
+    class(match digits.as_str() {
+        "" | "1110" | "1111" => "AA01",
+        "1121" => "AB01",
+        "1122" => "AC00",
+        "1211" => "AD03",
+        "1220" => "CA00",
+        "1230" => "CD00",
+        "1242" => "QD01",
+        "1251" => "NC01",
+        "1263" => "DB00",
+        "1264" => "BA00",
+        _ => return None,
+    })
 }
 
 // ---------------------------------------------------------------------
@@ -1330,6 +1615,8 @@ fn level_of_element(e: &crate::Element) -> Option<ElementId> {
 pub struct Ctx {
     lines: std::collections::HashMap<ElementId, Vec<crate::takeoff::Line>>,
     marks: std::collections::HashMap<ElementId, String>,
+    /// What each earthwork digs out, m³.
+    dug: std::collections::HashMap<ElementId, f64>,
     pub data: DssData,
     pub phases: Vec<Phase>,
 }
@@ -1344,6 +1631,14 @@ impl Ctx {
         Self {
             lines,
             marks: crate::marks(model),
+            dug: if model.iter().any(|e| {
+                matches!(&e.kind, ElementKind::Site(s) if matches!(s.form, crate::SiteForm::Earthwork { .. }))
+            }) {
+                let (_, taken) = crate::earthworks::schedule(model);
+                taken.iter().map(|t| (t.id, t.cut + t.topsoil)).collect()
+            } else {
+                Default::default()
+            },
             data: data(model),
             phases: project_phases(model),
         }
@@ -1749,6 +2044,71 @@ fn known(model: &Model, cx: &Ctx, e: &crate::Element) -> Vec<(&'static str, Know
             put(&mut out, "plocha", Known::Area(q.face));
             put(&mut out, "objem", Known::Vol(q.volume));
         }
+        // a board of insulation or render: its thickness and what its
+        // material gives
+        ElementKind::Column(crate::Column {
+            profile: crate::Profile::Rectangle { width, depth },
+            material,
+            piece,
+            framing: None,
+            section: None,
+            ..
+        }) if piece.is_some() || insulates(model, *material) => {
+            board_values(&mut out, model, width.min(*depth), *material);
+        }
+        ElementKind::Beam(b)
+            if b.framing.is_none()
+                && b.section.is_none()
+                && (b.piece.is_some() || insulates(model, b.material)) =>
+        {
+            board_values(&mut out, model, b.width.min(b.depth), b.material);
+        }
+        ElementKind::Escalator(x) => {
+            let rise = x.rise_in(model);
+            let run = if x.inclination > 0.0 {
+                rise / x.inclination.to_radians().sin()
+            } else {
+                x.length
+            };
+            put(&mut out, "dĺžka", Known::Len(run));
+            put(&mut out, "výška", Known::Len(rise));
+            put(&mut out, "šírka", Known::Len(x.width));
+        }
+        ElementKind::Flashing(f) => {
+            use crate::flashing::{downpipe_length, DownpipeProfile, FlashingItem};
+            let rain = || Known::Text(system_name("D"));
+            match &f.item {
+                FlashingItem::Gutter(g) => {
+                    put(&mut out, "druh systému", rain());
+                    put(&mut out, "dĺžka", Known::Len(g.length()));
+                    put(&mut out, "šírka", Known::Len(g.width()));
+                    put(&mut out, "výška", Known::Len(g.depth()));
+                }
+                FlashingItem::Downpipe(d) => {
+                    let size = d.size_mm / 1000.0;
+                    put(&mut out, "druh systému", rain());
+                    put(&mut out, "dĺžka", Known::Len(downpipe_length(model, d)));
+                    if d.profile == DownpipeProfile::Round {
+                        put(&mut out, "menovitý priemer", Known::Raw(d.size_mm));
+                        put(&mut out, "priemer", Known::Len(size));
+                    } else {
+                        put(&mut out, "šírka", Known::Len(size));
+                        put(&mut out, "výška", Known::Len(size));
+                    }
+                    // rainwater runs down it by itself, and no air
+                    let open = "beztlakové potrubie";
+                    put(&mut out, "menovitý tlak", Known::NotApplicable(open));
+                    put(&mut out, "tlakový stupeň", Known::NotApplicable(open));
+                    put(
+                        &mut out,
+                        "prietok vzduchu",
+                        Known::NotApplicable("nevedie vzduch"),
+                    );
+                }
+                FlashingItem::Outlet(_) => put(&mut out, "druh systému", rain()),
+                _ => {}
+            }
+        }
         ElementKind::Column(c) => {
             put(&mut out, "výška", Known::Len(c.height_in(model)));
             match &c.section {
@@ -1787,6 +2147,16 @@ fn known(model: &Model, cx: &Ctx, e: &crate::Element) -> Vec<(&'static str, Know
                 }
             }
             put(&mut out, "dĺžka", Known::Len(b.length()));
+            // a post, strut or knee brace: a column's own measures
+            if b.framing
+                .as_ref()
+                .is_some_and(|f| role_class(f.role) == "ULD001")
+            {
+                put(&mut out, "výška", Known::Len((b.rise[1] - b.rise[0]).abs()));
+                if b.section.is_none() {
+                    put(&mut out, "obvod", Known::Len(2.0 * (b.width + b.depth)));
+                }
+            }
         }
         ElementKind::Lift(l) => {
             let lay = l.layout(model);
@@ -1837,6 +2207,15 @@ fn known(model: &Model, cx: &Ctx, e: &crate::Element) -> Vec<(&'static str, Know
             if let crate::SiteForm::Plant { height, canopy, .. } = &s.form {
                 put(&mut out, "výška", Known::Len(*height));
                 put(&mut out, "šírka", Known::Len(*canopy));
+            }
+            if let crate::SiteForm::Earthwork { bottom, .. } = &s.form {
+                if let Some(v) = cx.dug.get(&e.id).filter(|v| **v > 0.0) {
+                    put(&mut out, "objem", Known::Vol(*v));
+                }
+                // under the level it is drawn on
+                if *bottom < 0.0 {
+                    put(&mut out, "hĺbka", Known::Len(-bottom));
+                }
             }
         }
         _ => {}
@@ -1895,6 +2274,29 @@ fn known(model: &Model, cx: &Ctx, e: &crate::Element) -> Vec<(&'static str, Know
         }
     }
     out
+}
+
+/// The values of a board `thick` metres thick of `material`.
+fn board_values(
+    out: &mut Vec<(&'static str, Known, Source)>,
+    model: &Model,
+    thick: f64,
+    material: Option<ElementId>,
+) {
+    put(out, "hrúbka", Known::Len(thick));
+    let Some(ElementKind::Material(m)) = material.and_then(|id| model.get(id)).map(|e| &e.kind)
+    else {
+        return;
+    };
+    for (name, v) in [
+        ("súčiniteľ tepelnej vodivosti – navrhnutý", m.lambda),
+        ("faktor difúzneho odporu", m.mu),
+        ("objemová hmotnosť", m.density),
+    ] {
+        if let Some(v) = v.filter(|v| *v > 0.0) {
+            put(out, name, Known::Raw(v));
+        }
+    }
 }
 
 /// A window's or door's leaves (the fields that open), how they open,
@@ -2209,7 +2611,7 @@ pub fn filled_system(
 
 /// The building's properties with what is typed in or known.
 pub fn filled_building(model: &Model, d: &DssData) -> Option<(&'static Class, Vec<Filled>)> {
-    let c = building_class(d)?;
+    let c = building_class(model, d)?;
     let phases = project_phases(model);
     let req: Vec<usize> = c.required(&phases).iter().map(|p| p.index).collect();
     let info = model.project_info().map(|(_, p)| p.clone());
@@ -2262,6 +2664,8 @@ pub fn filled_building(model: &Model, d: &DssData) -> Option<(&'static Class, Ve
 pub struct Check {
     pub classified: usize,
     pub unclassified: Vec<ElementId>,
+    /// Those the standard has no class for ([`outside`]).
+    pub outside: Vec<ElementId>,
     pub missing: Vec<(ElementId, Vec<&'static str>)>,
 }
 
@@ -2285,6 +2689,9 @@ pub fn is_classifiable(e: &crate::Element) -> bool {
             | ElementKind::Railing(_)
             | ElementKind::Footing(_)
             | ElementKind::Ceiling(_)
+            | ElementKind::Soffit(_)
+            | ElementKind::Flashing(_)
+            | ElementKind::RoofWindow(_)
             | ElementKind::Room(_)
             | ElementKind::Site(_)
             | ElementKind::Pipe(_)
@@ -2296,15 +2703,30 @@ pub fn is_classifiable(e: &crate::Element) -> bool {
     )
 }
 
+/// The standard has no class for it, so none is to be looked for: the
+/// ground itself, a washing machine, and the cars and people that only
+/// give scale.
+pub fn outside(model: &Model, e: &crate::Element) -> bool {
+    match &e.kind {
+        ElementKind::Site(s) => matches!(s.form, crate::SiteForm::Terrain { .. }),
+        ElementKind::Object(_) => crate::objects::type_of(model, e).is_some_and(|t| {
+            let key = t.catalogue.as_deref().unwrap_or("");
+            match (t.ifc.class.as_str(), t.ifc.predefined.as_str()) {
+                ("IfcElectricAppliance", "WASHINGMACHINE") => true,
+                ("IfcFurniture", "NOTDEFINED") => {
+                    ["car", "person", "child"].iter().any(|w| key.contains(w))
+                }
+                _ => false,
+            }
+        }),
+        _ => false,
+    }
+}
+
 pub fn check(model: &Model) -> Check {
     let cx = Ctx::new(model);
     let mut out = Check::default();
     for e in model.iter().filter(|e| is_classifiable(e)) {
-        if let ElementKind::Opening(o) = &e.kind {
-            if !o.is_joinery() {
-                continue;
-            }
-        }
         if let ElementKind::Part(p) = &e.kind {
             if p.void {
                 continue;
@@ -2322,6 +2744,7 @@ pub fn check(model: &Model) -> Check {
                     out.missing.push((e.id, miss));
                 }
             }
+            None if outside(model, e) => out.outside.push(e.id),
             None => out.unclassified.push(e.id),
         }
     }
@@ -2769,19 +3192,6 @@ mod coverage {
                 .unclassified
                 .iter()
                 .filter_map(|id| m.get(*id))
-                .filter(|e| !matches!(e.kind, ElementKind::Site(_)))
-                // a modelled roof shape (IfcRoof mesh): flat or pitched
-                // roofing is picked by hand in the DSS panel
-                .filter(
-                    |e| !matches!(&e.kind, ElementKind::FreeMesh(f) if f.ifc_class == "IfcRoof"),
-                )
-                // a curtain wall: the standard has no class for it
-                .filter(|e| !matches!(&e.kind, ElementKind::Wall(w) if w.curtain.is_some()))
-                .filter(|e| match &e.kind {
-                    // kitchen appliances and the curtain wall: no DSS class
-                    ElementKind::Object(_) => !no_class_object(&e.name),
-                    _ => true,
-                })
                 .map(|e| format!("{} ({:?})", e.name, std::mem::discriminant(&e.kind)))
                 .collect();
             assert!(left.is_empty(), "no DSS class: {left:?}");
@@ -2789,20 +3199,139 @@ mod coverage {
         }
     }
 
-    fn no_class_object(name: &str) -> bool {
-        let n = name.to_lowercase();
-        [
-            "washing",
-            "fridge",
-            "refrigerator",
-            "dishwasher",
-            "oven",
-            "hob",
-            "cooker",
-            "microwave",
-            "dryer",
-        ]
-        .iter()
-        .any(|k| n.contains(k))
+    /// Every code the program gives is a class of the table (a cesspit's
+    /// was not, and cesspits stood without a class: George 2026-12-25).
+    #[test]
+    fn a_fence_with_its_gates_is_fencing() {
+        use crate::fence::{Fence, Gate, GateKind};
+        let mut m = crate::sample::sample_house();
+        let level = m.levels().next().unwrap().0.id;
+        let path = crate::drawpath::DrawnPath::open(
+            vec![glam::DVec2::ZERO, glam::DVec2::new(20.0, 0.0)],
+            vec![0.0],
+        );
+        let mut f = Fence::new(level, path);
+        f.gates
+            .push(Gate::new(glam::DVec2::new(8.0, 0.0), GateKind::Double));
+        let e = crate::Element::new("F", ElementKind::Fence(Box::new(f)));
+        crate::Transaction::new("f")
+            .insert(e.clone())
+            .apply(&mut m)
+            .unwrap();
+        assert_eq!(auto_class(&m, &e).map(|c| c.code), Some("RUA002"));
+    }
+
+    #[test]
+    fn every_code_given_is_in_the_table() {
+        let source = include_str!("mod.rs");
+        let source = &source[..source.find("#[cfg(test)]").unwrap()];
+        let mut seen = 0;
+        for word in source.split('"') {
+            let letters = word.chars().take_while(|c| c.is_ascii_uppercase()).count();
+            let digits = &word[letters..];
+            let is_code = (letters == 2 && digits.len() == 2 || letters == 3 && digits.len() >= 2)
+                && digits.len() <= 3
+                && digits.chars().all(|c| c.is_ascii_digit());
+            if is_code {
+                seen += 1;
+                assert!(class(word).is_some(), "{word} is not in the table");
+            }
+        }
+        assert!(seen > 150, "{seen}");
+    }
+
+    #[test]
+    fn every_valve_and_system_has_a_class() {
+        for v in crate::mep::VALVE_KINDS {
+            assert!(valve_class(v.code, false, "").is_some(), "{}", v.code);
+        }
+        for s in crate::mep::SYSTEMS {
+            assert!(system_class(s.code).is_some(), "{}", s.code);
+        }
+        assert_eq!(system_class("VZC").unwrap().code, "JJ02");
+        assert_eq!(system_class("VZE").unwrap().code, "JJ03");
+        assert_eq!(valve_class("uzaver", true, ""), Some("RNB001"));
+        assert_eq!(
+            valve_class("ventilator", false, "TD-350/125 SILENT"),
+            Some("GQB003")
+        );
+    }
+
+    #[test]
+    fn rooms_are_classed_by_the_standards_examples() {
+        use crate::roomtype::RoomType;
+        for (name, occupancy, code) in [
+            ("Zádverie", "", "EAA01"),
+            ("Chodba", "", "EAC01"),
+            ("Komora", "Pantry, storeroom", "CBA01"),
+            ("Špajza", "", "CAG01"),
+            ("Technická miestnosť", "", "DAD01"),
+            ("Kotolňa", "", "DAD01"),
+            ("Strojovňa výťahu", "", "DAC01"),
+            ("Izba", "", "AAA01"),
+            ("Obývacia izba", "", "AAB01"),
+            ("Terasa pri obývacej izbe", "", "AAD01"),
+            ("Balkón", "", "AAB02"),
+            ("Bezbariérové WC", "", "ABB02"),
+            ("Ordinácia", "", "BAJ06"),
+            ("Dielňa", "", "BBB01"),
+            ("Workshop", "", "BBB01"),
+            ("Upratovacia komora", "", "CBB01"),
+        ] {
+            let rt = RoomType::of(occupancy, name);
+            assert_eq!(room_class(rt, name, occupancy, false), Some(code), "{name}");
+        }
+        let t = room_class(RoomType::Other, "Terasa", "", true);
+        assert_eq!(t, Some("AAB02"));
+    }
+
+    /// A heat recovery unit was taken for a heat pump, a retention tank
+    /// for a soakaway, the boards round a beam for beams.
+    #[test]
+    fn what_was_classed_wrong_is_right() {
+        let c = |a, b, k| object_class(a, b, k);
+        assert_eq!(
+            c("IfcUnitaryEquipment", "AIRHANDLER", "vzt/duplex/170"),
+            Some("GQB010")
+        );
+        assert_eq!(
+            c("IfcUnitaryEquipment", "SPLITSYSTEM", "heat-tcvonk-9"),
+            Some("EGA002")
+        );
+        assert_eq!(c("IfcTank", "STORAGE", "site-retention-60"), Some("CMA005"));
+        assert_eq!(c("IfcTank", "STORAGE", "site-cesspit-20"), Some("CMA002"));
+        assert_eq!(body_class("IfcChimney"), Some("WPA002"));
+        assert_eq!(body_class("IfcCovering"), Some("NCB001"));
+        use crate::framing::Role;
+        assert_eq!(role_class(Role::Truss), "ULE001");
+        assert_eq!(role_class(Role::TieRod), "ULF001");
+        assert_eq!(role_class(Role::Post), "ULD001");
+    }
+
+    #[test]
+    fn the_building_is_classed_by_its_kind() {
+        let mut m = crate::sample::sample_house();
+        let d = DssData::default();
+        assert_eq!(building_class(&m, &d).unwrap().code, "AA01");
+        let mut set = |kind: &str| {
+            let mut p = m.project_info().map(|(_, p)| p.clone()).unwrap_or_default();
+            p.building_kind = kind.into();
+            let id = m.project_info().map(|(id, _)| id);
+            let tx = Transaction::new("kind");
+            let tx = match id {
+                Some(id) => {
+                    let mut e = m.get(id).unwrap().clone();
+                    e.kind = ElementKind::Project(p);
+                    let before = m.get(id).unwrap().clone();
+                    tx.replace(before, e)
+                }
+                None => tx.insert(crate::Element::new("P", ElementKind::Project(p))),
+            };
+            tx.apply(&mut m).unwrap();
+            building_class(&m, &d).map(|c| c.code)
+        };
+        assert_eq!(set("1122 – Trojbytové a viacbytové budovy"), Some("AC00"));
+        assert_eq!(set("1220 – Budovy pre administratívu"), Some("CA00"));
+        assert_eq!(set("1272 – Budovy na kultové účely"), None);
     }
 }

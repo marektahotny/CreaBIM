@@ -1,6 +1,6 @@
 {
  "popis": "CreaBIM: triedy DSS, ktoré program používa, a slovenský preklad názvov vlastností. Vlastnosti tried a povinné vlastnosti pre fázy berie program zo súboru dss.json (Datový standard staveb, dss.ardit.cz). Nový dss.json stačí nahrať do priečinka DSS pri programe; vlastnosť bez prekladu sa ukáže po česky.",
- "verzia": "2026-12-18",
+ "verzia": "2026-12-25",
  "skupiny": {
   "E": "dss_templates_construction_entity",
   "P": "dss_templates_space",
@@ -19,6 +19,51 @@
    "kod": "AA01",
    "skupina": "E",
    "nazov": "budovy jednobytové"
+  },
+  {
+   "kod": "AB01",
+   "skupina": "E",
+   "nazov": "budovy dvojbytové"
+  },
+  {
+   "kod": "AC00",
+   "skupina": "E",
+   "nazov": "všeobecné budovy troj- a viacbytové"
+  },
+  {
+   "kod": "AD03",
+   "skupina": "E",
+   "nazov": "budovy hotelov"
+  },
+  {
+   "kod": "BA00",
+   "skupina": "E",
+   "nazov": "všeobecná budova pre starostlivosť o osoby"
+  },
+  {
+   "kod": "CA00",
+   "skupina": "E",
+   "nazov": "všeobecná administratívna budova"
+  },
+  {
+   "kod": "CD00",
+   "skupina": "E",
+   "nazov": "všeobecná nákupná budova"
+  },
+  {
+   "kod": "DB00",
+   "skupina": "E",
+   "nazov": "všeobecná budova školy"
+  },
+  {
+   "kod": "NC01",
+   "skupina": "E",
+   "nazov": "budovy pre priemysel"
+  },
+  {
+   "kod": "QD01",
+   "skupina": "E",
+   "nazov": "garáže nadzemné"
   },
   {
    "kod": "AAA01",
@@ -94,6 +139,136 @@
    "kod": "EAD01",
    "skupina": "P",
    "nazov": "schodisko"
+  },
+  {
+   "kod": "AAB02",
+   "skupina": "P",
+   "nazov": "obytný priestor v exteriéri"
+  },
+  {
+   "kod": "AAC01",
+   "skupina": "P",
+   "nazov": "čakáreň"
+  },
+  {
+   "kod": "AAD01",
+   "skupina": "P",
+   "nazov": "dvor"
+  },
+  {
+   "kod": "ABA02",
+   "skupina": "P",
+   "nazov": "kúpeľňa bezbariérová"
+  },
+  {
+   "kod": "ABB02",
+   "skupina": "P",
+   "nazov": "toaleta bezbariérová"
+  },
+  {
+   "kod": "ABE01",
+   "skupina": "P",
+   "nazov": "sprcha"
+  },
+  {
+   "kod": "ABF01",
+   "skupina": "P",
+   "nazov": "sauna"
+  },
+  {
+   "kod": "BAB01",
+   "skupina": "P",
+   "nazov": "zasadacia miestnosť"
+  },
+  {
+   "kod": "BAC01",
+   "skupina": "P",
+   "nazov": "recepcia"
+  },
+  {
+   "kod": "BAD01",
+   "skupina": "P",
+   "nazov": "predajná plocha"
+  },
+  {
+   "kod": "BAE01",
+   "skupina": "P",
+   "nazov": "výukový priestor"
+  },
+  {
+   "kod": "BAF01",
+   "skupina": "P",
+   "nazov": "študovňa"
+  },
+  {
+   "kod": "BAJ06",
+   "skupina": "P",
+   "nazov": "vyšetrovacia miestnosť"
+  },
+  {
+   "kod": "BBB01",
+   "skupina": "P",
+   "nazov": "dielňa"
+  },
+  {
+   "kod": "BDA01",
+   "skupina": "P",
+   "nazov": "športový priestor v interiéri"
+  },
+  {
+   "kod": "BDB01",
+   "skupina": "P",
+   "nazov": "cvičebňa"
+  },
+  {
+   "kod": "CAA01",
+   "skupina": "P",
+   "nazov": "sklad odpadu"
+  },
+  {
+   "kod": "CAD01",
+   "skupina": "P",
+   "nazov": "archívny sklad"
+  },
+  {
+   "kod": "CBA01",
+   "skupina": "P",
+   "nazov": "sklad vybavenia"
+  },
+  {
+   "kod": "CBB01",
+   "skupina": "P",
+   "nazov": "sklad náradia"
+  },
+  {
+   "kod": "DAB01",
+   "skupina": "P",
+   "nazov": "priestor pre zariadenia informačnej technológie (IT)"
+  },
+  {
+   "kod": "DAD01",
+   "skupina": "P",
+   "nazov": "spoločný inštalačný priestor"
+  },
+  {
+   "kod": "EAA01",
+   "skupina": "P",
+   "nazov": "vestibul"
+  },
+  {
+   "kod": "EAE01",
+   "skupina": "P",
+   "nazov": "výťahová šachta"
+  },
+  {
+   "kod": "EAF01",
+   "skupina": "P",
+   "nazov": "prejazd"
+  },
+  {
+   "kod": "EBB01",
+   "skupina": "P",
+   "nazov": "šachta"
   },
   {
    "kod": "JA01",
@@ -177,6 +352,30 @@
    "skupina": "S",
    "nazov": "rozvod vnútornej elektroinštalácie",
    "ifc": "IfcDistributionSystemELECTRICAL"
+  },
+  {
+   "kod": "HA00",
+   "skupina": "S",
+   "nazov": "všeobecné zásobovanie plynom a vzduchom (medicinálne plyny)",
+   "ifc": "IfcDistributionSystem"
+  },
+  {
+   "kod": "JF00",
+   "skupina": "S",
+   "nazov": "všeobecný rozvod chladu (chladivo)",
+   "ifc": "IfcDistributionSystemCHILLEDWATER"
+  },
+  {
+   "kod": "JJ02",
+   "skupina": "S",
+   "nazov": "vzduchotechnika – vonkajší vzduch",
+   "ifc": "IfcDistributionSystemVENTILATION"
+  },
+  {
+   "kod": "JJ03",
+   "skupina": "S",
+   "nazov": "vzduchotechnika – odpadový vzduch",
+   "ifc": "IfcDistributionSystemVENTILATION"
   },
   {
    "kod": "BFA002",
@@ -634,11 +833,6 @@
    "nazov": "hydroizolácia"
   },
   {
-   "kod": "RUA002",
-   "skupina": "K",
-   "nazov": "oplotenie"
-  },
-  {
    "kod": "SJA002",
    "skupina": "K",
    "nazov": "spínač"
@@ -662,6 +856,351 @@
    "kod": "UMB001",
    "skupina": "K",
    "nazov": "výstužná sieť"
+  },
+  {
+   "kod": "UBD001",
+   "skupina": "K",
+   "nazov": "stožiar"
+  },
+  {
+   "kod": "WPA002",
+   "skupina": "K",
+   "nazov": "komín"
+  },
+  {
+   "kod": "NAA003",
+   "skupina": "K",
+   "nazov": "priesvitná stena"
+  },
+  {
+   "kod": "GLE001",
+   "skupina": "K",
+   "nazov": "eskalátor"
+  },
+  {
+   "kod": "GLA001",
+   "skupina": "K",
+   "nazov": "travelátor (pohyblivý chodník)"
+  },
+  {
+   "kod": "ULC006",
+   "skupina": "K",
+   "nazov": "základová pilóta"
+  },
+  {
+   "kod": "ULC002",
+   "skupina": "K",
+   "nazov": "mikropilóta"
+  },
+  {
+   "kod": "NCB001",
+   "skupina": "K",
+   "nazov": "obklad"
+  },
+  {
+   "kod": "NCC001",
+   "skupina": "K",
+   "nazov": "podlaha"
+  },
+  {
+   "kod": "NCC003",
+   "skupina": "K",
+   "nazov": "podlaha – plávajúca"
+  },
+  {
+   "kod": "NCD003",
+   "skupina": "K",
+   "nazov": "podhľad – kazetový"
+  },
+  {
+   "kod": "NCE001",
+   "skupina": "K",
+   "nazov": "strešný plášť"
+  },
+  {
+   "kod": "NCA001",
+   "skupina": "K",
+   "nazov": "krycia vrstva vonkajšej plochy"
+  },
+  {
+   "kod": "NCG002",
+   "skupina": "K",
+   "nazov": "založenie trávnika"
+  },
+  {
+   "kod": "NDA001",
+   "skupina": "K",
+   "nazov": "obrubník"
+  },
+  {
+   "kod": "QQC004",
+   "skupina": "K",
+   "nazov": "skladacie dvere"
+  },
+  {
+   "kod": "QQE001",
+   "skupina": "K",
+   "nazov": "vráta"
+  },
+  {
+   "kod": "QQE002",
+   "skupina": "K",
+   "nazov": "roleta"
+  },
+  {
+   "kod": "QQF001",
+   "skupina": "K",
+   "nazov": "brána"
+  },
+  {
+   "kod": "UTA001",
+   "skupina": "K",
+   "nazov": "násyp"
+  },
+  {
+   "kod": "UTB001",
+   "skupina": "K",
+   "nazov": "výkop"
+  },
+  {
+   "kod": "GPB002",
+   "skupina": "K",
+   "nazov": "obehové čerpadlo"
+  },
+  {
+   "kod": "FLA001",
+   "skupina": "K",
+   "nazov": "poistný ventil"
+  },
+  {
+   "kod": "FLA003",
+   "skupina": "K",
+   "nazov": "odvzdušňovací ventil"
+  },
+  {
+   "kod": "FLC001",
+   "skupina": "K",
+   "nazov": "privzdušňovací ventil"
+  },
+  {
+   "kod": "FLE001",
+   "skupina": "K",
+   "nazov": "expanzná nádrž"
+  },
+  {
+   "kod": "FNB002",
+   "skupina": "K",
+   "nazov": "chránička"
+  },
+  {
+   "kod": "FMG001",
+   "skupina": "K",
+   "nazov": "požiarna upchávka"
+  },
+  {
+   "kod": "HQB004",
+   "skupina": "K",
+   "nazov": "lapač strešných splavenín"
+  },
+  {
+   "kod": "RND003",
+   "skupina": "K",
+   "nazov": "neregulovateľná výustka"
+  },
+  {
+   "kod": "RND013",
+   "skupina": "K",
+   "nazov": "strešná hlavica vzduchotechniky"
+  },
+  {
+   "kod": "RMD001",
+   "skupina": "K",
+   "nazov": "zápachová uzávierka"
+  },
+  {
+   "kod": "RNB004",
+   "skupina": "K",
+   "nazov": "objekt HUP"
+  },
+  {
+   "kod": "CMA002",
+   "skupina": "K",
+   "nazov": "netlaková nádrž"
+  },
+  {
+   "kod": "CMA005",
+   "skupina": "K",
+   "nazov": "uzavretá retenčná nádrž"
+  },
+  {
+   "kod": "CLA002",
+   "skupina": "K",
+   "nazov": "bazén"
+  },
+  {
+   "kod": "CLA008",
+   "skupina": "K",
+   "nazov": "studňa"
+  },
+  {
+   "kod": "CLB001",
+   "skupina": "K",
+   "nazov": "regál"
+  },
+  {
+   "kod": "GQB001",
+   "skupina": "K",
+   "nazov": "mechanický ventilátor"
+  },
+  {
+   "kod": "GQB003",
+   "skupina": "K",
+   "nazov": "mechanický ventilátor – diagonálny"
+  },
+  {
+   "kod": "GQB004",
+   "skupina": "K",
+   "nazov": "mechanický ventilátor – radiálny"
+  },
+  {
+   "kod": "GQB010",
+   "skupina": "K",
+   "nazov": "vzduchotechnická jednotka – samostatná"
+  },
+  {
+   "kod": "EGC001",
+   "skupina": "K",
+   "nazov": "výmenník tepla"
+  },
+  {
+   "kod": "HWB001",
+   "skupina": "K",
+   "nazov": "zvlhčovač"
+  },
+  {
+   "kod": "HMA002",
+   "skupina": "K",
+   "nazov": "domová čistiareň odpadových vôd"
+  },
+  {
+   "kod": "HMA003",
+   "skupina": "K",
+   "nazov": "odlučovač ľahkých kvapalín"
+  },
+  {
+   "kod": "FSA001",
+   "skupina": "K",
+   "nazov": "omietka"
+  },
+  {
+   "kod": "ULF001",
+   "skupina": "K",
+   "nazov": "tiahlo"
+  },
+  {
+   "kod": "UML001",
+   "skupina": "K",
+   "nazov": "diagonálna väzba"
+  },
+  {
+   "kod": "RQD002",
+   "skupina": "K",
+   "nazov": "tieniaci prvok pasívny"
+  },
+  {
+   "kod": "RQF001",
+   "skupina": "K",
+   "nazov": "žalúzia"
+  },
+  {
+   "kod": "RUA001",
+   "skupina": "K",
+   "nazov": "plot"
+  },
+  {
+   "kod": "RUA002",
+   "skupina": "K",
+   "nazov": "oplotenie"
+  },
+  {
+   "kod": "XTA001",
+   "skupina": "K",
+   "nazov": "otvor"
+  },
+  {
+   "kod": "XTA003",
+   "skupina": "K",
+   "nazov": "prestup"
+  },
+  {
+   "kod": "XSC001",
+   "skupina": "K",
+   "nazov": "rebrík"
+  },
+  {
+   "kod": "GCA001",
+   "skupina": "K",
+   "nazov": "kryštalický fotovoltický modul"
+  },
+  {
+   "kod": "GRA002",
+   "skupina": "K",
+   "nazov": "fototermický panel"
+  },
+  {
+   "kod": "TBB001",
+   "skupina": "K",
+   "nazov": "striedač"
+  },
+  {
+   "kod": "CCA001",
+   "skupina": "K",
+   "nazov": "akumulačná dobíjacia batéria"
+  },
+  {
+   "kod": "EGA003",
+   "skupina": "K",
+   "nazov": "tepelné čerpadlo – kvapalina–kvapalina"
+  },
+  {
+   "kod": "EBA004",
+   "skupina": "K",
+   "nazov": "elektrický prietokový ohrievač teplej vody"
+  },
+  {
+   "kod": "EBB001",
+   "skupina": "K",
+   "nazov": "elektrická vykurovacia plocha"
+  },
+  {
+   "kod": "EMA002",
+   "skupina": "K",
+   "nazov": "priamotop – tuhé palivá"
+  },
+  {
+   "kod": "EMB003",
+   "skupina": "K",
+   "nazov": "spaľovací kotol – tuhé palivá"
+  },
+  {
+   "kod": "BHC001",
+   "skupina": "K",
+   "nazov": "elektromer"
+  },
+  {
+   "kod": "XGA001",
+   "skupina": "K",
+   "nazov": "signálová zásuvka"
+  },
+  {
+   "kod": "XEE001",
+   "skupina": "K",
+   "nazov": "zemná elektróda"
+  },
+  {
+   "kod": "XEF001",
+   "skupina": "K",
+   "nazov": "zachytávač"
   }
  ],
  "vlastnosti": {
@@ -1185,7 +1724,65 @@
   "číslo koleje": "číslo koľaje",
   "číslo okruhu": "číslo okruhu",
   "šířka": "šírka",
-  "šířka aktivního křídla": "šírka aktívneho krídla"
+  "šířka aktivního křídla": "šírka aktívneho krídla",
+  "doba zálohy [h]": "doba zálohy [h]",
+  "kapacita akumulátoru": "kapacita akumulátora",
+  "maximální odtok": "maximálny odtok",
+  "maximální přítok": "maximálny prítok",
+  "objem – retenční": "objem – retenčný",
+  "druh výměníku": "druh výmenníka",
+  "konstrukce výměníku": "konštrukcia výmenníka",
+  "připojení – CHL": "pripojenie – CHL",
+  "připojení – UT": "pripojenie – UK",
+  "připojení – VOD": "pripojenie – VOD",
+  "teplosměnná plocha": "teplovýmenná plocha",
+  "tlaková třída teplonosného média": "tlaková trieda teplonosného média",
+  "typ výměníku": "typ výmenníka",
+  "jmenovitý tepelný příkon spalovacího zdroje": "menovitý tepelný príkon spaľovacieho zdroja",
+  "klasifikace zdroje na pevná paliva – zdrojový zápis": "klasifikácia zdroja na tuhé palivá – zdrojový zápis",
+  "nastavení tlaku bezpečnostní výstroje": "nastavenie tlaku bezpečnostnej výstroje",
+  "pracovní teplota": "pracovná teplota",
+  "typ expanzní nádoby": "typ expanznej nádoby",
+  "forma utěsnění prostupu": "forma utesnenia prestupu",
+  "medium prostupujících instalací": "médium prestupujúcich inštalácií",
+  "odolnost proti agresivním látkám": "odolnosť proti agresívnym látkam",
+  "odolnost proti vlhkosti": "odolnosť proti vlhkosti",
+  "odolnost proti zatékající vodě": "odolnosť proti zatekajúcej vode",
+  "plynotěsnost": "plynotesnosť",
+  "popis požárně dělicí konstrukce": "popis požiarnej deliacej konštrukcie",
+  "procento zaplnění prostupu": "percento zaplnenia prestupu",
+  "slepý prostup": "slepý prestup",
+  "třída reakce na oheň izolace kabelu": "trieda reakcie na oheň izolácie kábla",
+  "třída reakce na oheň izolace prostupujících instalací": "trieda reakcie na oheň izolácie prestupujúcich inštalácií",
+  "specifikace otvorů": "špecifikácia otvorov",
+  "typ pokládky": "typ pokládky",
+  "způsob utěsnění čel": "spôsob utesnenia čiel",
+  "čichačka": "čuchačka",
+  "bez omezeného vývinu tepla": "bez obmedzeného vývinu tepla",
+  "s omezeným vývinem tepla": "s obmedzeným vývinom tepla",
+  "maximální napětí panelu": "maximálne napätie panela",
+  "maximální proud panelu": "maximálny prúd panela",
+  "výtlačná výška": "výtlačná výška",
+  "tlaková ztráta – odvod": "tlaková strata – odvod",
+  "tlaková ztráta – přívod": "tlaková strata – prívod",
+  "nášlapná vrstva": "nášľapná vrstva",
+  "sokl": "sokel",
+  "počet fází": "počet fáz",
+  "výška kastlíku": "výška kastlíka",
+  "šířka kastlíku": "šírka kastlíka",
+  "jmenovité výstupní napětí": "menovité výstupné napätie",
+  "jmenovitý výstupní výkon": "menovitý výstupný výkon",
+  "maximální vstupní DC napětí": "maximálne vstupné DC napätie",
+  "maximální vstupní DC výkon": "maximálny vstupný DC výkon",
+  "maximální výstupní proud": "maximálny výstupný prúd",
+  "počet MPP trackerů": "počet MPP trackerov",
+  "výplň": "výplň",
+  "klasifikace zemin / hornin": "klasifikácia zemín / hornín",
+  "míra zhutnění": "miera zhutnenia",
+  "zatřídění zeminy": "zatriedenie zeminy",
+  "specifikace využití výkopku": "špecifikácia využitia výkopku",
+  "třída těžitelnosti": "trieda ťažiteľnosti",
+  "typ zemniče ochrany před bleskem": "typ uzemňovača ochrany pred bleskom"
  },
  "aliasy": {
   "SIL menovité napätie": "menovité napätie",

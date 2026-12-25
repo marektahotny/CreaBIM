@@ -476,11 +476,15 @@ fn main() -> ExitCode {
             let c = creabim_core::dss::check(&m);
             println!("{}", creabim_core::dss::source());
             println!(
-                "classified {}, without a class {}, with missing values {}",
+                "classified {}, without a class {}, not in the standard {}, with missing values {}",
                 c.classified,
                 c.unclassified.len(),
+                c.outside.len(),
                 c.missing.len()
             );
+            for e in c.unclassified.iter().filter_map(|id| m.get(*id)) {
+                println!("  without a class: {} ({})", e.name, e.ifc_class());
+            }
             let mut by: std::collections::BTreeMap<&str, usize> = Default::default();
             for (_, miss) in &c.missing {
                 for n in miss {
