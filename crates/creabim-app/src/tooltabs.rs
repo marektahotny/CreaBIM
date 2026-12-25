@@ -200,6 +200,8 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
                 "The schedule of earthworks: topsoil, the pit, platforms' cut and fill, trenches, back-fill and haul, with KROS codes. Draw pits and platforms with the Terrain tool",
             ),
             T(Tool::Paving),
+            T(Tool::Fence),
+            T(Tool::Gate),
             T(Tool::Planting),
             Sep,
             act(

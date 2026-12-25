@@ -186,6 +186,7 @@ impl Element {
             ElementKind::Lift(l) => vec![l.level],
             ElementKind::Escalator(x) => vec![x.level],
             ElementKind::RetainingWall(w) => vec![w.level],
+            ElementKind::Fence(f) => vec![f.level],
             // an object's shape is its type's: without it there is nothing
             // to show, so deleting a type deletes its objects
             ElementKind::Object(o) => std::iter::once(o.level)
@@ -308,6 +309,7 @@ impl Element {
             ElementKind::Dormer(_) => "IfcElementAssembly",
             ElementKind::Lift(_) | ElementKind::Escalator(_) => "IfcTransportElement",
             ElementKind::RetainingWall(_) => "IfcWall",
+            ElementKind::Fence(_) => "IfcRailing",
             ElementKind::Valve(v) => v.kind_def().map_or("IfcValve", |k| k.ifc.0),
             ElementKind::Circuit(_) => "IfcDistributionCircuit",
             ElementKind::Guide(_) => "Guide",
@@ -529,6 +531,7 @@ impl Element {
             ElementKind::Lift(l) => l.validate(),
             ElementKind::Escalator(x) => x.validate(),
             ElementKind::RetainingWall(w) => w.validate(),
+            ElementKind::Fence(f) => f.validate(),
             ElementKind::Valve(v) => v.validate(),
             ElementKind::Circuit(c) => c.validate(),
             ElementKind::Cut(c) => {
@@ -647,6 +650,8 @@ pub enum ElementKind {
     Escalator(crate::escalator::Escalator),
     /// A retaining wall on its footing (oporná stena).
     RetainingWall(crate::retaining::RetainingWall),
+    /// A fence with its gates (oplotenie).
+    Fence(Box<crate::fence::Fence>),
     /// A final circuit of the electrical installation.
     Circuit(crate::electrical::Circuit),
     /// What the calculations found about rooms, pipes, valves and
@@ -684,6 +689,7 @@ impl ElementKind {
             ElementKind::Lift(_) => "Elevator",
             ElementKind::Escalator(_) => "Escalator",
             ElementKind::RetainingWall(_) => "Retaining wall",
+            ElementKind::Fence(_) => "Fence",
             ElementKind::Railing(_) => "Railing",
             ElementKind::Note(_) => "Note",
             ElementKind::TextStyle(_) => "TextStyle",

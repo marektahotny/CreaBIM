@@ -516,14 +516,11 @@ fn leaves(model: &Model, lines: &[&Line], detail: bool) -> Vec<Leaf> {
         return lines
             .iter()
             .map(|l| {
-                let mut c = leaf_cells(
-                    model,
-                    material_label(model, l),
-                    l.thickness,
-                    l.material,
-                    &l.quantity,
-                    1,
-                );
+                let mut label = material_label(model, l);
+                if let Some(n) = l.own_pieces() {
+                    label = format!("{label} – {n} {}", tr("pcs"));
+                }
+                let mut c = leaf_cells(model, label, l.thickness, l.material, &l.quantity, 1);
                 c.insert("Perimeter", perimeter_cell(l.perimeter));
                 let e = model.get(l.element);
                 let element = e.map(|e| e.name.clone()).unwrap_or_default();
@@ -573,6 +570,7 @@ fn leaves(model: &Model, lines: &[&Line], detail: bool) -> Vec<Leaf> {
         e.0.area += l.quantity.area;
         e.0.volume += l.quantity.volume;
         e.0.length += l.quantity.length;
+        e.0.count += l.own_pieces().unwrap_or(0);
         if !e.1.contains(&l.element) {
             e.1.push(l.element);
         }
@@ -581,13 +579,16 @@ fn leaves(model: &Model, lines: &[&Line], detail: bool) -> Vec<Leaf> {
         .into_iter()
         .filter_map(|k| {
             let (mut q, elements, t, perimeter) = sums.remove(&k)?;
-            q.count = elements.len();
+            // a fence's parts by their pieces, all else by its elements
+            if q.count == 0 {
+                q.count = elements.len();
+            }
             let label = if k.1.is_empty() {
                 name_of(model, k.0).unwrap_or_default()
             } else {
                 k.1
             };
-            let mut cells = leaf_cells(model, label, t, k.0, &q, elements.len());
+            let mut cells = leaf_cells(model, label, t, k.0, &q, q.count);
             cells.insert("Perimeter", perimeter_cell(perimeter));
             Some(Leaf {
                 material: k.0,
@@ -1161,5 +1162,45 @@ mod tests {
         let all = takeoff::lines(&model);
         assert!(!all.iter().any(|l| l.category == "Foundation slabs"
             && model.get(l.element).is_some_and(|e| e.name == "GF Slab")));
+    }
+
+    #[test]
+    fn a_fence_lists_its_posts_and_slabs_by_the_piece() {
+        use creabim_core::drawpath::DrawnPath;
+        use creabim_core::fence::{Fence, KINDS};
+        use creabim_core::{Element, Transaction};
+        let mut model = starter();
+        let level = model.levels().next().unwrap().0.id;
+        let path = DrawnPath::open(
+            vec![glam::DVec2::ZERO, glam::DVec2::new(20.0, 0.0)],
+            vec![0.0],
+        );
+        let mut f = Fence::new(level, path);
+        KINDS
+            .iter()
+            .find(|k| k.key == "slabs")
+            .unwrap()
+            .apply(&mut f);
+        let bill = f.bill(&model);
+        let slab = bill.iter().max_by_key(|i| i.count).unwrap().clone();
+        assert!(slab.count > 1);
+        Transaction::new("f")
+            .insert(Element::new("F", ElementKind::Fence(Box::new(f))))
+            .apply(&mut model)
+            .unwrap();
+        let t = table_measured(&model, &Layout::default(), false);
+        let n = t
+            .schedule
+            .columns
+            .iter()
+            .position(|c| c.title == "Elements")
+            .unwrap();
+        let row = t
+            .schedule
+            .rows
+            .iter()
+            .find(|r| r.cells[0].contains(&slab.label))
+            .unwrap();
+        assert_eq!(row.cells[n], slab.count.to_string());
     }
 }

@@ -2666,6 +2666,7 @@ pub fn level_of(kind: &ElementKind) -> Option<ElementId> {
         ElementKind::Lift(l) => l.level,
         ElementKind::Escalator(x) => x.level,
         ElementKind::RetainingWall(w) => w.level,
+        ElementKind::Fence(f) => f.level,
         _ => return None,
     })
 }
@@ -2689,6 +2690,7 @@ pub fn level_mut(kind: &mut ElementKind) -> Option<&mut ElementId> {
         ElementKind::Lift(l) => &mut l.level,
         ElementKind::Escalator(x) => &mut x.level,
         ElementKind::RetainingWall(w) => &mut w.level,
+        ElementKind::Fence(f) => &mut f.level,
         _ => return None,
     })
 }
@@ -2703,6 +2705,7 @@ pub fn material_mut(kind: &mut ElementKind) -> Option<&mut Option<ElementId>> {
         ElementKind::Lift(l) => &mut l.material,
         ElementKind::Railing(r) => &mut r.material,
         ElementKind::RetainingWall(w) => &mut w.material,
+        ElementKind::Fence(f) => &mut f.material,
         ElementKind::Footing(f) => &mut f.material,
         ElementKind::Part(p) => &mut p.material,
         ElementKind::Site(s) => &mut s.material,
@@ -2719,6 +2722,7 @@ pub fn material(kind: &ElementKind) -> Option<ElementId> {
         ElementKind::Lift(l) => l.material,
         ElementKind::Railing(r) => r.material,
         ElementKind::RetainingWall(w) => w.material,
+        ElementKind::Fence(f) => f.material,
         ElementKind::Footing(f) => f.material,
         ElementKind::Part(p) => p.material,
         ElementKind::Site(s) => s.material,
@@ -2862,6 +2866,19 @@ pub fn transform(model: &Model, kind: &mut ElementKind, t: &Xform) -> Option<()>
             }
             w.base_offset += dz;
         }
+        ElementKind::Fence(f) => {
+            let o = t.point2(DVec2::ZERO);
+            for p in &mut f.points {
+                *p = t.point2(*p);
+            }
+            for g in &mut f.gates {
+                g.at = t.point2(g.at);
+            }
+            if (t.point2(DVec2::X) - o).perp_dot(t.point2(DVec2::Y) - o) < 0.0 {
+                f.mirror();
+            }
+            f.base_offset += dz;
+        }
         ElementKind::Escalator(x) => {
             let d = DVec2::from_angle(x.rotation.to_radians());
             x.at = t.point2(x.at);
@@ -2943,6 +2960,11 @@ pub fn pivot(model: &Model, e: &Element) -> Option<DVec3> {
             let n = w.points.len().max(1) as f64;
             let c = w.points.iter().sum::<DVec2>() / n;
             c.extend(elevation(model, w.level) + w.base_offset)
+        }
+        ElementKind::Fence(f) => {
+            let n = f.points.len().max(1) as f64;
+            let c = f.points.iter().sum::<DVec2>() / n;
+            c.extend(elevation(model, f.level) + f.base_offset)
         }
         ElementKind::Escalator(x) => x.at.extend(elevation(model, x.level) + x.base_offset),
         ElementKind::Railing(r) => {
@@ -3083,6 +3105,7 @@ pub fn grips(model: &Model, e: &Element) -> Vec<Grip> {
             out
         }
         ElementKind::RetainingWall(w) => w.grips(model).into_iter().map(|(g, _)| g).collect(),
+        ElementKind::Fence(f) => f.grips(model),
         // its lower end moves it, its upper one turns it (and makes a
         // horizontal walkway longer)
         ElementKind::Escalator(x) => {
@@ -3398,6 +3421,7 @@ pub fn drag_grip(
             }
         }
         ElementKind::RetainingWall(w) => w.drag(model, i, d, now.truncate(), step)?,
+        ElementKind::Fence(f) => f.drag(model, i, d, now.truncate(), step)?,
         ElementKind::Escalator(x) => match i {
             0 => x.at = now.truncate(),
             _ => {
@@ -3529,6 +3553,16 @@ pub fn readout(model: &Model, e: &Element) -> Option<String> {
                 hi - lo,
                 w.footing_width(model),
                 w.quantities(model).length
+            )
+        }
+        ElementKind::Fence(f) => {
+            let lay = f.layout(model);
+            format!(
+                "{:.2} m high, {:.2} m long, {} posts, {} gates",
+                f.top(),
+                lay.length,
+                lay.posts.len(),
+                lay.gates.len()
             )
         }
         ElementKind::Escalator(x) => {

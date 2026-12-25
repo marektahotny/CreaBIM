@@ -1318,6 +1318,7 @@ pub fn auto_class(model: &Model, e: &crate::Element) -> Option<&'static Class> {
         ElementKind::Lift(_) => Some("GMB001"),
         ElementKind::Escalator(x) => Some(if x.walkway { "GLA001" } else { "GLE001" }),
         ElementKind::RetainingWall(_) => Some("ULL001"),
+        ElementKind::Fence(_) => Some("RUA002"),
         // only a handrail on a wall
         ElementKind::Railing(r) if r.wall.is_some() => Some("FQC002"),
         ElementKind::Railing(_) => Some("FQD002"),
@@ -2025,6 +2026,10 @@ fn known(model: &Model, cx: &Ctx, e: &crate::Element) -> Vec<(&'static str, Know
                 );
             }
         },
+        ElementKind::Fence(f) => {
+            put(&mut out, "dĺžka", Known::Len(f.layout(model).length));
+            put(&mut out, "výška", Known::Len(f.top()));
+        }
         ElementKind::RetainingWall(w) => {
             let q = w.quantities(model);
             let (lo, hi) = w.span(model);
@@ -2680,6 +2685,7 @@ pub fn is_classifiable(e: &crate::Element) -> bool {
             | ElementKind::Lift(_)
             | ElementKind::Escalator(_)
             | ElementKind::RetainingWall(_)
+            | ElementKind::Fence(_)
             | ElementKind::Railing(_)
             | ElementKind::Footing(_)
             | ElementKind::Ceiling(_)
@@ -3195,6 +3201,26 @@ mod coverage {
 
     /// Every code the program gives is a class of the table (a cesspit's
     /// was not, and cesspits stood without a class: George 2026-12-25).
+    #[test]
+    fn a_fence_with_its_gates_is_fencing() {
+        use crate::fence::{Fence, Gate, GateKind};
+        let mut m = crate::sample::sample_house();
+        let level = m.levels().next().unwrap().0.id;
+        let path = crate::drawpath::DrawnPath::open(
+            vec![glam::DVec2::ZERO, glam::DVec2::new(20.0, 0.0)],
+            vec![0.0],
+        );
+        let mut f = Fence::new(level, path);
+        f.gates
+            .push(Gate::new(glam::DVec2::new(8.0, 0.0), GateKind::Double));
+        let e = crate::Element::new("F", ElementKind::Fence(Box::new(f)));
+        crate::Transaction::new("f")
+            .insert(e.clone())
+            .apply(&mut m)
+            .unwrap();
+        assert_eq!(auto_class(&m, &e).map(|c| c.code), Some("RUA002"));
+    }
+
     #[test]
     fn every_code_given_is_in_the_table() {
         let source = include_str!("mod.rs");

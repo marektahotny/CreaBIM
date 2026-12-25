@@ -12,6 +12,7 @@ pub mod autodims;
 pub mod backfill;
 pub mod coverpage;
 pub mod crop;
+pub mod fence;
 pub mod netlines;
 pub mod retaining;
 pub mod roadplan;

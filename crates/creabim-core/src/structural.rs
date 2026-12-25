@@ -299,6 +299,7 @@ pub fn draws(model: &Model, e: &Element, rules: &masonry::MasonryRules) -> bool 
         | ElementKind::Lift(_)
         | ElementKind::Escalator(_)
         | ElementKind::RetainingWall(_)
+        | ElementKind::Fence(_)
         | ElementKind::Grid(_)
         | ElementKind::Level(_)
         | ElementKind::Dimension(_)

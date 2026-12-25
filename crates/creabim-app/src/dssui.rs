@@ -631,6 +631,7 @@ fn kind_label(k: &ElementKind) -> &'static str {
         ElementKind::Pipe(_) => "potrubie",
         ElementKind::Valve(_) => "armatúra",
         ElementKind::Site(_) => "terén / pozemok",
+        ElementKind::Fence(_) => "plot",
         ElementKind::Flashing(_) => "klampiarsky výrobok",
         ElementKind::Soffit(_) => "podhľad strechy",
         ElementKind::RoofWindow(_) => "strešné okno",

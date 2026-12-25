@@ -181,6 +181,8 @@ window.ICONS = {
 "anno-styles": "<path d=\"M2 4.5h20\"></path><path d=\"M2 12h13.75\"></path><path d=\"M2 19.5h7.5\"></path>",
 "sheet-template": "<rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" /> <path d=\"M11 14h10M11 14v6M16 14v6\" />",
 "escalator": "<path d=\"M2 20h4.5l11-12H22\"></path><path d=\"M2 15.5h3L15.5 4H22\"></path><path d=\"M9 21h11\"></path><path d=\"m17.5 18.5 2.5 2.5-2.5 2.5\"></path>",
+"fence": "<path d=\"M2 21h20\"></path><path d=\"M4 21V6l1.5-2L7 6v15\"></path><path d=\"M10.5 21V6L12 4l1.5 2v15\"></path><path d=\"M17 21V6l1.5-2L20 6v15\"></path><path d=\"M2 9.5h2M7 9.5h3.5M13.5 9.5H17M20 9.5h2\"></path><path d=\"M2 16h2M7 16h3.5M13.5 16H17M20 16h2\"></path>",
+"fence-gate": "<path d=\"M4 21V4\"></path><path d=\"M20 21V4\"></path><path d=\"M2 21h20\"></path><path d=\"M4 7h16v11H4\"></path><path d=\"M12 7v11\"></path><path d=\"M8 7v11M16 7v11\"></path>",
 "retaining-wall": "<path d=\"M6 3h4v14h10v4H6z\"></path><path d=\"M13 6h8\"></path><path d=\"m14 9.5 1.5-1.5\"></path><path d=\"m18 9.5 1.5-1.5\"></path><path d=\"M2 14h4\"></path>",
 "ramp": "<path d=\"M2 19.5h20V8z\"></path><path d=\"M4 13.5 17 6\"></path><path d=\"m13 5.2 4 .8-1.3 3.8\"></path>",
 "elevator": "<path d=\"M4.5 3h15v18h-15z\"></path><path d=\"M12 9.5V21\"></path><path d=\"M4.5 9.5h15\"></path><path d=\"M8 7.2 9.5 5.2 11 7.2\"></path><path d=\"M13 5.2 14.5 7.2 16 5.2\"></path>",

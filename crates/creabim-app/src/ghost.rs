@@ -47,6 +47,7 @@ pub fn shows(tool: Tool) -> bool {
             | Tool::Escalator
             | Tool::Ramp
             | Tool::RetainingWall
+            | Tool::Gate
             | Tool::Mass
             | Tool::Object
             | Tool::Planting
@@ -85,6 +86,9 @@ pub fn simulate(
 ) -> Option<Ghost> {
     if !shows(tool) || state.pending.is_some() {
         return None;
+    }
+    if tool == Tool::Gate {
+        return crate::fenceui::gate_ghost(model, p, state);
     }
     let mut doc = Document::from_model(model.clone());
     let mut st = scratch_state(state);

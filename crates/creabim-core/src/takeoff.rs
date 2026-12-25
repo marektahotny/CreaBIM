@@ -140,7 +140,7 @@ impl Layout {
 }
 
 /// The order element categories are listed in: as a house is built.
-pub const CATEGORY_ORDER: [&str; 32] = [
+pub const CATEGORY_ORDER: [&str; 33] = [
     "Openings cut",
     "Walled-up openings",
     "Backfill",
@@ -172,6 +172,7 @@ pub const CATEGORY_ORDER: [&str; 32] = [
     "Objects",
     "Masses",
     "Paved areas",
+    "Fences",
     "Sheet-metal items",
 ];
 
@@ -215,6 +216,15 @@ pub struct Line {
     /// What the line is listed as when it is not by its material: a
     /// window sill by its kind and size.
     pub label: Option<String>,
+}
+
+impl Line {
+    /// The pieces this line lists on its own: a fence's posts, blocks,
+    /// slabs and boards are as many as they are, however few fences they
+    /// stand in. `None` for a line that counts the elements it is in.
+    pub fn own_pieces(&self) -> Option<usize> {
+        (self.category == "Fences" && self.label.is_some()).then_some(self.quantity.count)
+    }
 }
 
 /// A lintel's line as the take-off lists it (George 2026-11-25): its
@@ -589,6 +599,22 @@ fn measured(
                 w.thickness,
             )
         }
+        // a fence as a whole; its parts are lines of their own
+        // (fence_lines)
+        ElementKind::Fence(f) => {
+            let length = f.layout(model).length;
+            (
+                "Fences",
+                f.level,
+                Quantity {
+                    area: length * f.top(),
+                    length,
+                    count: 1,
+                    ..Default::default()
+                },
+                0.0,
+            )
+        }
         // an escalator: a piece, as long as it is
         ElementKind::Escalator(x) => (
             "Escalators",
@@ -678,6 +704,9 @@ pub fn lines(model: &Model) -> Vec<Line> {
     for e in model.iter() {
         // VELOX boards are listed as boards and clips (velox_lines)
         if formwork_of(model, e).is_some() {
+            continue;
+        }
+        if matches!(e.kind, ElementKind::Fence(_)) && e.free.is_none() {
             continue;
         }
         // the measure of the whole element and its thickness
@@ -914,6 +943,38 @@ pub fn lines(model: &Model) -> Vec<Line> {
     out.extend(grid_lines(model));
     out.extend(paving_lines(model));
     out.extend(sheet_metal_lines(model));
+    out.extend(fence_lines(model));
+    out
+}
+
+/// What the fences are made of (George 2026-12-25): their posts, blocks,
+/// plates, panels, boards and gates by size, and their footings' concrete.
+fn fence_lines(model: &Model) -> Vec<Line> {
+    let mut out = vec![];
+    for e in model.iter() {
+        let ElementKind::Fence(f) = &e.kind else {
+            continue;
+        };
+        if e.free.is_some() {
+            continue;
+        }
+        out.extend(f.bill(model).into_iter().map(|i| Line {
+            element: e.id,
+            category: "Fences",
+            level: Some(f.level),
+            material: None,
+            layer: None,
+            thickness: 0.0,
+            quantity: Quantity {
+                area: i.area,
+                volume: i.volume,
+                length: i.length,
+                count: i.count,
+            },
+            perimeter: 0.0,
+            label: Some(i.label),
+        }));
+    }
     out
 }
 

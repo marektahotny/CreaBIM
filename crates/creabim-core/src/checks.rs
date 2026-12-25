@@ -203,6 +203,7 @@ pub fn stacked_copies(model: &Model) -> Vec<crate::ElementId> {
                 | K::Lift(_)
                 | K::Escalator(_)
                 | K::RetainingWall(_)
+                | K::Fence(_)
                 | K::Railing(_)
                 | K::Shaft(_)
         );

@@ -344,3 +344,52 @@ fn a_retaining_wall_goes_out_and_comes_back() {
     let r = import_ifcx(&export_ifcx(&m)).unwrap();
     assert_eq!(r.model.get(e.id), Some(&e));
 }
+
+/// Fences go out as railings of their own kind, gates and all, and come
+/// back.
+#[test]
+fn a_fence_goes_out_and_comes_back() {
+    use creabim_core::fence::{Fence, Gate, GateKind, KINDS};
+    let mut m = sample_house();
+    let level = m
+        .levels()
+        .min_by(|a, b| a.1.elevation.total_cmp(&b.1.elevation))
+        .unwrap()
+        .0
+        .id;
+    let p = |x: f64, y: f64| glam::DVec2::new(x, y);
+    let path = creabim_core::drawpath::DrawnPath::open(
+        vec![p(30.0, 0.0), p(40.0, 0.0), p(43.0, 6.0)],
+        vec![0.0, 0.3],
+    );
+    let mut fences = vec![];
+    for k in &KINDS {
+        let mut f = Fence::new(level, path.clone());
+        k.apply(&mut f);
+        f.gates = vec![Gate::new(p(35.0, 0.0), GateKind::Cantilever)];
+        let e = Element::new("Fence", ElementKind::Fence(Box::new(f)));
+        Transaction::new("f")
+            .insert(e.clone())
+            .apply(&mut m)
+            .unwrap();
+        fences.push(e);
+    }
+    let text = export_ifc4(&m, &ExportOptions::default());
+    let written = text
+        .lines()
+        .filter(|l| {
+            l.contains("IFCRAILING(") && l.contains("'FENCE'") && l.contains(".USERDEFINED.")
+        })
+        .count();
+    assert_eq!(written, KINDS.len());
+    let back = creabim_ifc::import_ifc(&text).unwrap().model;
+    let kinds: Vec<_> = back
+        .iter()
+        .filter(|e| matches!(e.kind, ElementKind::Fence(_)))
+        .map(|e| e.kind.clone())
+        .collect();
+    assert_eq!(kinds.len(), KINDS.len());
+    assert!(fences.iter().all(|e| kinds.contains(&e.kind)));
+    let r = import_ifcx(&export_ifcx(&m)).unwrap();
+    assert!(fences.iter().all(|e| r.model.get(e.id) == Some(e)));
+}
