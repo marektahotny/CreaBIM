@@ -1020,7 +1020,7 @@ impl CreaBimApp {
                 Item::new("statics:failing", "Highlight members that do not satisfy")
                     .icon("problem")
                     .checked(self.statics_failing.is_some())
-                    .hint("Every statics check run on the model (timber roof, timber floor, joist hangers, steel frame, RC lintels and ring beams, RC columns and beams, footings): the members that do not satisfy in red in the plans and in 3D, with a list of what fails"),
+                    .hint("Every statics check run on the model (timber roof, timber floor, joist hangers, steel frame, RC lintels and ring beams, RC columns and beams, concrete stairs, footings): the members that do not satisfy in red in the plans and in 3D, with a list of what fails"),
                 Item::new("statics:rebar", "Reinforcement of members on a drawing…")
                     .icon("rebar-detail")
                     .hint("The reinforcement details of the cast lintels and ring beams at 1:25 onto a reinforcement drawing, their bar marks numbered for the whole project"),

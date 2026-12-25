@@ -278,6 +278,8 @@ pub struct ElementBars {
     /// A rectangular column's bars on each face along b and along h
     /// (corners counted on both), for its section.
     pub along: Option<(usize, usize)>,
+    /// A stair's cover to its bars, mm.
+    pub cover: Option<f64>,
 }
 
 impl ElementBars {
@@ -402,6 +404,7 @@ pub fn element_bars(
                 count: corners * count,
                 spacing: None,
                 zones: vec![],
+                at: None,
             });
         }
         let good = ring.h * 1000.0 <= GOOD_BOND_H;
@@ -674,6 +677,7 @@ pub fn column_bars(
             count,
             spacing: None,
             zones: vec![],
+            at: None,
         }];
         let end = |at: rebar::ZoneAt| rebar::Zone {
             length: chk.end_zone * 1000.0,
@@ -706,6 +710,7 @@ pub fn column_bars(
                 count,
                 spacing: None,
                 zones: vec![],
+                at: None,
             });
         }
         bars.extend(rebar::beam_bars(&BeamBars {
@@ -844,7 +849,7 @@ pub fn ring_corners(rings: &[(ElementId, &creabim_core::members::Beam)], id: Ele
     n
 }
 
-fn own_or(
+pub(crate) fn own_or(
     id: ElementId,
     name: &str,
     own: Option<&rebar::Reinforcement>,
@@ -861,6 +866,7 @@ fn own_or(
             laps: vec![],
             mandrel: None,
             along: None,
+            cover: None,
         },
         None => ElementBars {
             id,
@@ -871,6 +877,7 @@ fn own_or(
             laps: vec![],
             mandrel: None,
             along: None,
+            cover: None,
         },
     }
 }
@@ -893,6 +900,14 @@ pub fn shape_text(b: &Bar) -> String {
         } => format!("strmeň {width:.0} × {height:.0} mm, háčiky {hook:.0} mm"),
         Shape::Run { .. } => format!("priebežný, z tyčí {STOCK_M:.0} m"),
         Shape::Angle { a, b } => format!("L {a:.0} × {b:.0} mm"),
+        Shape::Bent { legs, .. } => {
+            let l: Vec<String> = legs
+                .iter()
+                .filter(|l| **l > 0.0)
+                .map(|l| format!("{l:.0}"))
+                .collect();
+            format!("ohýbaný {} mm", l.join(" + "))
+        }
         Shape::Hooked { length, hook } => {
             format!("priamy {length:.0} mm, konce ohnuté hore o {hook:.0} mm")
         }
@@ -950,6 +965,7 @@ mod tests {
             count,
             spacing: None,
             zones: vec![],
+            at: None,
         };
         let bars = [
             bar(
@@ -992,6 +1008,7 @@ mod tests {
             count: 2,
             spacing: None,
             zones: vec![],
+            at: None,
         }];
         let s = shortfalls(&bars, 300.0, 0.0, Some((8.0, 150.0)));
         assert_eq!(s.len(), 2, "{s:?}");

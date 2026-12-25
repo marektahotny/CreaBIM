@@ -1585,6 +1585,9 @@ pub struct TakeDown {
     /// The columns and the pad footings under them (George 2026-12-10).
     pub columns: Vec<PointRow>,
     pub pads: Vec<PointRow>,
+    /// The stairs, what they weigh and their reactions (George
+    /// 2026-12-25).
+    pub stairs: Vec<crate::rcstair::StairRow>,
     /// Snow on the ground, kN/m², when the zone is set.
     pub sk: Option<f64>,
     pub altitude: f64,
@@ -2542,6 +2545,17 @@ fn run_down(model: &Model, s: &Settings, tables: &[ParamTable], snow: bool) -> (
         }
         if row.area > 0.0 {
             out.areas.push(row);
+        }
+    }
+
+    // the stairs, on the walls behind their landings and at the floors
+    // they climb to (George 2026-12-25: they were in no load)
+    {
+        let (rows, to, warn) = crate::rcstair::take_down(model, &all, tables, s);
+        out.stairs = rows;
+        out.warnings.extend(warn);
+        for (id, l) in to {
+            add_to(&mut arriving, id, l);
         }
     }
 
@@ -4979,6 +4993,8 @@ pub fn checks(model: &Model, t: &TakeDown, tables: &[ParamTable], s: &Settings) 
             notes: vec![],
         });
     }
+    // the concrete stairs (George 2026-12-25)
+    out.extend(crate::rcstair::prep(model, t, tables, s));
     // footings (STN 73 1001, STN EN 1997-1/NA)
     let fc = crate::foundation::check(model, t, tables, s);
     let mut ids: Vec<Option<ElementId>> = fc.rows.iter().map(|r| Some(r.id)).collect();

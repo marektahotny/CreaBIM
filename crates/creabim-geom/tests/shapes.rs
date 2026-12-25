@@ -149,6 +149,24 @@ fn a_roof_plane_set_higher_keeps_the_roofs_size() {
     }
 }
 
+/// The concrete with which a stair's flights run on into its landing.
+fn joints(s: &Stair, rise: f64) -> f64 {
+    use creabim_core::stairjoint::flight_profile;
+    let lay = s.layout(rise);
+    if lay.landings.is_empty() {
+        return 0.0;
+    }
+    let (r, th) = (lay.riser, s.waist.max(lay.riser));
+    let area = |n, below, above| {
+        let p = flight_profile(n, r, s.tread, s.waist, below, above);
+        creabim_core::polygon::signed_area2(&p) / 2.0
+    };
+    let (n0, n1) = (lay.flights[0].risers, lay.flights[1].risers);
+    let up = area(n0, None, Some((th, s.width))) - area(n0, None, None);
+    let on = area(n1, Some(th), None) - area(n1, None, None);
+    s.width * (up + on)
+}
+
 #[test]
 fn a_stair_of_drawn_steps_is_the_stair_it_was() {
     for shape in [StairShape::Straight, StairShape::L, StairShape::U] {
@@ -168,8 +186,15 @@ fn a_stair_of_drawn_steps_is_the_stair_it_was() {
             })
         };
         let ((a, ia), (b, ib)) = (make(false), make(true));
-        // the same body, to how the flights meet the landing
-        let (was, now) = (volume(&a, ia), volume(&b, ib));
+        // the same body, to how the flights meet the landing: a laid out
+        // stair's waist runs on into the landing's slab, one of drawn
+        // steps only touches it
+        let joints = match &a.get(ia).unwrap().kind {
+            ElementKind::Stair(s) => joints(s, 3.0),
+            _ => unreachable!(),
+        };
+        assert_eq!(joints > 0.0, shape != StairShape::Straight);
+        let (was, now) = (volume(&a, ia) - joints, volume(&b, ib));
         let most = if shape == StairShape::Straight {
             1e-3
         } else {

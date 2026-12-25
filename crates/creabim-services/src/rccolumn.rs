@@ -3203,6 +3203,7 @@ mod tests {
             count,
             spacing: None,
             zones: vec![],
+            at: None,
         };
         let sq = Shape::Rect { b: 250.0, h: 300.0 };
         let l = typed_layout(&[bar(18.0, 6)], &sq).unwrap();

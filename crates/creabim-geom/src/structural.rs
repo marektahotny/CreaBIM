@@ -1283,6 +1283,7 @@ mod tests {
             count,
             spacing,
             zones: vec![],
+            at: None,
         };
         let bars = vec![
             bar(

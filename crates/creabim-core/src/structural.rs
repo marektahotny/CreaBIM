@@ -241,6 +241,41 @@ pub struct ColumnPosition {
     pub columns: Vec<ElementId>,
 }
 
+/// Is `e` a stair cast in reinforced concrete (not a ramp, not one on
+/// stringers)?
+pub fn is_rc_stair(model: &Model, e: &Element) -> bool {
+    let ElementKind::Stair(s) = &e.kind else {
+        return false;
+    };
+    s.ramp.is_none()
+        && s.carrier.is_concrete()
+        && (s.material.is_none() || is_rc_material(model, s.material))
+}
+
+/// The concrete stairs with their marks (R1, R2 … as the office's sample
+/// "SCHODISKO R1"), lowest first; one with a mark of its own keeps it.
+pub fn stair_positions(model: &Model) -> Vec<(ElementId, String)> {
+    let mut all: Vec<(i64, &Element)> = model
+        .iter()
+        .filter(|e| is_rc_stair(model, e))
+        .filter_map(|e| match &e.kind {
+            ElementKind::Stair(s) => Some((mm(s.base(model)), e)),
+            _ => None,
+        })
+        .collect();
+    all.sort_by_key(|a| a.0);
+    all.iter()
+        .enumerate()
+        .map(|(i, (_, e))| {
+            let mark = match &e.mark {
+                Some(m) if !m.trim().is_empty() => m.trim().to_string(),
+                _ => format!("R{}", i + 1),
+            };
+            (e.id, mark)
+        })
+        .collect()
+}
+
 /// The column positions: RC columns (not the boards round a column, nor
 /// the XPS beside one in a wall), lowest first.
 pub fn column_positions(model: &Model) -> Vec<ColumnPosition> {

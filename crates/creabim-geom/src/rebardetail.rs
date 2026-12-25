@@ -103,6 +103,11 @@ pub fn marks_with(
         if let Ok(c) = rcbars::column_bars(model, n, tables, &cols.columns) {
             all.extend(c);
         }
+        // the concrete stairs (George 2026-12-25)
+        let stairs = creabim_services::rcstair::check_all(model, &td, tables, s);
+        all.extend(creabim_services::rcstair::stair_bars(
+            model, tables, &stairs, s,
+        ));
     }
     Ok(all)
 }
@@ -130,6 +135,8 @@ pub struct Detail {
     pub beam: bool,
     /// An RC column's: its foot, the footing under it, its bars' layout.
     pub column: Option<ColumnPart>,
+    /// A concrete stair's: its flights as they are carried.
+    pub stair: Option<crate::rebarstair::StairPart>,
     /// One piece's bars (a ring beam position's: all its beams', each
     /// mark once with its pieces or metres summed).
     pub bars: Vec<Bar>,
@@ -178,6 +185,9 @@ impl Detail {
 
     /// The cover to the stirrups, mm, from the outer stirrup's width.
     pub fn cover(&self) -> Option<f64> {
+        if let Some(s) = &self.stair {
+            return Some(s.cover);
+        }
         self.bars
             .iter()
             .filter(|b| b.role == Role::Stirrups)
@@ -190,7 +200,9 @@ impl Detail {
 
     /// "PREKLAD P3", "VENIEC V1".
     pub fn title(&self) -> String {
-        let word = if self.ring {
+        let word = if self.stair.is_some() {
+            "SCHODISKO"
+        } else if self.ring {
             "VENIEC"
         } else if self.column.is_some() {
             "STĹP"
@@ -204,7 +216,9 @@ impl Detail {
 
     /// The element's word after a bar's role: "PREKLADU", "VENCA".
     fn word(&self) -> &'static str {
-        if self.ring {
+        if self.stair.is_some() {
+            "SCHODISKA"
+        } else if self.ring {
             "VENCA"
         } else if self.column.is_some() {
             "STĹPA"
@@ -385,6 +399,7 @@ fn make_details(model: &Model) -> Vec<Detail> {
                     ring: false,
                     beam: rc_beam,
                     column: None,
+                    stair: None,
                     bars: bars.clone(),
                     length: b.length(),
                     width: b.width,
@@ -431,6 +446,7 @@ fn make_details(model: &Model) -> Vec<Detail> {
             ring: true,
             beam: false,
             column: None,
+            stair: None,
             bars: match whole {
                 Some(r) => r.bars.clone(),
                 None => ring_bars(&mine, p.length),
@@ -496,6 +512,7 @@ fn make_details(model: &Model) -> Vec<Detail> {
                             .find(|b| b.role == Role::Stirrups)
                             .map_or(0.0, |b| b.phi),
                 }),
+                stair: None,
                 bars: x.bars.clone(),
                 length: z1 - z0,
                 width,
@@ -509,6 +526,42 @@ fn make_details(model: &Model) -> Vec<Detail> {
             });
         }
         out.extend(here);
+    }
+    // the concrete stairs, each its own detail
+    for (id, mark) in structural::stair_positions(model) {
+        let (Some(x), Some(ElementKind::Stair(s))) = (
+            all.iter().find(|x| x.id == id),
+            model.get(id).map(|e| &e.kind),
+        ) else {
+            continue;
+        };
+        let Ok(strips) = creabim_services::rcstair::strips(model, s) else {
+            continue;
+        };
+        if x.bars.is_empty() {
+            continue;
+        }
+        out.push(Detail {
+            ids: vec![id],
+            mark,
+            ring: false,
+            beam: false,
+            column: None,
+            stair: Some(crate::rebarstair::StairPart {
+                strips,
+                cover: x.cover.unwrap_or(25.0),
+            }),
+            bars: x.bars.clone(),
+            length: s.rise(model),
+            width: s.width,
+            depth: s.waist,
+            outside: 0.0,
+            under: 0.0,
+            bearing: 0.0,
+            top: s.base(model) + s.rise(model),
+            ring_depth: None,
+            mandrel: None,
+        });
     }
     out
 }
@@ -916,7 +969,17 @@ pub fn schedule(model: &Model) -> crate::schedule::Schedule {
     let nums = numbers(model);
     let mut out = vec![];
     for d in details(model).iter() {
-        for b in rows(d) {
+        // a stair's bars of one mark lie in several places: once here
+        let one = merged(&[&d.bars]);
+        let one = Detail {
+            bars: if d.stair.is_some() {
+                one
+            } else {
+                d.bars.clone()
+            },
+            ..d.clone()
+        };
+        for b in rows(&one) {
             out.push(Row {
                 id: d.ids[0],
                 cells: vec![
@@ -949,22 +1012,22 @@ pub fn schedule(model: &Model) -> crate::schedule::Schedule {
 // ---- drawing ----
 
 /// Letter heights, paper mm: the title, its length, the bars' texts.
-const TITLE: f64 = 5.0;
-const SUB: f64 = 3.0;
-const TEXT: f64 = 2.5;
+pub(crate) const TITLE: f64 = 5.0;
+pub(crate) const SUB: f64 = 3.0;
+pub(crate) const TEXT: f64 = 2.5;
 /// A mark's number's circle, radius, mm.
-const BUBBLE: f64 = 3.2;
+pub(crate) const BUBBLE: f64 = 3.2;
 /// The bars' line, mm wide.
 const BAR_W: f64 = 0.35;
 const INK: [f32; 3] = [0.0, 0.0, 0.0];
 
-struct Pen2<'a> {
-    items: &'a mut Vec<PlanItem>,
-    id: ElementId,
+pub(crate) struct Pen2<'a> {
+    pub(crate) items: &'a mut Vec<PlanItem>,
+    pub(crate) id: ElementId,
 }
 
 impl Pen2<'_> {
-    fn line(&mut self, a: DVec2, b: DVec2, pen: Pen) {
+    pub(crate) fn line(&mut self, a: DVec2, b: DVec2, pen: Pen) {
         self.items.push(PlanItem::Line {
             id: self.id,
             pen,
@@ -973,14 +1036,14 @@ impl Pen2<'_> {
         });
     }
 
-    fn rect(&mut self, lo: DVec2, hi: DVec2, pen: Pen) {
+    pub(crate) fn rect(&mut self, lo: DVec2, hi: DVec2, pen: Pen) {
         let c = [lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)];
         for i in 0..4 {
             self.line(c[i], c[(i + 1) % 4], pen);
         }
     }
 
-    fn bar(&mut self, pts: Vec<DVec2>) {
+    pub(crate) fn bar(&mut self, pts: Vec<DVec2>) {
         self.items.push(PlanItem::Curve {
             id: self.id,
             points: pts,
@@ -990,7 +1053,7 @@ impl Pen2<'_> {
         });
     }
 
-    fn dot(&mut self, c: DVec2, r: f64) {
+    pub(crate) fn dot(&mut self, c: DVec2, r: f64) {
         let pts = (0..12)
             .map(|i| c + DVec2::from_angle(i as f64 * std::f64::consts::TAU / 12.0) * r)
             .collect();
@@ -1002,7 +1065,7 @@ impl Pen2<'_> {
         });
     }
 
-    fn circle(&mut self, c: DVec2, r: f64) {
+    pub(crate) fn circle(&mut self, c: DVec2, r: f64) {
         self.items.push(PlanItem::Arc {
             id: self.id,
             pen: Pen::Fine,
@@ -1013,7 +1076,7 @@ impl Pen2<'_> {
         });
     }
 
-    fn text(&mut self, at: DVec2, text: &str, size: f64, align: Anchor) {
+    pub(crate) fn text(&mut self, at: DVec2, text: &str, size: f64, align: Anchor) {
         self.items.push(PlanItem::Text {
             id: self.id,
             at,
@@ -1027,7 +1090,7 @@ impl Pen2<'_> {
     }
 
     /// Text reading upwards, centred on `at`.
-    fn vtext(&mut self, at: DVec2, text: &str, size: f64) {
+    pub(crate) fn vtext(&mut self, at: DVec2, text: &str, size: f64) {
         self.items.push(PlanItem::Annotation {
             id: self.id,
             item: Box::new(crate::annotation::Annotation {
@@ -1045,13 +1108,29 @@ impl Pen2<'_> {
         });
     }
 
+    /// Text along `angle` (radians), centred on `at`.
+    pub(crate) fn atext(&mut self, at: DVec2, angle: f64, text: &str, size: f64) {
+        self.items.push(PlanItem::Annotation {
+            id: self.id,
+            item: Box::new(crate::annotation::Annotation {
+                shape: crate::annotation::Shape::Along { at, angle },
+                text: text.to_string(),
+                look: TextLook {
+                    size,
+                    ..TextLook::default()
+                },
+                mm: 1.0,
+            }),
+        });
+    }
+
     /// A dimension from `a` to `b`, its line `offset` to their left.
-    fn dim(&mut self, a: DVec2, b: DVec2, offset: f64, mm: f64) {
+    pub(crate) fn dim(&mut self, a: DVec2, b: DVec2, offset: f64, mm: f64) {
         self.dim_text(a, b, offset, format!("{:.0}", mm));
     }
 
     /// A dimension with its own text ("8x125=1000").
-    fn dim_text(&mut self, a: DVec2, b: DVec2, offset: f64, text: String) {
+    pub(crate) fn dim_text(&mut self, a: DVec2, b: DVec2, offset: f64, text: String) {
         self.items.push(PlanItem::Dimension {
             id: self.id,
             a,
@@ -1072,7 +1151,7 @@ impl Pen2<'_> {
 
     /// A height mark: a line out from `at` to the right, its arrow and
     /// its height over it, as "+2,750".
-    fn level(&mut self, at: DVec2, len: f64, z: f64, up: bool) {
+    pub(crate) fn level(&mut self, at: DVec2, len: f64, z: f64, up: bool) {
         let end = at + DVec2::new(len, 0.0);
         self.line(at, end, Pen::Fine);
         let tip = end - DVec2::new(2.5, 0.0);
@@ -1095,7 +1174,7 @@ impl Pen2<'_> {
     /// A mark's number in its circle with its text to the right, from
     /// `at` (the circle's middle); the text's lines from the top. The
     /// height it takes, mm.
-    fn mark(&mut self, at: DVec2, number: usize, lines: &[String]) -> f64 {
+    pub(crate) fn mark(&mut self, at: DVec2, number: usize, lines: &[String]) -> f64 {
         self.circle(at, BUBBLE);
         self.text(at, &number.to_string(), 3.5, Anchor::Middle);
         let n = lines.len() as f64;
@@ -1126,7 +1205,7 @@ fn comma(v: f64, d: usize) -> String {
 }
 
 /// A mark's lines: its bar, the pieces of all the elements, its role.
-fn mark_lines(d: &Detail, b: &Bar) -> Vec<String> {
+pub(crate) fn mark_lines(d: &Detail, b: &Bar) -> Vec<String> {
     // a run's lap on a line of its own, as the sample
     let text = b.text();
     let mut out: Vec<String> = match text.split_once(" (") {
@@ -1169,7 +1248,7 @@ pub fn drawing(view: ElementId, model: &Model) -> PlanView {
             .chain((miss.len() > 5).then(|| "…".to_string()))
             .collect(),
             Ok(_) => vec![creabim_core::words::tr(
-                "The element of this detail is no longer a cast lintel, RC beam, ring beam or RC column.",
+                "The element of this detail is no longer a cast lintel, RC beam, ring beam, RC column or concrete stair.",
             )],
         };
         let name = model.get(view).map_or(String::new(), |e| e.name.clone());
@@ -1186,6 +1265,10 @@ pub fn drawing(view: ElementId, model: &Model) -> PlanView {
     };
     let nums = numbers(model);
     let num = |b: &Bar| nums.get(&b.key()).copied().unwrap_or(0);
+    if let Some(s) = &d.stair {
+        crate::rebarstair::drawing(&mut p, &d, s, k, &num);
+        return PlanView { items };
+    }
     if let Some(c) = &d.column {
         column_drawing(&mut p, &d, c, k, &num);
         return PlanView { items };
@@ -2366,7 +2449,10 @@ pub fn takeoff_lines(model: &Model) -> Vec<creabim_core::takeoff::Line> {
     // (level, φ) → metres
     let mut sums: Vec<(Option<ElementId>, f64, f64, ElementId)> = vec![];
     for d in ds.iter() {
-        let level = beam(model, d.ids[0]).map(|b| b.level);
+        let level = match model.get(d.ids[0]).map(|e| &e.kind) {
+            Some(ElementKind::Stair(s)) => Some(s.level),
+            _ => beam(model, d.ids[0]).map(|b| b.level),
+        };
         let n = d.pieces() as f64;
         for b in &d.bars {
             let m = b.metres() * n;
@@ -2415,6 +2501,7 @@ mod tests {
             count,
             spacing: None,
             zones: vec![],
+            at: None,
         }
     }
 
@@ -2471,6 +2558,7 @@ mod tests {
             laps: vec![],
             mandrel: None,
             along: None,
+            cover: None,
         };
         let (a, b) = (piece(8.0, 4, 6.0), piece(12.0, 6, 3.0));
         let out = ring_bars(&[(&a, 6.0), (&b, 3.0)], 9.0);

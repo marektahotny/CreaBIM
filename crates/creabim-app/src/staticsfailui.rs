@@ -158,7 +158,7 @@ impl CreaBimApp {
             .constrain_to(area)
             .show(ctx, |ui| {
                 if st.items.is_empty() {
-                    ui.label(t("Every checked member satisfies (timber roof, timber floor, joist hangers, steel frame, RC lintels and ring beams, RC columns and beams, footings)."));
+                    ui.label(t("Every checked member satisfies (timber roof, timber floor, joist hangers, steel frame, RC lintels and ring beams, RC columns and beams, concrete stairs, footings)."));
                     return;
                 }
                 ui.colored_label(
