@@ -1,6 +1,6 @@
 # Marks and numbering
 
-A **mark** is the short code that identifies a door, a window or another element on drawings and in schedules: D01, W-101, C3. Its [tags](tags) and the [schedules](schedules) show it, so they always agree.
+A **mark** is the short code that identifies a door, a window or another element on drawings and in schedules: D01, O-101, C3. Its [tags](tags) and the [schedules](schedules) show it, so they always agree.
 
 ## Typing a mark
 
@@ -21,7 +21,7 @@ If another element already has the same mark, *Properties* says so under the fie
 
 **Ground level number** is the number of the lowest level at or above ±0. Levels above count up from it and levels below count down, so a site level under the ground floor is level 0.
 
-The **D01, W01** and **D-101, W-101** buttons set the usual two schemes. The rules belong to the project. **Save rules…** writes them to a file and **Load rules…** reads one, so an office can use the same numbering in every project.
+The **D01, O-01** and **D-101, O-101** buttons set the usual two schemes. The rules belong to the project. **Save rules…** writes them to a file and **Load rules…** reads one, so an office can use the same numbering in every project.
 
 ## Renumbering
 

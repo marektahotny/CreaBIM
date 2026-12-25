@@ -93,6 +93,13 @@ pub fn icon_markup() -> Vec<(String, String)> {
         .collect()
 }
 
+/// What the app's own pages may load: only what is in them. The browser
+/// itself then refuses any request of theirs to the internet (a picture, a
+/// script, a font, data sent), whatever a page would ask for.
+const CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; \
+     style-src 'unsafe-inline'; img-src data:; font-src data:; \
+     connect-src 'none'; form-action 'none'; base-uri 'none'";
+
 fn page(pane: Pane) -> String {
     if pane == Pane::Maps {
         return BLANK.into();
@@ -106,7 +113,8 @@ fn page(pane: Pane) -> String {
         _ => String::new(),
     };
     format!(
-        "<!doctype html><html data-pane=\"{}\"><head><meta charset=\"utf-8\"><style>{CSS}</style></head>\
+        "<!doctype html><html data-pane=\"{}\"><head><meta charset=\"utf-8\">\
+         <meta http-equiv=\"Content-Security-Policy\" content=\"{CSP}\"><style>{CSS}</style></head>\
          <body><div id=\"root\"></div><script>{ICONS}</script>{pages}<script>{JS}</script></body></html>",
         pane.name()
     )
@@ -152,8 +160,8 @@ impl WebUi {
                 // what its page leaves clear shows the app behind
                 .with_transparent(pane == Pane::Popup)
                 // only the map site's pages (and the blank one) load in
-                // its pane
-                .with_navigation_handler(move |url| pane != Pane::Maps || maps_allowed(&url))
+                // its pane, only the app's own in the others
+                .with_navigation_handler(move |url| may_load(pane, &url))
                 .with_ipc_handler(move |r| {
                     // the map site is not the app's page: it has no say
                     if pane == Pane::Maps {
@@ -219,18 +227,7 @@ impl WebUi {
 
     /// Send a pane its state, if it changed since last time.
     pub fn send(&mut self, pane: Pane, state: &Value) {
-        // the page's own texts go with the state, so a change of language
-        // reaches them too
-        let text = if crate::i18n::lang() == crate::i18n::Lang::En {
-            format!("window.I18N={{}};window.CB && CB.state({state})")
-        } else {
-            let mut v = state.clone();
-            crate::i18n::translate_json(&mut v);
-            format!(
-                "window.I18N={};window.CB && CB.state({v})",
-                crate::i18n::page_table()
-            )
-        };
+        let text = state_script(state);
         let i = pane as usize;
         if self.sent[i] == text {
             return;
@@ -333,10 +330,12 @@ pub fn origin(url: &str) -> &str {
     &url[..end]
 }
 
-/// May the map pane go to `url`: the map site's own pages, and its blank
-/// page.
-fn maps_allowed(url: &str) -> bool {
-    url.starts_with("about:") || url.starts_with("data:") || origin(url) == origin(MAPS_URL)
+/// May `pane` go to `url`: every pane to the pages the app makes itself,
+/// and only the map pane to a website, the map site's.
+fn may_load(pane: Pane, url: &str) -> bool {
+    url.starts_with("about:")
+        || url.starts_with("data:")
+        || (pane == Pane::Maps && origin(url) == origin(MAPS_URL))
 }
 
 const PARKED: egui::Rect = egui::Rect {
@@ -396,6 +395,31 @@ impl Drop for X11Focus {
     }
 }
 
+/// The script that gives a page its state: the page's own texts go with
+/// the state, so a change of language reaches them too.
+pub fn state_script(state: &Value) -> String {
+    if crate::i18n::lang() == crate::i18n::Lang::En {
+        format!("window.I18N={{}};window.CB && CB.state({state})")
+    } else {
+        let mut v = state.clone();
+        crate::i18n::translate_json(&mut v);
+        format!(
+            "window.I18N={};window.CB && CB.state({v})",
+            crate::i18n::page_table()
+        )
+    }
+}
+
+/// The project browser's page with its state, for a check of it outside
+/// the app (`CREABIM_SHOT_LEFT`).
+pub fn left_page(state: &Value) -> String {
+    format!(
+        "{}<script>{}</script>",
+        page(Pane::Left),
+        state_script(state).replace("</", "<\\/")
+    )
+}
+
 #[cfg(test)]
 mod approved_icons {
     //! The toolbar and action icons are the owner's approved set, copied
@@ -428,6 +452,7 @@ mod approved_icons {
         ("Roof", "roof"),
         ("Railing", "railing"),
         ("Room separator", "room-separator"),
+        ("Tiling", "tiling"),
         ("Curtain wall", "curtain-wall"),
         ("Screen wall", "screen-wall"),
         ("Fixtures", "fixtures"),
@@ -569,5 +594,61 @@ mod approved_icons {
             between.contains("</div></div>"),
             "the part closes before the buttons"
         );
+    }
+}
+
+#[cfg(test)]
+mod no_internet {
+    use super::*;
+
+    #[test]
+    fn only_the_map_pane_reaches_a_website_and_only_the_map_site() {
+        for pane in Pane::ALL {
+            assert!(may_load(pane, "about:blank"));
+            assert!(!may_load(pane, "https://example.com/"));
+            assert!(!may_load(pane, "https://mapy.pilondesign.eu.example.com/"));
+            assert_eq!(may_load(pane, MAPS_URL), pane == Pane::Maps);
+            if pane != Pane::Maps {
+                assert!(page(pane).contains("connect-src 'none'"));
+            }
+        }
+    }
+
+    /// Every file of the app that can open a connection is known here. A
+    /// new one fails this test until someone has checked that it asks the
+    /// internet only when the person clicks for it, and tells them so
+    /// (George 2026-12-24).
+    #[test]
+    fn the_files_that_reach_the_internet_are_these_only() {
+        const KNOWN: &[&str] = &[
+            "appmenu.rs",   // the plot's data from the cadastre (button)
+            "dssui.rs",     // the data standard (button)
+            "maplink.rs",   // the map site; listens on this computer only
+            "parcelask.rs", // parcel numbers from the cadastre (menu)
+            "plotpick.rs",  // the plot's parcels from the cadastre (button)
+            "update.rs",    // Check for updates (menu)
+            "webui.rs",     // the map site's pane
+        ];
+        let words = ["ureq::", "std::net", "load_url"];
+        let mut found = vec![];
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap();
+        let mut dirs = vec![crates.to_path_buf()];
+        while let Some(d) = dirs.pop() {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    dirs.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    let text = std::fs::read_to_string(&p).unwrap();
+                    if words.iter().any(|w| text.contains(w)) {
+                        found.push(p.file_name().unwrap().to_string_lossy().into_owned());
+                    }
+                }
+            }
+        }
+        found.sort();
+        assert_eq!(found, KNOWN);
     }
 }

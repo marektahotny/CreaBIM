@@ -17,6 +17,23 @@ Select one, then:
 - drag its jamb handles to widen it, or its head and sill handles to change its height, in a plan or in 3D;
 - pick a material, and its frame: *Frame width* and *Frame depth*, and for windows *Panes across* and *Panes up*.
 
+## Arches, triangles and other heads
+
+*Head shape* in *Properties* sets how a door, a window or a bare opening ends at the top: straight, a segmental, semicircular, elliptical or pointed arch, a triangle, cut or rounded corners, a sloping head, or the whole opening round (windows and bare openings). Under it is how far the head rises above where the sides end (or the corners' radius); left alone, it follows the width. The height of the opening is always measured to its very top.
+
+The wall, the frame, the glass, the leaf, the reveals, the elevations, the list of windows and doors, the areas and the IFC export all follow the shape. The same choice is in the tool options before you place an opening, in a door or window type, and in the window and door editor. A lintel over it stays straight, above the top of the opening.
+
+## Garage doors
+
+*Kind of door* turns a door into a garage door, in the *Door* tool's options before you place it or in *Properties* afterwards: sectional, roller, up-and-over, or side-sliding to the left or right. *Ordinary door* turns it back. A new one is 2500 × 2125 mm; type any other width and height.
+
+- **Panels**: ribbed, flat, grooved, or with windows in the top panel, and how many there are.
+- **Sectional**: a standard, low-headroom or high-lift track, and a *Wicket door* for people, with its width and place seen from inside.
+- **Roller**: the box inside or outside. **Up-and-over**: with a canopy left outside, or retractable.
+- **Room over the opening, into the garage, beside the opening**: what the door needs around it. The numbers are for guidance, by the kind of door; type those from the maker's data sheet over them. The tracks and the box are built to them.
+
+The garage is on the side the door faces: flip it with `Space`. A plan draws the closed door, and with the thin dash and two dots what is above the cut: the tracks and the open door, or the roller's box. Side-sliding doors show the way they run. The door list names the kind, the finish and the room needed.
+
 ## Flip, hand and swing
 
 A door has a **hand** (which jamb the hinges are on) and a **swing** (which side it opens to). *Properties* reads, for example, *Hung right, in*.
@@ -29,7 +46,7 @@ A door has a **hand** (which jamb the hinges are on) and a **swing** (which side
 
 ## Tags and schedules
 
-The **Tag** tool labels a door or window with its mark (D01, W01). *Tag all* (`Shift+T`), or *Tag openings* in the view's header, tags all of them in the view at once. A door or window schedule lists them all, and you can edit sizes in the table. See [Tags](tags) and [Schedules](schedules).
+The **Tag** tool labels a door or window with its mark (D01, O-01). *Tag all* (`Shift+T`), or *Tag openings* in the view's header, tags all of them in the view at once. A door or window schedule lists them all, and you can edit sizes in the table. See [Tags](tags) and [Schedules](schedules).
 
 ## Holes with nothing in them
 

@@ -21,6 +21,10 @@ struct Log {
 
 static LOG: Mutex<Option<Log>> = Mutex::new(None);
 
+/// Lines written before the log started (the element library's, read as
+/// the program starts): written right after the header.
+static EARLY: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
 /// The last lines, for the Log view (MU40): what the file holds lately,
 /// without reading it back.
 static RECENT: Mutex<std::collections::VecDeque<String>> =
@@ -101,12 +105,21 @@ pub fn start() {
         file,
         start: Instant::now(),
     });
+    drop(log);
+    let early = std::mem::take(&mut *EARLY.lock().unwrap_or_else(|e| e.into_inner()));
+    for l in early {
+        line(l);
+    }
 }
 
 /// Write one line, stamped with the seconds since the app started.
 pub fn line(text: impl AsRef<str>) {
     let mut log = LOG.lock().unwrap_or_else(|e| e.into_inner());
     let Some(log) = log.as_mut() else {
+        let mut early = EARLY.lock().unwrap_or_else(|e| e.into_inner());
+        if early.len() < 100 {
+            early.push(text.as_ref().to_string());
+        }
         return;
     };
     let t = log.start.elapsed().as_secs_f64();

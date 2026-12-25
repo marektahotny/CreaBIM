@@ -49,6 +49,34 @@ pub enum Category {
     Ceilings,
     /// Pipes and ducts of building services.
     Pipes,
+    /// The roof's timber (krov): rafters, purlins, wall plates, posts,
+    /// collar ties and the prefabricated trusses with their marks, on a
+    /// layer of their own (George 2026-12-08). A storey's plan leaves it
+    /// out unless the view turns it on (see [`ViewHidden::shown`]).
+    RoofFraming,
+    // finer kinds (George 2026-12-21), each part of an older category:
+    // what is set for that one holds for them too (see [`Category::parent`])
+    Gutters,
+    Downpipes,
+    /// Chimney flashing and parapet capping.
+    Flashing,
+    RoofOutlets,
+    RoofWindows,
+    /// The soffit under the roof's overhang.
+    Soffits,
+    /// Valves and what else sits on pipes.
+    Valves,
+    /// The trades' terminals: vents, fans, radiators, floor drains.
+    Terminals,
+    Terrain,
+    /// Hard landscape: paths, drives.
+    Paving,
+    /// The plot's fences with their gates.
+    Fences,
+    /// Building pits and platforms.
+    Earthworks,
+    /// Utility networks and the site plan's symbols.
+    Networks,
     /// A category from a newer CreaBIM, kept so older versions still read
     /// the file.
     #[serde(other)]
@@ -56,7 +84,7 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Category; 27] = [
+    pub const ALL: [Category; 41] = [
         Category::Walls,
         Category::Slabs,
         Category::Doors,
@@ -74,16 +102,30 @@ impl Category {
         Category::Columns,
         Category::Beams,
         Category::Roofs,
+        Category::Gutters,
+        Category::Downpipes,
+        Category::Flashing,
+        Category::RoofOutlets,
+        Category::RoofWindows,
+        Category::Soffits,
         Category::Stairs,
         Category::Railings,
         Category::Objects,
         Category::Footings,
         Category::Parts,
         Category::Site,
+        Category::Terrain,
+        Category::Paving,
+        Category::Fences,
+        Category::Earthworks,
+        Category::Networks,
         Category::Planting,
         Category::Rooms,
         Category::Ceilings,
         Category::Pipes,
+        Category::Valves,
+        Category::Terminals,
+        Category::RoofFraming,
     ];
 
     pub fn label(self) -> &'static str {
@@ -115,13 +157,56 @@ impl Category {
             Category::Rooms => "Rooms and room separators",
             Category::Ceilings => "Ceilings",
             Category::Pipes => "Pipes and ducts",
+            Category::RoofFraming => "Roof framing (krov)",
+            Category::Gutters => "Gutters",
+            Category::Downpipes => "Downpipes",
+            Category::Flashing => "Flashing and capping",
+            Category::RoofOutlets => "Roof outlets",
+            Category::RoofWindows => "Roof windows",
+            Category::Soffits => "Eaves soffit",
+            Category::Valves => "Valves and fittings",
+            Category::Terminals => "Terminals of the trades",
+            Category::Terrain => "Terrain",
+            Category::Paving => "Paved areas",
+            Category::Fences => "Fences",
+            Category::Earthworks => "Earthworks",
+            Category::Networks => "Utility networks",
             Category::Other => "Other",
         }
     }
 
-    /// The category an element is in, if views can leave it out. `cutters`
-    /// are the elements used to cut others (see [`cutters`]).
-    pub fn of(e: &Element, cutters: &HashSet<ElementId>) -> Option<Category> {
+    /// The older, wider category this one was split from. What a view, a
+    /// template or a style sets for it holds for this one too, unless it
+    /// sets this one itself: projects from before the split draw the same.
+    pub fn parent(self) -> Option<Category> {
+        Some(match self {
+            Category::Gutters
+            | Category::Downpipes
+            | Category::Flashing
+            | Category::RoofOutlets
+            | Category::RoofWindows
+            | Category::Soffits => Category::Roofs,
+            Category::Valves => Category::Pipes,
+            Category::Terminals => Category::Objects,
+            Category::Terrain | Category::Paving | Category::Fences | Category::Earthworks => {
+                Category::Site
+            }
+            Category::Networks => Category::Sketches,
+            _ => return None,
+        })
+    }
+
+    /// Is it `c` or a part of it?
+    pub fn is_in(self, c: Category) -> bool {
+        self == c || self.parent() == Some(c)
+    }
+
+    /// The category an element is in, if views can leave it out. `kinds`
+    /// is the model's (see [`cutters`]). Every kind of element has its
+    /// line: a new one does not compile without it.
+    pub fn of(e: &Element, kinds: &Kinds) -> Option<Category> {
+        use crate::flashing::FlashingItem;
+        use crate::site::SiteForm;
         Some(match &e.kind {
             ElementKind::Wall(_) => Category::Walls,
             ElementKind::Slab(_) => Category::Slabs,
@@ -129,10 +214,12 @@ impl Category {
                 OpeningKind::Door => Category::Doors,
                 OpeningKind::Window => Category::Windows,
                 OpeningKind::Hole => Category::Openings,
+                OpeningKind::Niche => Category::Walls,
             },
+            ElementKind::RoofWindow(_) => Category::RoofWindows,
             ElementKind::Shaft(_) => Category::Openings,
             ElementKind::Part(p) if p.void => Category::Openings,
-            _ if cutters.contains(&e.id) => Category::Openings,
+            _ if kinds.cutters.contains(&e.id) => Category::Openings,
             ElementKind::FreeMesh(_) => Category::FreeMeshes,
             ElementKind::Grid(_) | ElementKind::GridGroup(_) => Category::Grids,
             ElementKind::Level(_) => Category::Levels,
@@ -142,35 +229,103 @@ impl Category {
             ElementKind::Dimension(_) => Category::Dimensions,
             ElementKind::Tag(_) => Category::Tags,
             ElementKind::Note(_) => Category::Notes,
+            ElementKind::Sketch(s) if s.net.is_some() || s.mark.is_some() => Category::Networks,
             ElementKind::Sketch(_) => Category::Sketches,
             ElementKind::Guide(_) => Category::Guides,
+            ElementKind::Column(c) if is_roof_timber(c.framing.as_ref()) => Category::RoofFraming,
+            ElementKind::Beam(b) if is_roof_timber(b.framing.as_ref()) => Category::RoofFraming,
             ElementKind::Column(_) => Category::Columns,
             ElementKind::Beam(_) => Category::Beams,
             ElementKind::Roof(_) => Category::Roofs,
-            ElementKind::Stair(_) => Category::Stairs,
+            ElementKind::Flashing(f) => match &f.item {
+                FlashingItem::Gutter(_) => Category::Gutters,
+                FlashingItem::Downpipe(_) => Category::Downpipes,
+                FlashingItem::Capping(_) | FlashingItem::Chimney(_) => Category::Flashing,
+                FlashingItem::Outlet(_) => Category::RoofOutlets,
+            },
+            ElementKind::Soffit(_) => Category::Soffits,
+            ElementKind::RetainingWall(_) => Category::Walls,
+            ElementKind::Stair(_) | ElementKind::Lift(_) | ElementKind::Escalator(_) => {
+                Category::Stairs
+            }
             ElementKind::Railing(_) => Category::Railings,
+            ElementKind::Fence(_) => Category::Fences,
+            ElementKind::Object(_) if kinds.terminals.contains(&e.id) => Category::Terminals,
             ElementKind::Object(_) => Category::Objects,
             ElementKind::Footing(_) => Category::Footings,
             ElementKind::Part(_) => Category::Parts,
-            ElementKind::Site(s) if s.is_plant() => Category::Planting,
-            ElementKind::Site(_) => Category::Site,
+            ElementKind::Site(s) => match &s.form {
+                SiteForm::Terrain { .. } => Category::Terrain,
+                SiteForm::Area { .. } => Category::Paving,
+                SiteForm::Earthwork { .. } => Category::Earthworks,
+                SiteForm::Plant { .. } => Category::Planting,
+            },
             ElementKind::Room(_) | ElementKind::RoomSeparator(_) => Category::Rooms,
             ElementKind::Ceiling(_) => Category::Ceilings,
-            ElementKind::Pipe(_) | ElementKind::Valve(_) => Category::Pipes,
-            _ => return None,
+            ElementKind::Pipe(_) => Category::Pipes,
+            ElementKind::Valve(_) => Category::Valves,
+            // what draws nothing of its own, or only in the view or on the
+            // sheet it belongs to
+            ElementKind::View(_)
+            | ElementKind::Sheet(_)
+            | ElementKind::Viewport(_)
+            | ElementKind::Material(_)
+            | ElementKind::TextStyle(_)
+            | ElementKind::SheetTemplate(_)
+            | ElementKind::Cut(_)
+            | ElementKind::Assembly(_)
+            | ElementKind::Units(_)
+            | ElementKind::Project(_)
+            | ElementKind::Reference(_)
+            | ElementKind::PaperMark(_)
+            | ElementKind::MarkRules(_)
+            | ElementKind::StylePack(_)
+            | ElementKind::CropBox(_)
+            | ElementKind::ElementType(_)
+            | ElementKind::Join(_)
+            | ElementKind::Detail(_)
+            | ElementKind::Dormer(_)
+            | ElementKind::Circuit(_)
+            | ElementKind::Results(_)
+            | ElementKind::Dss(_) => return None,
         })
     }
 }
 
-/// Elements that cut others.
-pub fn cutters(model: &Model) -> HashSet<ElementId> {
-    model
-        .iter()
-        .filter_map(|e| match &e.kind {
-            ElementKind::Cut(c) => Some(c.cutter),
-            _ => None,
-        })
-        .collect()
+/// A member of the roof's timber (not a steel frame's).
+fn is_roof_timber(f: Option<&crate::framing::Framing>) -> bool {
+    // a floor's joists stay with the storey's beams
+    f.is_some_and(|f| f.role.is_timber() && f.role != crate::framing::Role::Joist)
+}
+
+/// What of a model's elements their own data do not tell, for
+/// [`Category::of`].
+#[derive(Clone, Debug, Default)]
+pub struct Kinds {
+    /// Elements that cut others.
+    pub cutters: HashSet<ElementId>,
+    /// Objects that are a trade's terminals.
+    pub terminals: HashSet<ElementId>,
+}
+
+/// The model's [`Kinds`].
+pub fn cutters(model: &Model) -> Kinds {
+    use crate::viewmodes::{belongs, Belongs, Trade};
+    let mut k = Kinds::default();
+    for e in model.iter() {
+        match &e.kind {
+            ElementKind::Cut(c) => {
+                k.cutters.insert(c.cutter);
+            }
+            ElementKind::Object(_) => {
+                if matches!(belongs(model, e), Belongs::Trade(t) if t != Trade::Electrical) {
+                    k.terminals.insert(e.id);
+                }
+            }
+            _ => {}
+        }
+    }
+    k
 }
 
 /// What a view leaves out.
@@ -183,22 +338,127 @@ pub struct ViewHidden {
     /// Grid groups whose lines are left out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub grid_groups: Vec<ElementId>,
+    /// Categories the view shows though the table of drawing kinds
+    /// ([`crate::drawingkinds`]) or a wider category leaves them out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shown: Vec<Category>,
 }
 
 impl ViewHidden {
+    /// Everything shown, also what the table of drawing kinds leaves out.
+    pub fn everything() -> Self {
+        Self {
+            shown: Category::ALL.to_vec(),
+            ..Self::default()
+        }
+    }
+
+    /// Nothing left out and nothing shown by choice: nothing to store.
+    pub fn is_default(&self) -> bool {
+        self.is_empty() && self.shown.is_empty()
+    }
+
+    /// Nothing left out (what is shown by choice leaves nothing out).
     pub fn is_empty(&self) -> bool {
         self.categories.is_empty() && self.elements.is_empty() && self.grid_groups.is_empty()
     }
 
     pub fn hides_category(&self, c: Category) -> bool {
         self.categories.contains(&c)
+            || (!self.shown.contains(&c)
+                && c.parent().is_some_and(|p| self.categories.contains(&p)))
     }
 
+    /// Hide or show a category, with those it was split into.
     pub fn set_category(&mut self, c: Category, hidden: bool) {
-        self.categories.retain(|x| *x != c);
+        self.categories.retain(|x| !x.is_in(c));
+        self.shown.retain(|x| !x.is_in(c));
         if hidden {
             self.categories.push(c);
+        } else if c == Category::RoofFraming || c.parent().is_some() {
+            self.shown.push(c);
         }
+    }
+
+    /// Show a category whatever the table of drawing kinds says.
+    pub fn show_category(&mut self, c: Category) {
+        self.set_category(c, false);
+        if !self.shown.contains(&c) {
+            self.shown.push(c);
+        }
+    }
+
+    /// What `view` leaves out, in two: what is gone from the model it is
+    /// drawn from, and what the table of drawing kinds leaves out as it
+    /// comes, which is only not drawn. The latter still bears on the
+    /// rest: the ground under a house's plan, a gutter its downpipe hangs
+    /// from, a network that sets how wide a section is.
+    pub fn split(model: &Model, view: &crate::View) -> (HashSet<ElementId>, HashSet<ElementId>) {
+        let own = crate::display::own(model, Some(view));
+        let all = Self::of_view(model, view);
+        let kind = crate::drawingkinds::DrawingKind::of(model, view);
+        let undrawn: Vec<Category> = all
+            .categories
+            .iter()
+            .copied()
+            .filter(|c| !view.hidden.hides_category(*c) && *c != Category::RoofFraming)
+            .filter(|c| kind.is_some_and(|k| !k.shows(*c)))
+            .collect();
+        if undrawn.is_empty() {
+            return (all.hidden_set_with(model, &own), HashSet::new());
+        }
+        let mut gone = all.into_owned();
+        gone.categories.retain(|c| !undrawn.contains(c));
+        // not off with a wider category that is gone
+        gone.shown.extend(undrawn.iter().copied());
+        let only = ViewHidden {
+            categories: undrawn,
+            ..ViewHidden::default()
+        };
+        (
+            gone.hidden_set_with(model, &own),
+            only.hidden_set_with(
+                model,
+                &crate::display::Own {
+                    hidden: HashSet::new(),
+                    ..own.clone()
+                },
+            ),
+        )
+    }
+
+    /// Every element `view` leaves out, whatever the reason.
+    pub fn left_out(model: &Model, view: &crate::View) -> HashSet<ElementId> {
+        Self::of_view(model, view).hidden_set_with(model, &crate::display::own(model, Some(view)))
+    }
+
+    /// What `view` leaves out with what the project's table of drawing
+    /// kinds leaves out of it added, unless the view shows it: what it
+    /// draws by and what its visibility settings show.
+    pub fn of_view<'a>(model: &Model, view: &'a crate::View) -> std::borrow::Cow<'a, ViewHidden> {
+        let h = &view.hidden;
+        let Some(kind) = crate::drawingkinds::DrawingKind::of(model, view) else {
+            return std::borrow::Cow::Borrowed(h);
+        };
+        let pack = crate::styles::active_pack(model);
+        let shown = |c| crate::drawingkinds::shown(&pack.drawings, kind, c);
+        let add: Vec<Category> = Category::ALL
+            .into_iter()
+            .filter(|c| !shown(*c) && !h.shown.contains(c) && !h.hides_category(*c))
+            .collect();
+        if add.is_empty() {
+            return std::borrow::Cow::Borrowed(h);
+        }
+        let mut out = h.clone();
+        // a wider category off in the table leaves its parts to their own
+        // lines there
+        for c in Category::ALL {
+            if c.parent().is_some_and(|p| add.contains(&p)) && !add.contains(&c) {
+                out.shown.push(c);
+            }
+        }
+        out.categories.extend(add);
+        std::borrow::Cow::Owned(out)
     }
 
     pub fn set_element(&mut self, id: ElementId, hidden: bool) {
@@ -219,14 +479,21 @@ impl ViewHidden {
     /// a hidden category or grid group, and what hangs on them (a hidden
     /// wall's doors and windows, the tags of hidden elements).
     pub fn hidden_set(&self, model: &Model) -> HashSet<ElementId> {
-        let mut out = HashSet::new();
-        if self.is_empty() {
+        self.hidden_set_with(model, &crate::display::Own::default())
+    }
+
+    /// [`ViewHidden::hidden_set`] with what the elements' own settings
+    /// show and hide.
+    pub fn hidden_set_with(&self, model: &Model, own: &crate::display::Own) -> HashSet<ElementId> {
+        let mut out = own.hidden.clone();
+        if self.is_empty() && out.is_empty() {
             return out;
         }
         let cutters = cutters(model);
         for e in model.iter() {
             let listed = self.elements.contains(&e.id);
-            let category = Category::of(e, &cutters).is_some_and(|c| self.categories.contains(&c));
+            let category = !own.shown.contains_key(&e.id)
+                && Category::of(e, &cutters).is_some_and(|c| self.hides_category(c));
             let group = match &e.kind {
                 ElementKind::Grid(g) => g.group.is_some_and(|g| self.grid_groups.contains(&g)),
                 _ => false,
@@ -239,8 +506,17 @@ impl ViewHidden {
         for e in model.iter() {
             let host_hidden = match &e.kind {
                 ElementKind::Opening(o) => out.contains(&o.host),
-                ElementKind::Tag(t) => out.contains(&t.host),
+                // a penetration's label on a pipe stays: the architect's
+                // plan shows the penetration, not the pipe
+                ElementKind::Tag(t) => out.contains(&t.host) && !t.labels_penetration(model),
                 ElementKind::Cut(c) => out.contains(&c.target),
+                // a railing or profile detached from its stair or wall is
+                // left out where that is, as before it was detached,
+                // unless shown by a rule of its own
+                ElementKind::Railing(_) | ElementKind::Part(_) => {
+                    !own.shown.contains_key(&e.id)
+                        && crate::detach::detached(e).is_some_and(|(_, from)| out.contains(&from))
+                }
                 _ => false,
             };
             if host_hidden {
@@ -249,6 +525,13 @@ impl ViewHidden {
         }
         out
     }
+}
+
+/// A gutter: its downpipes take their place from it, so it stays in the
+/// model a view without gutters is drawn from.
+fn is_gutter(e: &Element) -> bool {
+    matches!(&e.kind, ElementKind::Flashing(f)
+        if matches!(f.item, crate::flashing::FlashingItem::Gutter(_)))
 }
 
 /// A copy of `model` for drawing a view that leaves out `hidden`. Levels,
@@ -283,11 +566,26 @@ pub fn without(model: &Model, hidden: &HashSet<ElementId>) -> Model {
                     | ElementKind::Material(_)
                     // ceilings over a hidden room still take its outline
                     | ElementKind::Room(_)
-            ) && !keep_cutters.contains(&e.id)
+            ) && !is_gutter(e)
+                && !keep_cutters.contains(&e.id)
         })
         .map(|e| e.id)
         .collect();
-    m.retain(|e| match &e.kind {
+    // nothing that is in the model left out: the model itself, with its
+    // revision (and the 3D scene already built for it)
+    if removed.is_empty() {
+        return m;
+    }
+    // what was left out, in a fixed order: the same for the same copy
+    let key = {
+        use std::hash::{Hash, Hasher};
+        let mut ids: Vec<&ElementId> = removed.iter().collect();
+        ids.sort();
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        ids.hash(&mut h);
+        h.finish()
+    };
+    m.retain_derived(key, |e| match &e.kind {
         ElementKind::Cut(c) => !removed.contains(&c.target) && !removed.contains(&c.cutter),
         _ => !removed.contains(&e.id),
     });
@@ -344,6 +642,177 @@ mod tests {
         assert_eq!(copy.levels().count(), m.levels().count());
         h.set_element(wall.id, false);
         assert!(h.is_empty());
+    }
+
+    #[test]
+    fn a_storeys_plan_leaves_the_krov_out_till_switched_on() {
+        use crate::framing::{self, Framing, Role};
+        let mut m = crate::sample::sample_house();
+        let level = m.levels().next().unwrap().0.id;
+        let mut rafter = Element::new(
+            "Krokva",
+            ElementKind::Beam(crate::Beam::new(level, glam::DVec2::ZERO, glam::DVec2::X)),
+        );
+        framing::apply(&mut rafter, Framing::new(Role::Rafter));
+        let mut steel = Element::new(
+            "HEA",
+            ElementKind::Beam(crate::Beam::new(level, glam::DVec2::Y, glam::DVec2::ONE)),
+        );
+        framing::apply(&mut steel, Framing::new(Role::SteelBeam));
+        let plain = Element::new(
+            "Trám",
+            ElementKind::Beam(crate::Beam::new(level, glam::DVec2::NEG_Y, glam::DVec2::X)),
+        );
+        for e in [&rafter, &steel, &plain] {
+            m.insert(e.clone()).unwrap();
+        }
+        let cut = cutters(&m);
+        assert_eq!(Category::of(&rafter, &cut), Some(Category::RoofFraming));
+        assert_eq!(Category::of(&steel, &cut), Some(Category::Beams));
+        assert_eq!(Category::of(&plain, &cut), Some(Category::Beams));
+
+        // a storey's plan: the krov is off, the rest of the beams stay
+        let mut plan = crate::View::plan(level);
+        let set = ViewHidden::of_view(&m, &plan).hidden_set(&m);
+        assert!(set.contains(&rafter.id));
+        assert!(!set.contains(&steel.id) && !set.contains(&plain.id));
+        assert!(ViewHidden::of_view(&m, &plan).hides_category(Category::RoofFraming));
+        // and nothing of it is stored on the view
+        assert!(plan.hidden.is_default());
+
+        // switched on, it shows, and stays so in the file
+        plan.hidden.set_category(Category::RoofFraming, false);
+        assert!(!ViewHidden::of_view(&m, &plan).hides_category(Category::RoofFraming));
+        let back: crate::View =
+            serde_json::from_str(&serde_json::to_string(&plan).unwrap()).unwrap();
+        assert!(!ViewHidden::of_view(&m, &back)
+            .hidden_set(&m)
+            .contains(&rafter.id));
+        // and off again
+        plan.hidden.set_category(Category::RoofFraming, true);
+        assert!(ViewHidden::of_view(&m, &plan)
+            .hidden_set(&m)
+            .contains(&rafter.id));
+        // "show everything" shows it too
+        plan.hidden = ViewHidden::everything();
+        assert!(!ViewHidden::of_view(&m, &plan).hides_category(Category::RoofFraming));
+
+        // the krov drawing, a roof plan, a section and 3D show it
+        let mut krov = crate::View::plan(level);
+        krov.graphics.range.roof_framing = true;
+        let mut roof = crate::View::plan(level);
+        roof.graphics.range.from_above = true;
+        let mut section = crate::View::plan(level);
+        section.kind = ViewKind::Section {
+            start: glam::DVec2::ZERO,
+            end: glam::DVec2::X,
+            depth: 1.0,
+            cut: true,
+        };
+        let mut axo = crate::View::plan(level);
+        axo.kind = ViewKind::Axonometric {
+            azimuth: 30.0,
+            altitude: 30.0,
+        };
+        for v in [&krov, &roof, &section, &axo] {
+            assert!(!ViewHidden::of_view(&m, v)
+                .hidden_set(&m)
+                .contains(&rafter.id));
+        }
+    }
+
+    fn gutter(level: ElementId) -> Element {
+        let path = vec![glam::DVec2::ZERO, glam::DVec2::X];
+        Element::new(
+            "Žľab",
+            ElementKind::Flashing(crate::flashing::Flashing::gutter(level, None, path)),
+        )
+    }
+
+    #[test]
+    fn the_view_wins_over_its_template_and_that_over_the_table() {
+        use crate::drawingkinds::{self, DrawingKind};
+        let mut m = sample_house();
+        let level = m.levels().next().unwrap().0.id;
+        let mut site = crate::View::plan(level);
+        site.graphics.range.from_above = true;
+        site.graphics.range.footprint = true;
+        assert_eq!(DrawingKind::of(&m, &site), Some(DrawingKind::Site));
+        let off = |m: &Model, v: &crate::View| {
+            ViewHidden::of_view(m, v).hides_category(Category::Gutters)
+        };
+        // as it comes, then switched on in the project's table
+        assert!(off(&m, &site));
+        let mut pack = crate::styles::StylePack::standard();
+        drawingkinds::set(
+            &mut pack.drawings,
+            DrawingKind::Site,
+            Category::Gutters,
+            true,
+        );
+        m.insert(Element::new(
+            "Balík",
+            ElementKind::StylePack(Box::new(pack)),
+        ))
+        .unwrap();
+        assert!(!off(&m, &site));
+        // the other drawings keep their own line
+        assert!(off(&m, &crate::View::plan(level)));
+        // its template says no, and the view yes again
+        let id = m
+            .iter()
+            .find(|e| matches!(e.kind, ElementKind::StylePack(_)))
+            .unwrap()
+            .id;
+        let mut e = m.remove(id).unwrap();
+        if let ElementKind::StylePack(p) = &mut e.kind {
+            let mut t = crate::styles::ViewTemplate::new("Bez žľabov");
+            t.hidden.push(Category::Gutters);
+            p.templates.push(t);
+        }
+        m.insert(e).unwrap();
+        site.look.template = Some("Bez žľabov".into());
+        assert!(off(&m, &crate::styles::resolved(&m, &site)));
+        site.hidden.show_category(Category::Gutters);
+        assert!(!off(&m, &crate::styles::resolved(&m, &site)));
+        // the view says no
+        site.hidden.set_category(Category::Gutters, true);
+        assert!(off(&m, &site));
+        // and shows in a floor plan what the table leaves out
+        let mut plan = crate::View::plan(level);
+        plan.hidden.show_category(Category::Gutters);
+        assert!(!off(&m, &plan));
+    }
+
+    #[test]
+    fn a_wider_category_hidden_in_an_older_file_hides_its_parts() {
+        let h: ViewHidden = serde_json::from_str(r#"{"categories":["Roofs","Site"]}"#).unwrap();
+        for c in Category::ALL {
+            let wide = c.is_in(Category::Roofs) || c.is_in(Category::Site);
+            assert_eq!(h.hides_category(c), wide, "{c:?}");
+        }
+        // one of them back on its own
+        let mut h = h;
+        h.show_category(Category::Gutters);
+        assert!(!h.hides_category(Category::Gutters));
+        assert!(h.hides_category(Category::Downpipes) && h.hides_category(Category::Roofs));
+    }
+
+    #[test]
+    fn what_a_drawing_leaves_out_as_it_comes_stays_in_the_model_it_is_drawn_from() {
+        let mut m = sample_house();
+        let level = m.levels().next().unwrap().0.id;
+        let g = gutter(level);
+        m.insert(g.clone()).unwrap();
+        let mut plan = crate::View::plan(level);
+        let (gone, undrawn) = ViewHidden::split(&m, &plan);
+        assert!(!gone.contains(&g.id) && undrawn.contains(&g.id));
+        // hidden by hand, it is gone
+        plan.hidden.set_category(Category::Gutters, true);
+        let (gone, undrawn) = ViewHidden::split(&m, &plan);
+        assert!(gone.contains(&g.id) && !undrawn.contains(&g.id));
+        // though a downpipe still finds it
+        assert!(without(&m, &gone).get(g.id).is_some());
     }
 
     #[test]

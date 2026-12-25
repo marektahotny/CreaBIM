@@ -196,6 +196,46 @@ fn a_small_file_builds() {
 }
 
 #[test]
+fn a_shaped_head_is_read_and_written() {
+    let text = SMALL.replace(
+        "\"height\": 2.1",
+        "\"height\": 2.1, \"head\": { \"shape\": \"slanted\", \"rise\": 0.3, \"flip\": true }",
+    );
+    let m = build(&text);
+    let head = |m: &Model| {
+        m.iter().find_map(|e| match &e.kind {
+            ElementKind::Opening(o) => o.head,
+            _ => None,
+        })
+    };
+    let h = head(&m).expect("a head");
+    assert_eq!(h.kind, creabim_core::headshape::HeadKind::Slanted);
+    assert_eq!((h.rise, h.flip), (Some(0.3), true));
+    let again = build(&creabim_spec::to_text(&creabim_spec::export(&m).spec));
+    assert_eq!(head(&again), Some(h));
+}
+
+#[test]
+fn a_garage_door_is_read_and_written() {
+    let text = SMALL.replace(
+        "\"height\": 2.1",
+        "\"height\": 2.1, \"garage\": { \"kind\": \"sectional\", \"finish\": \"grooved\", \"sections\": 5, \"track\": \"high_lift\", \"lift\": 0.8, \"wicket\": 0.9, \"wicket_side\": \"right\", \"headroom\": 1.2 }",
+    );
+    let m = build(&text);
+    let garage = |m: &Model| {
+        m.iter().find_map(|e| match &e.kind {
+            ElementKind::Opening(o) => o.garage,
+            _ => None,
+        })
+    };
+    let g = garage(&m).expect("a garage door");
+    assert_eq!(g.kind, creabim_core::garage::GarageKind::Sectional);
+    assert_eq!((g.sections, g.headroom), (Some(5), Some(1.2)));
+    let again = build(&creabim_spec::to_text(&creabim_spec::export(&m).spec));
+    assert_eq!(garage(&again), Some(g));
+}
+
+#[test]
 fn unknown_fields_are_errors_with_their_path_and_a_suggestion() {
     let p = problems(&SMALL.replace("\"thickness\"", "\"thikness\""));
     assert!(

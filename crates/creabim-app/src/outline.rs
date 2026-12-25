@@ -4,12 +4,45 @@
 //! doors, windows, tags and dimensions where they still fit); a wall
 //! redrawn as a chain becomes the first segment plus new walls like it.
 
+use crate::drawways::{self, Side, Way};
 use creabim_core::{
-    bulge_through, Curve, Document, Element, ElementId, ElementKind, Model, ModelError, Slab,
-    Transaction,
+    Curve, Document, Element, ElementId, ElementKind, Model, ModelError, Slab, Transaction,
 };
 use eframe::egui::{self, Pos2, Stroke};
 use glam::{DVec2, DVec3};
+
+/// An edge zone's line, drawn and waiting for its width and spacing.
+#[derive(Clone, Debug)]
+pub struct EdgeLine {
+    pub level: ElementId,
+    pub points: Vec<DVec2>,
+    pub closed: bool,
+    /// A manifold's main route rather than an edge zone.
+    pub route: bool,
+    /// An extract's main duct route (George 2026-12-05).
+    pub air: bool,
+}
+
+thread_local! {
+    static EDGE: std::cell::RefCell<Option<EdgeLine>> = const { std::cell::RefCell::new(None) };
+}
+
+fn stash_edge(level: ElementId, points: Vec<DVec2>, closed: bool, route: bool, air: bool) {
+    EDGE.with(|e| {
+        *e.borrow_mut() = Some(EdgeLine {
+            level,
+            points,
+            closed,
+            route,
+            air,
+        })
+    });
+}
+
+/// The edge zone line drawn last, taken once.
+pub fn take_edge() -> Option<EdgeLine> {
+    EDGE.with(|e| e.borrow_mut().take())
+}
 
 /// Thickness of a newly drawn slab.
 pub const NEW_SLAB_THICKNESS: f64 = 0.25;
@@ -21,8 +54,11 @@ pub struct Outline {
     pub points: Vec<DVec2>,
     /// How each segment drawn so far bends, as a bulge (0 is straight).
     pub bulges: Vec<f64>,
-    /// An arc's end, clicked and waiting for a point it passes through.
+    /// An arc's end, clicked and waiting for a point it passes through;
+    /// or the centre of an arc drawn about one, waiting for its end.
     pub arc_end: Option<DVec2>,
+    /// How far an arc about a centre (`arc_end`) has been turned, radians.
+    turn: f64,
     /// Height the outline is drawn at, for the 3D view.
     pub z: f64,
     /// The level it is drawn on.
@@ -40,6 +76,8 @@ pub struct Outline {
     pub of_type: Option<ElementId>,
     /// Make an extrusion, a void or a site element instead of a slab.
     pub make: Option<crate::partstool::Make>,
+    /// The heights and build-ups set in the bar when it was started.
+    pub place: crate::placement::Placement,
 }
 
 /// What a pane does after passing a frame's input to [`Outline::input`].
@@ -66,6 +104,7 @@ impl Outline {
             points: vec![],
             bulges: vec![],
             arc_end: None,
+            turn: 0.0,
             z,
             level,
             wall,
@@ -75,6 +114,7 @@ impl Outline {
             hole_in: None,
             of_type: None,
             make: None,
+            place: Default::default(),
         })
     }
 
@@ -91,6 +131,7 @@ impl Outline {
             points: vec![],
             bulges: vec![],
             arc_end: None,
+            turn: 0.0,
             z,
             level,
             wall: false,
@@ -100,6 +141,7 @@ impl Outline {
             hole_in: Some(id),
             of_type: None,
             make: None,
+            place: Default::default(),
         })
     }
 
@@ -110,6 +152,7 @@ impl Outline {
             points: vec![first],
             bulges: vec![],
             arc_end: None,
+            turn: 0.0,
             z: model.level(level).map_or(0.0, |l| l.elevation),
             level,
             wall: false,
@@ -119,6 +162,7 @@ impl Outline {
             hole_in: None,
             of_type: None,
             make: None,
+            place: Default::default(),
         }
     }
 
@@ -126,7 +170,53 @@ impl Outline {
         self.wall
     }
 
-    pub fn hint(&self) -> String {
+    /// An underfloor heating edge zone: an open line along the heated
+    /// field's edge (George 2026-11-28), its width asked once drawn.
+    fn edge_line(&self) -> bool {
+        self.space
+            == Some(crate::roomtool::Space::UfhZone(
+                crate::roomtool::UfhZone::Edge,
+            ))
+            || self.main_route()
+            || self.air_route()
+    }
+
+    /// An extract's main duct route: an open line too.
+    fn air_route(&self) -> bool {
+        self.space
+            == Some(crate::roomtool::Space::UfhZone(
+                crate::roomtool::UfhZone::AirRoute,
+            ))
+    }
+
+    /// A manifold's main route of the underfloor heating's pipes.
+    fn main_route(&self) -> bool {
+        self.space
+            == Some(crate::roomtool::Space::UfhZone(
+                crate::roomtool::UfhZone::Route,
+            ))
+    }
+
+    /// What to click next, its next side drawn `way`.
+    pub fn hint(&self, way: Way) -> String {
+        if self.air_route() {
+            return format!(
+                "Main duct route ({} points): click from the farthest room along where the collecting duct goes; the last point is where it goes out through the roof. Enter, right-click or a double-click finishes it. Backspace takes back a point, Esc cancels.",
+                self.points.len()
+            );
+        }
+        if self.main_route() {
+            return format!(
+                "Main route ({} points): click from the manifold along the corridor where the connecting pipes go. Enter, right-click or a double-click finishes it. Backspace takes back a point, Esc cancels.",
+                self.points.len()
+            );
+        }
+        if self.edge_line() {
+            return format!(
+                "Edge zone ({} points): click along the edge of the heated field, a line or a polyline. Enter, right-click or a double-click finishes it, then its width is asked. Backspace takes back a point, Esc cancels.",
+                self.points.len()
+            );
+        }
         if self.wall {
             return "Redrawing the wall: click each corner of its new path. Enter or right-click finishes, clicking the first corner closes the loop, Esc cancels.".into();
         }
@@ -140,12 +230,15 @@ impl Outline {
             "Drawing a room"
         } else if self.space == Some(crate::roomtool::Space::Ceiling) {
             "Drawing a ceiling"
+        } else if matches!(self.space, Some(crate::roomtool::Space::UfhZone(_))) {
+            "Drawing an underfloor heating zone"
         } else if self.roof.is_some() {
             "Drawing a roof"
         } else {
             "Drawing a slab"
         };
         let next = match (self.arc_end, self.points.len()) {
+            (Some(_), _) if way == Way::ArcCentre => "click the arc's end",
             (Some(_), _) => "click a point the arc passes through",
             (None, 0) => "click its first corner",
             (None, 1 | 2) => "click the next corner",
@@ -164,60 +257,83 @@ impl Outline {
         )
     }
 
+    /// How its next side is drawn: a wall redrawn has straight ones only.
+    pub fn side_now(&self, way: Way) -> Way {
+        if self.wall || self.edge_line() {
+            Way::Line
+        } else {
+            way
+        }
+    }
+
+    /// The way the last side left its end.
+    fn dir(&self) -> Option<DVec2> {
+        let n = self.points.len();
+        (n >= 2).then(|| {
+            let k = self.bulges.get(n - 2).copied().unwrap_or(0.0);
+            creabim_core::drawpath::end_direction(self.points[n - 2], self.points[n - 1], k)
+        })
+    }
+
+    /// Follow the pointer round an arc's centre.
+    pub fn track(&mut self, way: Way, p: DVec2) {
+        if let (Way::ArcCentre, Some(c), Some(a)) =
+            (self.side_now(way), self.arc_end, self.points.last())
+        {
+            self.turn = crate::drawways::turned(self.turn, c, *a, p);
+        }
+    }
+
     /// Whether clicking the first corner now would close the outline.
     fn can_close(&self, arc: bool) -> bool {
         let n = self.points.len();
         n >= 3 || (arc && n == 2 && self.arc_end.is_none())
     }
 
-    /// Add a corner, or with `arc` an arc's end and then a point it passes
-    /// through. `near_first` says the pointer is on the first corner, which
-    /// closes the outline. Returns true when it closed.
-    pub fn click(&mut self, p: DVec2, near_first: bool, arc: bool) -> bool {
-        let arc = arc && !self.wall;
-        if let Some(end) = self.arc_end {
-            let Some(&last) = self.points.last() else {
+    /// Add a corner, or a click of a side drawn another `way`: an arc's end
+    /// and then a point it passes through, its centre and then its end...
+    /// `near_first` says the pointer is on the first corner, which closes
+    /// the outline. Returns true when it closed.
+    pub fn click(&mut self, p: DVec2, near_first: bool, way: Way) -> bool {
+        let way = self.side_now(way);
+        let arc = way != Way::Line;
+        let Some(&last) = self.points.last() else {
+            self.points.push(p);
+            return false;
+        };
+        let first = self.points[0];
+        // a point within 2 mm of another is not added; on the first corner
+        // it closes (A5-3)
+        let on_first = near_first || first.distance(p) < 0.002;
+        // the third click of an arc, or an arc's centre, may lie anywhere
+        let placing = !(way == Way::Arc && self.arc_end.is_some()
+            || way == Way::ArcCentre && self.arc_end.is_none());
+        if placing && !on_first && self.points.iter().any(|q| q.distance(p) < 0.002) {
+            return false;
+        }
+        let n = self.points.len();
+        if placing && on_first && !(n >= 3 || arc && n == 2) {
+            return false;
+        }
+        let p = if placing && on_first { first } else { p };
+        match drawways::side(way, last, self.dir(), self.arc_end, self.turn, p) {
+            Side::Held(q) => {
+                self.arc_end = Some(q);
+                self.turn = 0.0;
+                false
+            }
+            Side::Done(end, k) => {
                 self.arc_end = None;
-                return false;
-            };
-            let bulge = bulge_through(last, end, p);
-            if bulge.abs() > 50.0 {
-                return false; // too near an end to say which way it runs
+                self.turn = 0.0;
+                self.bulges.push(k);
+                if end.distance(first) < 0.002 {
+                    return true;
+                }
+                self.points.push(end);
+                false
             }
-            self.arc_end = None;
-            self.bulges
-                .push(if bulge.abs() < 1e-6 { 0.0 } else { bulge });
-            if end.distance(self.points[0]) < 1e-9 {
-                return true;
-            }
-            self.points.push(end);
-            return false;
+            Side::Nothing => false,
         }
-        if near_first && self.can_close(arc) {
-            if arc {
-                self.arc_end = Some(self.points[0]);
-                return false;
-            }
-            self.bulges.push(0.0);
-            return true;
-        }
-        if self.points.iter().any(|q| q.distance(p) < 0.002) {
-            // on the first corner: close; on another: nothing (A5-3)
-            if self.points[0].distance(p) < 0.002 && self.can_close(false) {
-                self.bulges.push(0.0);
-                return true;
-            }
-            return false;
-        }
-        if arc && !self.points.is_empty() {
-            self.arc_end = Some(p);
-            return false;
-        }
-        if !self.points.is_empty() {
-            self.bulges.push(0.0);
-        }
-        self.points.push(p);
-        false
     }
 
     /// Take back the last click. Returns false when nothing is left.
@@ -241,15 +357,33 @@ impl Outline {
         escape: bool,
         right_click: bool,
         click: Option<(DVec2, bool)>,
-        arc: bool,
+        arc: Way,
         double: bool,
         backspace: bool,
     ) -> Next {
         if backspace && !self.wall {
             if self.back_off() {
-                return Next::Drawing(self.hint());
+                return Next::Drawing(self.hint(arc));
             }
             return Next::Cancel("Outline cancelled.");
+        }
+        if self.edge_line() {
+            if escape {
+                return Next::Cancel("Edge zone cancelled.");
+            }
+            if (enter || right_click || double) && self.points.len() >= 2 {
+                if double {
+                    if let Some((p, _)) = click {
+                        if self.points.last().is_some_and(|q| q.distance(p) > 0.002) {
+                            self.points.push(p);
+                        }
+                    }
+                }
+                return Next::Finish(false);
+            }
+            if right_click {
+                return Next::Cancel("Edge zone cancelled.");
+            }
         }
         if double && !self.wall && self.points.len() >= 3 {
             return Next::Finish(true);
@@ -264,7 +398,7 @@ impl Outline {
         } else {
             if escape || right_click {
                 if self.back_off() {
-                    return Next::Drawing(self.hint());
+                    return Next::Drawing(self.hint(arc));
                 }
                 return Next::Cancel(if self.target.is_some() {
                     "Redraw cancelled."
@@ -287,7 +421,7 @@ impl Outline {
                 return Next::Finish(true);
             }
         }
-        Next::Drawing(self.hint())
+        Next::Drawing(self.hint(arc))
     }
 
     /// Commit the shape. Returns a message and the new slab, if one was made.
@@ -297,6 +431,28 @@ impl Outline {
         closed: bool,
     ) -> Result<(String, Option<ElementId>), ModelError> {
         let model = doc.model();
+        // an edge zone's line: its width asked in a dialog
+        if self.edge_line() {
+            if self.points.len() < 2 {
+                return Ok((
+                    "An edge zone needs a line of two points at least.".into(),
+                    None,
+                ));
+            }
+            let route = self.main_route();
+            let air = self.air_route();
+            stash_edge(self.level, self.points, closed, route, air);
+            if air {
+                return Ok(("Main duct route drawn.".into(), None));
+            }
+            if route {
+                return Ok(("Main route drawn.".into(), None));
+            }
+            return Ok((
+                "Edge zone drawn: set its width and spacing in the dialog.".into(),
+                None,
+            ));
+        }
         if !self.wall {
             let mut bulges = self.bulges;
             bulges.resize(self.points.len(), 0.0);
@@ -305,6 +461,9 @@ impl Outline {
                 return Ok(("A slab needs at least three corners.".into(), None));
             }
             let mut slab = Slab::new(self.level, self.points, NEW_SLAB_THICKNESS);
+            if self.target.is_none() && self.hole_in.is_none() && !self.shaft {
+                self.place.outline(self.roof.is_some(), &mut slab);
+            }
             if arcs {
                 slab.bulges = bulges;
             }
@@ -317,7 +476,14 @@ impl Outline {
             }
             if let Some(space) = self.space {
                 let mut sel = crate::selection::Selection::default();
-                let msg = crate::roomtool::drawn(doc, space, self.level, slab.outline(), &mut sel)?;
+                let msg = crate::roomtool::drawn(
+                    doc,
+                    space,
+                    self.level,
+                    slab.outline(),
+                    &self.place,
+                    &mut sel,
+                )?;
                 return Ok((msg, sel.active));
             }
             if self.shaft {
@@ -411,9 +577,10 @@ impl Outline {
         Ok(("Wall redrawn. Ctrl+Z to undo.".into(), None))
     }
 
-    /// The outline so far and the line or arc to the pointer.
+    /// The outline so far and the side drawn `way` to the pointer.
     pub fn draw(
         &self,
+        way: Way,
         painter: &egui::Painter,
         project: &dyn Fn(DVec3) -> Option<Pos2>,
         hover: Option<DVec2>,
@@ -437,24 +604,26 @@ impl Outline {
         }
         let last = self.points.last().copied();
         let mut text = None;
+        let mut tail = None;
         if let (Some(h), Some(last)) = (hover, last) {
-            match self.arc_end {
-                Some(end) => {
-                    let c = Curve::arc(last, end, bulge_through(last, end, h).clamp(-50.0, 50.0));
-                    line(&c.points(), stroke);
-                    text = Some(match c {
-                        Curve::Arc { radius, .. } => format!("R {}", crate::units::len(radius)),
-                        Curve::Line(..) => crate::units::len(last.distance(end)),
-                    });
-                }
-                None => {
-                    line(&[last, h], stroke);
-                    text = Some(crate::units::len(h.distance(last)));
-                }
+            let way = self.side_now(way);
+            let g = drawways::side_ghost(way, last, self.dir(), self.arc_end, self.turn, h);
+            for path in &g.paths {
+                line(&path.line(), stroke);
             }
+            if let Some((a, b)) = g.thin.and_then(|(a, b)| Some((at(a)?, at(b)?))) {
+                painter.extend(egui::Shape::dashed_line(
+                    &[a, b],
+                    Stroke::new(1.0, accent.gamma_multiply(0.6)),
+                    6.0,
+                    4.0,
+                ));
+            }
+            text = (!g.text.is_empty()).then_some(g.text);
+            tail = g.paths.last().and_then(|p| p.points.last().copied());
         }
         // a slab closes back to its first corner
-        let tail = self.arc_end.or(hover).or(last);
+        let tail = tail.or(last);
         if let (false, Some(tail), Some(&first)) = (self.wall, tail, self.points.first()) {
             if n >= 2 {
                 if let (Some(a), Some(b)) = (at(tail), at(first)) {
@@ -488,7 +657,7 @@ impl Outline {
                 painter.text(
                     first + egui::vec2(14.0, -14.0),
                     egui::Align2::LEFT_BOTTOM,
-                    "Close",
+                    crate::i18n::tr("outline\u{4}Close"),
                     egui::FontId::proportional(13.0),
                     accent,
                 );
@@ -575,7 +744,7 @@ mod tests {
         let slab = doc.model().iter().find(|e| e.name == "GF Slab").unwrap().id;
         let mut o = Outline::hole(doc.model(), slab).unwrap();
         for p in [(2.0, 2.0), (3.0, 2.0), (3.0, 3.0), (2.0, 3.0)] {
-            o.click(DVec2::new(p.0, p.1), false, false);
+            o.click(DVec2::new(p.0, p.1), false, Way::Line);
         }
         o.finish(&mut doc, true).unwrap();
         let ElementKind::Slab(s) = &doc.model().get(slab).unwrap().kind else {
@@ -586,7 +755,7 @@ mod tests {
         // one outside the slab is refused
         let mut o = Outline::hole(doc.model(), slab).unwrap();
         for p in [(20.0, 2.0), (21.0, 2.0), (21.0, 3.0)] {
-            o.click(DVec2::new(p.0, p.1), false, false);
+            o.click(DVec2::new(p.0, p.1), false, Way::Line);
         }
         let (msg, _) = o.finish(&mut doc, true).unwrap();
         assert!(msg.contains("inside"));
@@ -619,9 +788,9 @@ mod tests {
         let l = level(doc.model());
         let mut o = Outline::new_slab(doc.model(), l, DVec2::ZERO);
         for p in [(4.0, 0.0), (4.0, 3.0), (2.0, 5.0), (0.0, 3.0)] {
-            assert!(!o.click(DVec2::new(p.0, p.1), false, false));
+            assert!(!o.click(DVec2::new(p.0, p.1), false, Way::Line));
         }
-        assert!(o.click(DVec2::ZERO, true, false));
+        assert!(o.click(DVec2::ZERO, true, Way::Line));
         let (_, id) = o.finish(&mut doc, true).unwrap();
         let Some(ElementKind::Slab(s)) = doc.model().get(id.unwrap()).map(|e| &e.kind) else {
             panic!("expected a slab");
@@ -636,14 +805,14 @@ mod tests {
         let l = level(doc.model());
         // a D: a straight side, then a half circle back to the start
         let mut o = Outline::new_slab(doc.model(), l, DVec2::new(0.0, 2.0));
-        o.click(DVec2::new(0.0, -2.0), false, false);
-        assert!(!o.click(DVec2::new(0.0, 2.0), true, true));
+        o.click(DVec2::new(0.0, -2.0), false, Way::Line);
+        assert!(!o.click(DVec2::new(0.0, 2.0), true, Way::Arc));
         assert!(o.arc_end.is_some());
         // take the arc's end back, then click it again
         assert!(o.back_off());
         assert!(o.arc_end.is_none() && o.points.len() == 2);
-        o.click(DVec2::new(0.0, 2.0), true, true);
-        assert!(o.click(DVec2::new(2.0, 0.0), false, true));
+        o.click(DVec2::new(0.0, 2.0), true, Way::Arc);
+        assert!(o.click(DVec2::new(2.0, 0.0), false, Way::Arc));
         let (_, id) = o.finish(&mut doc, true).unwrap();
         let Some(ElementKind::Slab(s)) = doc.model().get(id.unwrap()).map(|e| &e.kind) else {
             panic!("expected a slab");
@@ -656,7 +825,7 @@ mod tests {
     fn taking_back_every_point_leaves_nothing() {
         let m = sample_house();
         let mut o = Outline::new_slab(&m, level(&m), DVec2::ZERO);
-        o.click(DVec2::new(1.0, 0.0), false, false);
+        o.click(DVec2::new(1.0, 0.0), false, Way::Line);
         assert!(o.back_off());
         assert!(o.bulges.is_empty());
         assert!(!o.back_off());
@@ -674,7 +843,15 @@ mod close_tests {
         let mut o = Outline::new_slab(&m, ElementId::new(), DVec2::ZERO);
         for p in [DVec2::new(4.0, 0.0), DVec2::new(4.0, 3.0)] {
             assert!(matches!(
-                o.input_more(false, false, false, Some((p, false)), false, false, false),
+                o.input_more(
+                    false,
+                    false,
+                    false,
+                    Some((p, false)),
+                    Way::Line,
+                    false,
+                    false
+                ),
                 Next::Drawing(_)
             ));
         }
@@ -684,26 +861,26 @@ mod close_tests {
             false,
             false,
             Some((DVec2::new(4.001, 3.0), false)),
-            false,
+            Way::Line,
             false,
             false,
         );
         assert_eq!(o.points.len(), 3);
         // Backspace takes one back, then it goes on
-        o.input_more(false, false, false, None, false, false, true);
+        o.input_more(false, false, false, None, Way::Line, false, true);
         assert_eq!(o.points.len(), 2);
         o.input_more(
             false,
             false,
             false,
             Some((DVec2::new(4.0, 3.0), false)),
-            false,
+            Way::Line,
             false,
             false,
         );
         // C (as Enter) closes
         assert!(matches!(
-            o.input_more(true, false, false, None, false, false, false),
+            o.input_more(true, false, false, None, Way::Line, false, false),
             Next::Finish(true)
         ));
         // so does clicking within 2 mm of the first point, and a double-click
@@ -714,14 +891,14 @@ mod close_tests {
                 false,
                 false,
                 Some((DVec2::new(0.001, 0.0), false)),
-                false,
+                Way::Line,
                 false,
                 false
             ),
             Next::Finish(true)
         ));
         assert!(matches!(
-            o.input_more(false, false, false, None, false, true, false),
+            o.input_more(false, false, false, None, Way::Line, true, false),
             Next::Finish(true)
         ));
     }

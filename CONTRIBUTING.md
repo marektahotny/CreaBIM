@@ -61,6 +61,8 @@ cargo clippy --workspace --lib --bins --tests -- -D warnings
 cargo test --workspace --lib --bins --tests
 ```
 
+To see what a change does to a project's drawings, schedules, calculations and IFC, note them with the program before and after it and compare: `creabim record project.creabim before.json`, the same with the new build into `after.json`, then `creabim compare before.json after.json`. It names each drawing that changed and the elements that did. CI does this for the sample projects on every pull request and lists the result in the run's summary.
+
 In the pull request, say what you checked: the tests you ran and what you tried in the app. Add a screenshot for anything visible.
 
 **No new paid services.** CreaBIM runs offline and costs nothing to use, so a dependency must be free, open source and work without a network.

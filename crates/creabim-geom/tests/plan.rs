@@ -28,14 +28,24 @@ fn door_splits_wall_into_two_cut_pieces_with_a_swing() {
             top: Default::default(),
             disallow_join: [false; 2],
             attach_top: vec![],
+            attach_base: vec![],
             curtain: None,
             layer_ends: vec![],
             bulge: 0.0,
+            bearing: None,
+            fire_partial: false,
+            fire_partial_off: false,
+            no_fire_barriers: false,
+            shape: None,
+            plinth_steps: Vec::new(),
         }),
     );
     let d = Element::new(
         "D",
         ElementKind::Opening(Opening {
+            niche_depth: None,
+            head: None,
+            garage: None,
             host: w.id,
             kind: OpeningKind::Door,
             offset: 2.0,
@@ -46,6 +56,17 @@ fn door_splits_wall_into_two_cut_pieces_with_a_swing() {
             frame: Default::default(),
             flip_hand: false,
             flip_facing: false,
+            no_outer_sill: false,
+            no_inner_sill: false,
+            threshold: false,
+            threshold_material: None,
+            penetration: None,
+            setback: None,
+            reveal: None,
+            division: None,
+            door: None,
+            texts: None,
+            performance: None,
         }),
     );
     let lid = l.id;
@@ -126,9 +147,16 @@ fn a_box_subtracted_from_a_wall_leaves_a_gap_in_the_plan() {
             top: Default::default(),
             disallow_join: [false; 2],
             attach_top: vec![],
+            attach_base: vec![],
             curtain: None,
             layer_ends: vec![],
             bulge: 0.0,
+            bearing: None,
+            fire_partial: false,
+            fire_partial_off: false,
+            no_fire_barriers: false,
+            shape: None,
+            plinth_steps: Vec::new(),
         }),
     );
     // a 1 m box through the wall, 0.5 to 2.5 m up
@@ -333,4 +361,117 @@ fn crossing_walls_fill_the_cross_once() {
         "{} vs {expected}",
         filled(doc.model())
     );
+}
+
+fn niche(host: ElementId, sill: f64, height: f64) -> Opening {
+    Opening {
+        niche_depth: Some(0.15),
+        head: None,
+        garage: None,
+        host,
+        kind: OpeningKind::Niche,
+        offset: 1.0,
+        sill,
+        width: 1.0,
+        height,
+        material: None,
+        frame: Default::default(),
+        flip_hand: false,
+        flip_facing: false,
+        no_outer_sill: false,
+        no_inner_sill: false,
+        threshold: false,
+        threshold_material: None,
+        penetration: None,
+        setback: None,
+        reveal: None,
+        division: None,
+        door: None,
+        texts: None,
+        performance: None,
+    }
+}
+
+/// George 2026-12-14: a niche could not be picked in the plan, the wall
+/// round it drew all its lines. Its recess is now a pick area of its own,
+/// cut or seen below or above the plane.
+#[test]
+fn a_niche_has_its_recess_to_be_picked_by() {
+    let mut doc = Document::new();
+    let l = Element::new(
+        "L0",
+        ElementKind::Level(Level {
+            elevation: 0.0,
+            height: 3.0,
+        }),
+    );
+    let w = Element::new(
+        "W",
+        ElementKind::Wall(Wall::new(l.id, DVec2::ZERO, DVec2::new(5.0, 0.0), 0.5, 3.0)),
+    );
+    let cut = Element::new("N1", ElementKind::Opening(niche(w.id, 0.0, 2.0)));
+    let low = Element::new(
+        "N2",
+        ElementKind::Opening({
+            let mut n = niche(w.id, 0.0, 0.8);
+            n.offset = 3.0;
+            n
+        }),
+    );
+    let (lid, cid, lowid) = (l.id, cut.id, low.id);
+    doc.commit(
+        Transaction::new("t")
+            .insert(l)
+            .insert(w)
+            .insert(cut)
+            .insert(low),
+    )
+    .unwrap();
+    let plan = plan_view(doc.model(), lid, 1.2);
+    // the recess on the wall's interior (left) face, 150 mm deep
+    for (id, x) in [(cid, 1.5), (lowid, 3.5)] {
+        let p = DVec2::new(x, 0.25 - 0.075);
+        assert!(
+            plan.items.iter().any(|i| matches!(i,
+            PlanItem::Room { id: r, points, rgb: None } if *r == id && {
+                let lo = points.iter().fold(DVec2::MAX, |m, q| m.min(*q));
+                let hi = points.iter().fold(DVec2::MIN, |m, q| m.max(*q));
+                p.cmpge(lo).all() && p.cmple(hi).all()
+            })),
+            "no pick area for niche at {x}"
+        );
+    }
+    // the cut one down to the floor: the wall over it, a dash and two dots
+    // along the face across its mouth
+    let over: Vec<_> = plan
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            PlanItem::Line { id, pen, a, b } if *id == cid => Some((*pen, *a, *b)),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        over.iter()
+            .any(|(pen, a, b)| *pen == creabim_geom::plan::Pen::Overhead
+                && (a.y - 0.25).abs() < 1e-9
+                && (b.y - 0.25).abs() < 1e-9
+                && (a.x - b.x).abs() > 0.99),
+        "{over:?}"
+    );
+    // one over a sill: the face seen below the cut, a thin line
+    let mut m = doc.model().clone();
+    let before = m.get(cid).unwrap().clone();
+    let mut after = before.clone();
+    if let ElementKind::Opening(o) = &mut after.kind {
+        o.sill = 0.3;
+    }
+    Transaction::new("sill")
+        .replace(before, after)
+        .apply(&mut m)
+        .unwrap();
+    let plan = plan_view(&m, lid, 1.2);
+    assert!(plan.items.iter().any(|i| matches!(i,
+        PlanItem::Line { id, pen: creabim_geom::plan::Pen::Projection, a, .. }
+            if *id == cid && (a.y - 0.25).abs() < 1e-9)));
 }

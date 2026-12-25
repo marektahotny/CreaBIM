@@ -263,6 +263,16 @@ The pattern on a material's cut faces.
 - `"brick"`
 - `"concrete"`
 - `"timber"`
+- `"masonry-outer"`
+- `"masonry-inner"`
+- `"reinforced"`
+- `"ground"`
+- `"earth-fill"`
+- `"gravel"`
+- `"insulation"`
+- `"membrane"`
+- `"form-block"`
+- `"xps"`
 
 ### RatePer
 
@@ -299,6 +309,7 @@ What an assembly is for.
 - `"wall"`
 - `"floor"`
 - `"roof"`
+- `"ceiling"`
 
 ### LayerFunction
 
@@ -490,6 +501,99 @@ What an opening is.
 - `"door"`
 - `"window"`
 - `"hole"`
+- `"niche"`: A recess into one face of the wall (`depth` deep), the interior's unless `flip_facing`.
+
+### Door
+
+A door as joinery: its leaf's nominal size, its frame, its fire rating.
+
+| Field | Type | | Description |
+|---|---|---|---|
+| `leaf_width` | number | default `0.8` | The leaf's nominal width, without the frame. |
+| `leaf_height` | number | default `1.97` | The leaf's nominal height. |
+| `frame` | string | required | "steel", "aluminium", "timber" or "lining" (a timber lining with architraves). |
+| `leaf` | string |  | What the leaf is made of: "timber", "steel" or "aluminium". |
+| `fire_rating` | string |  | A fire door's rating, as "EW 30/D3". |
+| `self_closing` | boolean | default `true` | A fire door with a closer. |
+| `smoke_tight` | boolean | default `false` | A smoke tight fire door. |
+
+### GarageKind
+
+How a garage door opens.
+
+- `"sectional"`: Level panels running up and back under the ceiling.
+- `"roller"`: A curtain of slats rolling up into a box over the head.
+- `"up_and_over"`: One panel tilting up.
+- `"side_left"`: Upright panels running along the side wall on the left, seen from inside.
+- `"side_right"`: The same on the right.
+
+### GarageFinish
+
+The face of a garage door's panels.
+
+- `"ribbed"`
+- `"flat"`
+- `"grooved"`
+- `"glazed_top"`: A row of windows in the top panel.
+
+### GarageTrack
+
+The tracks of a sectional garage door.
+
+- `"standard"`
+- `"low_headroom"`
+- `"high_lift"`: Up over the opening first, then back.
+
+### WicketSide
+
+Where a wicket door stands in a garage door.
+
+- `"left"`
+- `"centre"`
+- `"right"`
+
+### Garage
+
+A garage door. The room it needs round its opening, left out, is its kind's, indicative.
+
+| Field | Type | | Description |
+|---|---|---|---|
+| `kind` | [GarageKind](#garagekind) | required |  |
+| `finish` | [GarageFinish](#garagefinish) | default `"ribbed"` | The panels' face. |
+| `sections` | integer |  | How many panels. Left out: by the door's size. |
+| `track` | [GarageTrack](#garagetrack) | default `"standard"` | How a sectional door's tracks run. |
+| `lift` | number |  | How far a high-lift track rises over the opening first. Left out: 0.6 m. |
+| `wicket` | number |  | The width of a sectional door's wicket door, a door for people in it. Left out: none. |
+| `wicket_side` | [WicketSide](#wicketside) | default `"left"` | Where the wicket door stands, seen from inside. |
+| `headroom` | number |  | The room over the opening. |
+| `backroom` | number |  | The room into the garage, from the frame. |
+| `sideroom` | number |  | The room beside the opening. |
+| `box_outside` | boolean | default `false` | A roller's box outside, not in the garage. |
+| `retractable` | boolean | default `false` | An up-and-over door running back whole on tracks, not a canopy. |
+
+### HeadShape
+
+The shape of an opening's head.
+
+- `"segmental"`: A flat arch, a piece of a circle.
+- `"round"`: Half a circle.
+- `"elliptical"`: Half an ellipse.
+- `"pointed"`: A pointed (gothic) arch.
+- `"triangle"`
+- `"trapezoid"`: Its two corners cut off.
+- `"slanted"`: Sloping one way.
+- `"radiused"`: Its two corners rounded.
+- `"circle"`: The whole opening round (a door: a semicircular arch).
+
+### Head
+
+How a door, a window or a bare hole ends at the top: an arch, a triangle, a slope. The opening's height is measured to its top.
+
+| Field | Type | | Description |
+|---|---|---|---|
+| `shape` | [HeadShape](#headshape) | required |  |
+| `rise` | number |  | How far it rises above where its sides end, or its corners' radius or cut. Left out: the shape's usual one, from the opening's width. The semicircular arch and the round opening have none of their own. |
+| `flip` | boolean | default `false` | A sloping head higher on its left seen from outside, not its right. |
 
 ### Opening
 
@@ -512,6 +616,16 @@ A door, window or bare hole in a wall, placed by its distance along the wall fro
 | `frame` | [Frame](#frame) |  |  |
 | `flip_hand` | boolean | default `false` | A door hinged on the jamb at the wall's end side. |
 | `flip_facing` | boolean | default `false` | A door opening to the wall's exterior; a window facing its interior. |
+| `no_outer_sill` | boolean | default `false` | A window without its outer sill of sheet metal. |
+| `no_inner_sill` | boolean | default `false` | A window without its inner sill board. |
+| `threshold` | boolean | default `false` | A door with a threshold between its jambs. |
+| `setback` | number |  | How far the frame's outer face stands in from the outer edge of the wall's core. Left out: on that edge in a layered wall, in the middle of a plain one. |
+| `reveal` | number |  | How far the reveal's insulation laps over the frame. |
+| `division` | string |  | How it is divided into fields, seen from outside, and how each opens. A field is "FIX", "O-L", "O-P" (turning, hinges left or right), "S" (tilting), "OS-L", "OS-P" (tilt and turn), "V" (top hung), "P-L", "P-P" (sliding), "ZP-L", "ZP-P" (lift and slide), "D-L", "D-P" (a door's leaf), with `*` after it for a solid panel; a split is "v(1:OS-L,1:FIX)" side by side or "h(0.3:S,0.7:OS-L)" top to bottom, each part after its share. |
+| `door` | [Door](#door) |  | A door as joinery: the opening's `width` and `height` left out are what its leaf and frame need. |
+| `garage` | [Garage](#garage) |  | What makes a door a garage door; its `width` and `height` are then its opening's. |
+| `head` | [Head](#head) |  | How it ends at the top. Left out: level. |
+| `depth` | number |  | A niche's depth into the wall. Left out: 0.15 m. |
 
 ### Slab
 
@@ -835,6 +949,47 @@ What a schedule lists.
 - `"fixtures"`
 - `"rooms"`
 - `"materials"`: The take-off by material.
+- `"window_list"`: The drawn window list (výpis okien).
+- `"door_list"`: The drawn door list (výpis dverí).
+- `"services_legend"`: The legend of a services drawing: pipes and sanitary fixtures.
+- `"documents"`: The list of the documentation: the sheets by part.
+- `"material_legend"`
+- `"pipe_list"`
+- `"electrical_list"`
+- `"gas_list"`
+- `"room_legend"`
+- `"fire_zones"`
+- `"fire_facades"`
+- `"occupancy"`
+- `"board_diagram"`
+- `"lintel_list"`
+- `"ventilation_hrv"`
+- `"heater_list"`
+- `"building_figures"`
+- `"enclosed_volume"`
+- `"fire_risk"`
+- `"flashing_table"`
+- `"identification"`
+- `"lintel_positions"`
+- `"ring_beam_list"`
+- `"drain_sections"`
+- `"water_axonometry"`
+- `"timber_list"`
+- `"steel_list"`
+- `"kari_list"`
+- `"floor_build_ups"`
+- `"build_up_legend"`
+- `"finish_legend"`
+- `"load_list"`
+- `"heating_scheme"`
+- `"truss_reactions"`
+- `"rebar_detail"`
+- `"rebar_list"`
+- `"cesspit_detail"`
+- `"shaft_detail"`
+- `"pipe_bedding"`
+- `"connection_profile"`
+- `"chamber_detail"`
 
 ### Callout
 

@@ -9,11 +9,13 @@ rust-version = "1.88"
 [dependencies]
 creabim-core.workspace = true
 creabim-geom.workspace = true
+creabim-services.workspace = true
 creabim-ifc.workspace = true
 creabim-store.workspace = true
 creabim-exchange.workspace = true
 creabim-spec.workspace = true
 glam.workspace = true
+serde_json.workspace = true
 
 [[bin]]
 name = "creabim"

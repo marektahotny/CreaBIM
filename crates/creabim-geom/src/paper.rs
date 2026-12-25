@@ -42,6 +42,9 @@ pub enum Anchor {
 
 /// Something that draws in paper millimetres, y up.
 pub trait Canvas {
+    /// What is drawn from here on belongs to element `id` (none: to the
+    /// sheet itself). Only canvases that note who drew what heed it.
+    fn of_element(&mut self, _id: Option<creabim_core::ElementId>) {}
     /// An open polyline.
     fn line(&mut self, pts: &[DVec2], stroke: Stroke);
     /// A filled polygon with no outline.
@@ -103,6 +106,108 @@ pub trait Canvas {
     }
 }
 
+/// The grey a colour prints as without colour: its lightness, 0 black.
+pub fn luma([r, g, b]: [f32; 3]) -> f64 {
+    (0.299 * r + 0.587 * g + 0.114 * b) as f64
+}
+
+/// Lines and text in shades of grey stay this dark at least, so that a
+/// pale colour (yellow) still shows.
+const PALEST_INK: f64 = 0.6;
+
+/// A [`Canvas`] that inks what is drawn on it as `ink` says: in its
+/// colours, in shades of grey, or black and white (lines and text black,
+/// fills grey by their lightness).
+pub struct Inked<'a> {
+    pub inner: &'a mut dyn Canvas,
+    pub ink: creabim_core::Ink,
+}
+
+impl Inked<'_> {
+    fn grey_line(&self, g: f64) -> f64 {
+        match self.ink {
+            creabim_core::Ink::Black => 0.0,
+            _ => g.min(PALEST_INK),
+        }
+    }
+}
+
+impl Canvas for Inked<'_> {
+    fn of_element(&mut self, id: Option<creabim_core::ElementId>) {
+        self.inner.of_element(id);
+    }
+
+    fn line(&mut self, pts: &[DVec2], s: Stroke) {
+        let s = match self.ink {
+            creabim_core::Ink::Black => Stroke { gray: 0.0, ..s },
+            _ => s,
+        };
+        self.inner.line(pts, s);
+    }
+
+    fn line_rgb(&mut self, pts: &[DVec2], s: Stroke, rgb: [f32; 3]) {
+        match self.ink {
+            creabim_core::Ink::Colour => self.inner.line_rgb(pts, s, rgb),
+            _ => {
+                let gray = self.grey_line(luma(rgb));
+                self.inner.line(pts, Stroke { gray, ..s });
+            }
+        }
+    }
+
+    fn fill(&mut self, pts: &[DVec2], gray: f64) {
+        self.inner.fill(pts, gray);
+    }
+
+    fn fill_rgb(&mut self, pts: &[DVec2], rgb: [f32; 3]) {
+        match self.ink {
+            creabim_core::Ink::Colour => self.inner.fill_rgb(pts, rgb),
+            _ => self.inner.fill(pts, luma(rgb)),
+        }
+    }
+
+    fn tint(&mut self, pts: &[DVec2], rgb: [f32; 3]) {
+        let rgb = match self.ink {
+            creabim_core::Ink::Colour => rgb,
+            _ => [luma(rgb) as f32; 3],
+        };
+        self.inner.tint(pts, rgb);
+    }
+
+    fn text_angle(&mut self, at: DVec2, size: f64, text: &str, anchor: Anchor, angle: f64) {
+        self.inner.text_angle(at, size, text, anchor, angle);
+    }
+
+    fn styled_text(&mut self, at: DVec2, text: &str, anchor: Anchor, angle: f64, look: &TextLook) {
+        let mut look = *look;
+        look.rgb = match (self.ink, look.rgb) {
+            (creabim_core::Ink::Colour, rgb) => rgb,
+            (creabim_core::Ink::Black, _) | (_, None) => None,
+            (_, Some(rgb)) => Some([self.grey_line(luma(rgb)) as f32; 3]),
+        };
+        self.inner.styled_text(at, text, anchor, angle, &look);
+    }
+
+    fn image(&mut self, lo: DVec2, hi: DVec2, clip: Option<(DVec2, DVec2)>, raster: &Arc<Raster>) {
+        if self.ink.is_colour() {
+            self.inner.image(lo, hi, clip, raster);
+            return;
+        }
+        let mut rgba = raster.rgba.clone();
+        for px in rgba.chunks_mut(4) {
+            let l = (luma([px[0], px[1], px[2]].map(|c| c as f32 / 255.0)) * 255.0).round() as u8;
+            px[..3].fill(l);
+        }
+        let grey = Arc::new(Raster {
+            width: raster.width,
+            height: raster.height,
+            rgba,
+            key: raster.key ^ 0x9e37_79b9,
+        });
+        self.inner.image(lo, hi, clip, &grey);
+    }
+}
+
 /// Maps drawing coordinates (model metres) to paper millimetres.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PaperMap {
@@ -114,6 +219,14 @@ pub struct PaperMap {
 }
 
 impl PaperMap {
+    /// The same drawing placed `by` paper mm further on.
+    pub fn moved(&self, by: DVec2) -> Self {
+        Self {
+            paper: self.paper + by,
+            ..*self
+        }
+    }
+
     /// Millimetres on paper per metre in the model.
     pub fn k(&self) -> f64 {
         1000.0 / self.scale
@@ -136,6 +249,18 @@ pub const GRID: Stroke = Stroke {
     gray: 0.5,
     dash: Some([4.0, 1.0]),
 };
+/// The dashes of [`Pen::Overhead`], paper mm: a dash and two dots.
+pub const OVERHEAD_DASHES: [f64; 6] = [4.0, 1.0, 0.0, 1.0, 0.0, 1.0];
+/// The dashes of [`Pen::StairAbove`], paper mm: a dash and a dot, or a
+/// dash and two dots for its hidden edges (the drafted line types').
+pub fn stair_above_dashes(hidden: bool) -> &'static [f64] {
+    let t = if hidden {
+        creabim_core::LineType::DashDotDot
+    } else {
+        creabim_core::LineType::DashDot
+    };
+    t.dashes().unwrap_or(&[])
+}
 /// Lines above the cut plane.
 pub const HIDDEN: Stroke = Stroke {
     width: 0.13,
@@ -177,9 +302,25 @@ pub fn pen_stroke_with(pen: Pen, w: &LineWeights) -> Stroke {
             width: w.hidden,
             ..HIDDEN
         },
-        Pen::Underlay => Stroke {
+        Pen::Overhead => Stroke::solid(w.hidden, 0.0),
+        // its dashes come from [`stair_above_dashes`]
+        Pen::StairAbove { .. } => Stroke::solid(w.projection, 0.0),
+        Pen::HiddenCut => Stroke {
+            width: w.cut,
+            gray: 0.0,
+            dash: Some([3.0, 1.5]),
+        },
+        Pen::Underlay | Pen::Working => Stroke {
             width: w.hatch,
             ..HATCH
+        },
+        Pen::Drafted(l) => Stroke {
+            width: l.pen.mm(),
+            gray: 0.0,
+            dash: match l.kind.dashes() {
+                Some([d, g]) => Some([*d, *g]),
+                _ => None,
+            },
         },
     }
 }
@@ -216,14 +357,16 @@ pub fn draw_looks(canvas: &mut dyn Canvas, drawing: &PlanView, map: &PaperMap, l
         looks.surfaces(canvas, &drawn, map);
     }
     for it in looks.order(&drawing.items) {
+        canvas.of_element(Some(it.id()));
         match it {
             // guides and underlays are for working, not for print
             PlanItem::Line {
-                pen: Pen::Guide | Pen::Underlay,
+                pen: Pen::Guide | Pen::Underlay | Pen::Working,
                 ..
             }
             | PlanItem::Arc {
-                pen: Pen::Underlay, ..
+                pen: Pen::Underlay | Pen::Working,
+                ..
             } => {}
             PlanItem::Fill {
                 id,
@@ -261,9 +404,10 @@ pub fn draw_looks(canvas: &mut dyn Canvas, drawing: &PlanView, map: &PaperMap, l
                 start,
                 end,
             } => {
-                let pts: Vec<DVec2> = (0..=24)
+                let n = crate::detail::arc_steps(end - start);
+                let pts: Vec<DVec2> = (0..=n)
                     .map(|i| {
-                        let t = start + (end - start) * i as f64 / 24.0;
+                        let t = start + (end - start) * i as f64 / n as f64;
                         to(*center + DVec2::from_angle(t) * *radius)
                     })
                     .collect();
@@ -307,15 +451,32 @@ pub fn draw_looks(canvas: &mut dyn Canvas, drawing: &PlanView, map: &PaperMap, l
                 look,
                 witness,
                 breaks,
+                below,
+                place,
                 ..
             } => {
-                let mut g = dimension_geometry(*a, *b, *offset, *witness, look, 1.0 / map.k());
+                let mm = 1.0 / map.k();
+                let mut g =
+                    dimension_geometry(*a, *b, *offset, *witness, look, mm).placed(place, mm);
                 g.break_line(breaks);
-                for (p, q) in g.lines {
-                    ink_line(canvas, &[to(p), to(q)], DIMENSION, look);
+                for (p, q) in &g.lines {
+                    ink_line(canvas, &[to(*p), to(*q)], DIMENSION, look);
                 }
                 draw_ends(canvas, &g.ends, look, &to);
+                if g.back {
+                    let texts = [(g.text_at, Some(text)), (g.below_at, below.as_ref())];
+                    for (at, t) in texts {
+                        if let Some(t) = t {
+                            let pts: Vec<DVec2> =
+                                g.patch(at, t, look, mm).iter().map(|p| to(*p)).collect();
+                            canvas.fill(&pts, 1.0);
+                        }
+                    }
+                }
                 canvas.styled_text(to(g.text_at), text, Anchor::Middle, g.angle, look);
+                if let Some(t) = below {
+                    canvas.styled_text(to(g.below_at), t, Anchor::Middle, g.angle, look);
+                }
             }
             PlanItem::Tag {
                 anchor,
@@ -340,10 +501,47 @@ pub fn draw_looks(canvas: &mut dyn Canvas, drawing: &PlanView, map: &PaperMap, l
                     ink_line(canvas, &pts, DIMENSION, look);
                     draw_ends(canvas, &g.ends, look, &to);
                 }
-                canvas.styled_text(to(*at), text, Anchor::Middle, 0.0, look);
+                if let Some(b) = &g.patch {
+                    let b: Vec<DVec2> = b.iter().map(|p| to(*p)).collect();
+                    canvas.fill(&b, 1.0);
+                }
+                if let Some((p, q)) = g.divider {
+                    ink_line(canvas, &[to(p), to(q)], SYMBOL, look);
+                }
+                for (p, t) in &g.texts {
+                    canvas.styled_text(to(*p), t, Anchor::Middle, 0.0, look);
+                }
+                let _ = text;
             }
             PlanItem::Annotation { item, .. } => {
-                draw_marks(canvas, &item.marks(1.0 / map.k()), &item.look, &to);
+                let mm = 1.0 / map.k();
+                let marks = item.marks(mm);
+                draw_marks(
+                    canvas,
+                    &marks,
+                    &item.look,
+                    &to,
+                    &item.back_patches(&marks, mm),
+                );
+            }
+            PlanItem::Curve {
+                points,
+                rgb,
+                dashed,
+                width,
+                ..
+            } => {
+                let pts: Vec<DVec2> = points.iter().map(|p| to(*p)).collect();
+                let stroke = Stroke {
+                    width: if *width > 0.0 {
+                        *width
+                    } else {
+                        crate::plan::CURVE_WIDTH
+                    },
+                    gray: 0.0,
+                    dash: dashed.then_some([2.0, 1.2]),
+                };
+                canvas.line_rgb(&pts, stroke, *rgb);
             }
             PlanItem::Image {
                 raster,
@@ -354,6 +552,7 @@ pub fn draw_looks(canvas: &mut dyn Canvas, drawing: &PlanView, map: &PaperMap, l
             } => canvas.image(to(*lo), to(*hi), clip.map(|(a, b)| (to(a), to(b))), raster),
         }
     }
+    canvas.of_element(None);
 }
 
 /// A line in an annotation's colour, or black without one.
@@ -370,6 +569,7 @@ pub fn draw_marks(
     marks: &Marks,
     look: &TextLook,
     to: &dyn Fn(DVec2) -> DVec2,
+    patches: &[[DVec2; 4]],
 ) {
     for l in &marks.lines {
         let pts: Vec<DVec2> = l.iter().map(|p| to(*p)).collect();
@@ -380,6 +580,10 @@ pub fn draw_marks(
         canvas.fill_rgb(&pts, look.rgb.unwrap_or([0.0; 3]));
     }
     draw_ends(canvas, &marks.ends, look, to);
+    for p in patches {
+        let pts: Vec<DVec2> = p.iter().map(|q| to(*q)).collect();
+        canvas.fill(&pts, 1.0);
+    }
     for t in &marks.texts {
         canvas.styled_text(to(t.at), &t.text, t.anchor, t.angle, look);
     }
@@ -415,12 +619,13 @@ pub fn hex(rgb: [f32; 3]) -> String {
 pub fn text_width(text: &str, size: f64) -> f64 {
     let setup = crate::font::setup();
     match &setup.font {
-        Some(f) => f.width(text, size) * setup.stretch,
+        Some(f) => f.width(text, setup.em(size, creabim_core::Font::Sans)) * setup.stretch,
         None => rough_width(text, size) * setup.stretch,
     }
 }
 
-/// Width of `text` in a face like Helvetica, by its kinds of letter.
+/// Width of `text` in a face like Helvetica, its capitals `size` high,
+/// by its kinds of letter.
 pub fn rough_width(text: &str, size: f64) -> f64 {
     text.chars()
         .map(|c| match c {
@@ -432,6 +637,7 @@ pub fn rough_width(text: &str, size: f64) -> f64 {
         })
         .sum::<f64>()
         * size
+        / crate::font::SANS_CAP
 }
 
 // ---- SVG -----------------------------------------------------------------
@@ -524,7 +730,7 @@ impl SvgCanvas {
     }
 
     fn svg_text(&mut self, at: DVec2, text: &str, anchor: Anchor, angle: f64, look: &TextLook) {
-        let size = look.size;
+        let size = self.setup.em(look.size, look.font);
         let family = match (look.font, self.setup.face(look.font)) {
             (_, Some(f)) => {
                 self.faced = true;
@@ -553,7 +759,7 @@ impl SvgCanvas {
             Anchor::Middle => "middle",
             Anchor::End => "end",
         };
-        let stretch = self.setup.stretch;
+        let stretch = self.setup.stretch * look.stretch;
         if (stretch - 1.0).abs() > 1e-9 {
             // narrower or wider letters: squeezed along the text, about its
             // anchor
@@ -683,6 +889,9 @@ struct PageData {
     /// The glyphs of the drawings' face this page shows, and the
     /// character of each.
     glyphs: std::collections::BTreeMap<u16, char>,
+    /// Those of the [`crate::font::fallback`] face (/F14): letters the
+    /// drawings' face or the standard faces can't set, as λ.
+    spare: std::collections::BTreeMap<u16, char>,
 }
 
 /// One page of a [`PdfWriter`], drawn in millimetres.
@@ -741,6 +950,7 @@ impl PdfWriter {
             images: vec![],
             setup: self.setup.clone(),
             glyphs: Default::default(),
+            spare: Default::default(),
         });
         PdfPage {
             page: self.pages.last_mut().expect("just pushed"),
@@ -816,6 +1026,17 @@ impl PdfWriter {
         if face.is_some() {
             let _ = write!(fonts, "/F{} {next} 0 R ", PDF_FONTS.len() + 1);
         }
+        // the spare face's, after it
+        let spare_used: std::collections::BTreeMap<u16, char> = self
+            .pages
+            .iter()
+            .flat_map(|p| p.spare.iter().map(|(g, c)| (*g, *c)))
+            .collect();
+        let spare = crate::font::fallback().filter(|_| !spare_used.is_empty());
+        let spare_at = next + if face.is_some() { 5 } else { 0 };
+        if spare.is_some() {
+            let _ = write!(fonts, "/F{} {spare_at} 0 R ", PDF_FONTS.len() + 2);
+        }
         for (page, (id, images)) in self.pages.iter().zip(&ids) {
             let xobjects: String = images
                 .iter()
@@ -856,6 +1077,11 @@ impl PdfWriter {
         }
         if let Some(f) = &face {
             for body in embedded_font(f, &used, next) {
+                obj(&mut out, &body);
+            }
+        }
+        if let Some(f) = spare {
+            for body in embedded_font(f, &spare_used, spare_at) {
                 obj(&mut out, &body);
             }
         }
@@ -1025,7 +1251,8 @@ impl PdfPage<'_> {
     }
 
     fn pdf_text(&mut self, at: DVec2, text: &str, anchor: Anchor, angle: f64, look: &TextLook) {
-        let size = look.size;
+        // set at the em whose capitals stand the look's size high
+        let size = self.page.setup.em(look.size, look.font);
         let w = look.width(text);
         let along = match anchor {
             Anchor::Start => 0.0,
@@ -1034,8 +1261,14 @@ impl PdfPage<'_> {
         };
         // baseline sits a little below the middle of capital letters
         let (dir, up) = (DVec2::from_angle(angle), DVec2::from_angle(angle).perp());
-        let stretch = self.page.setup.stretch;
-        let Some(face) = self.page.setup.face(look.font).cloned() else {
+        let stretch = self.page.setup.stretch * look.stretch;
+        let user = self.page.setup.face(look.font).cloned();
+        // what the standard faces set: Latin-1 (WinAnsi); a text with
+        // other letters (č, λ) is set in the spare face whole
+        let latin = |c: char| matches!(c, ' '..='~' | '\u{a0}'..='\u{ff}');
+        let spare = crate::font::fallback();
+        let whole_spare = user.is_none() && spare.is_some() && !text.chars().all(latin);
+        let Some(face) = user.or_else(|| spare.filter(|_| whole_spare).cloned()) else {
             let o = at + dir * along - up * size * 0.35;
             let color = match look.rgb {
                 Some([r, g, b]) => format!("{r:.3} {g:.3} {b:.3} rg"),
@@ -1058,14 +1291,13 @@ impl PdfPage<'_> {
         };
         // the drawings' own face: by its glyphs, its capitals' middle on
         // the point; one weight and no slant in the file, so bold is the
-        // letters outlined as well as filled and italic is a lean
-        let o = at + dir * along - up * size * face.cap_height / face.units / 2.0;
-        let mut codes = String::with_capacity(text.len() * 4 + 2);
-        for c in text.chars() {
-            let (g, _) = face.glyph(c);
-            self.page.glyphs.entry(g).or_insert(c);
-            let _ = write!(codes, "{g:04X}");
-        }
+        // letters outlined as well as filled and italic is a lean. What
+        // it lacks (λ) runs in the spare face on the same baseline
+        let o = if whole_spare {
+            at + dir * along - up * size * 0.35
+        } else {
+            at + dir * along - up * size * face.cap_height / face.units / 2.0
+        };
         let (fill, line) = match look.rgb {
             Some([r, g, b]) => (
                 format!("{r:.3} {g:.3} {b:.3} rg"),
@@ -1079,17 +1311,54 @@ impl PdfPage<'_> {
             String::new()
         };
         let lean = if look.italic { dir * 0.2 } else { DVec2::ZERO };
-        let _ = writeln!(
-            self.page.content,
-            "q {fill} {bold}BT /F{} {size:.3} Tf {:.5} {:.5} {:.5} {:.5} {:.3} {:.3} Tm <{codes}> Tj ET Q",
-            PDF_FONTS.len() + 1,
-            dir.x * stretch,
-            dir.y * stretch,
-            up.x + lean.x,
-            up.y + lean.y,
-            o.x,
-            o.y,
-        );
+        let own = if whole_spare {
+            PDF_FONTS.len() + 2
+        } else {
+            PDF_FONTS.len() + 1
+        };
+        // runs of one face each: (spare?, glyph codes, advance mm)
+        let mut runs: Vec<(bool, String, f64)> = vec![];
+        for c in text.chars() {
+            let other = !whole_spare && face.falls_back(c);
+            let (g, adv, units) = match spare {
+                Some(f) if other => {
+                    let (g, a) = f.glyph(c);
+                    self.page.spare.entry(g).or_insert(c);
+                    (g, a, f.units)
+                }
+                _ => {
+                    let (g, a) = face.glyph(c);
+                    if whole_spare {
+                        self.page.spare.entry(g).or_insert(c);
+                    } else {
+                        self.page.glyphs.entry(g).or_insert(c);
+                    }
+                    (g, a, face.units)
+                }
+            };
+            if runs.last().is_none_or(|r| r.0 != other) {
+                runs.push((other, String::new(), 0.0));
+            }
+            let r = runs.last_mut().expect("just pushed");
+            let _ = write!(r.1, "{g:04X}");
+            r.2 += f64::from(adv) / units * size;
+        }
+        let mut x = 0.0;
+        for (other, codes, adv) in runs {
+            let p = o + dir * x * stretch;
+            x += adv;
+            let _ = writeln!(
+                self.page.content,
+                "q {fill} {bold}BT /F{} {size:.3} Tf {:.5} {:.5} {:.5} {:.5} {:.3} {:.3} Tm <{codes}> Tj ET Q",
+                if other { PDF_FONTS.len() + 2 } else { own },
+                dir.x * stretch,
+                dir.y * stretch,
+                up.x + lean.x,
+                up.y + lean.y,
+                p.x,
+                p.y,
+            );
+        }
     }
 }
 
@@ -1220,12 +1489,16 @@ mod tests {
         }
         let bytes = pdf.finish();
         let s = String::from_utf8_lossy(&bytes);
-        // the user's face by glyph numbers, 70 % wide; Times as before, as wide
+        // the user's face by glyph numbers, 70 % wide, set so its capitals
+        // stand 3 mm high; Times as before, as wide, capitals 2.5 mm
+        let f = ubuntu(0.7).font.unwrap();
+        let em = 3.0 * f.units / f.cap_height;
         assert!(
-            s.contains("/F13 3.000 Tf 0.70000 0.00000 0.00000 1.00000"),
+            s.contains(&format!("/F13 {em:.3} Tf 0.70000 0.00000 0.00000 1.00000")),
             "{s}"
         );
-        assert!(s.contains("/F5 2.500 Tf 0.70000 0.00000"));
+        let times = 2.5 / crate::font::SERIF_CAP;
+        assert!(s.contains(&format!("/F5 {times:.3} Tf 0.70000 0.00000")));
         assert!(s.contains("(Times) Tj"));
         assert!(s.contains("/Subtype /Type0 /BaseFont /Ubuntu-Light /Encoding /Identity-H"));
         assert!(s.contains("/FontFile2") && s.contains("/CIDToGIDMap /Identity"));
@@ -1244,6 +1517,51 @@ mod tests {
         let mut plain = PdfWriter::with_setup(ubuntu(1.0));
         plain.page(DVec2::new(210.0, 297.0));
         assert!(!String::from_utf8_lossy(&plain.finish()).contains("/Type0"));
+    }
+
+    /// λ in a face without it, or in the standard faces, is set in the
+    /// spare face, not a box or a "?" (George 2026-12-15).
+    #[test]
+    fn letters_a_face_lacks_are_set_in_the_spare_face() {
+        let lambda = "Hydroizolácia – fólia PVC, λ = 0,160 W/(m·K)";
+        // the drawings' face without λ: its own letters and the spare λ
+        let f = crate::font::DrawingFont::parse(epaint_default_fonts::UBUNTU_LIGHT.to_vec())
+            .expect("a font")
+            .without('λ');
+        assert!(f.falls_back('λ') && !f.falls_back('a'));
+        // λ measured in the spare face, not as two spaces
+        let spare = crate::font::fallback().expect("the spare face");
+        let w = f.width("λ", 10.0);
+        assert!((w - spare.width("λ", 10.0)).abs() < 1e-9, "{w}");
+        let mut pdf = PdfWriter::with_setup(TextSetup {
+            font: Some(Arc::new(f)),
+            stretch: 1.0,
+        });
+        pdf.page(DVec2::new(210.0, 297.0))
+            .text(DVec2::new(20.0, 20.0), 3.0, lambda, Anchor::Start);
+        let s = String::from_utf8_lossy(&pdf.finish()).to_string();
+        assert!(s.contains("/F13 ") && s.contains("/F14 "), "{s}");
+        assert!(s.contains("> <03BB>"), "λ found again by a search");
+        assert!(!s.contains("<0000> <03BB>"), "λ not the missing glyph");
+        // two faces carried, every object where the table says
+        assert_eq!(s.matches("/Subtype /Type0").count(), 2);
+        // no face: Helvetica for Latin-1, the spare face for a text it
+        // can't set, whole
+        let mut pdf = PdfWriter::with_setup(TextSetup::default());
+        {
+            let mut p = pdf.page(DVec2::new(210.0, 297.0));
+            p.text(DVec2::new(20.0, 20.0), 3.0, "Izba", Anchor::Start);
+            p.text(DVec2::new(20.0, 30.0), 3.0, lambda, Anchor::Start);
+        }
+        let s = String::from_utf8_lossy(&pdf.finish()).to_string();
+        assert!(s.contains("(Izba) Tj"));
+        assert!(!s.contains("/F13 ") && s.contains("/F14 "), "{s}");
+        assert!(!s.contains("Hydroizol"), "not in Helvetica with a ?");
+        assert!(
+            s.contains("> <03BB>") && s.contains("> <2013>"),
+            "λ and the dash"
+        );
+        assert_eq!(s.matches("/Subtype /Type0").count(), 1);
     }
 
     #[test]

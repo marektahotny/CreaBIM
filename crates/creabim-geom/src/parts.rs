@@ -3,7 +3,7 @@
 //! `creabim_core::parts` and `creabim_core::site`).
 
 use crate::plan::{Pen, PlanItem};
-use crate::scene::{slab_mesh_with_holes, SceneItem, PLAIN_SURFACE};
+use crate::scene::{slab_mesh, slab_mesh_with_holes, SceneItem, PLAIN_SURFACE};
 use crate::triangulate::triangulate;
 use crate::TriMesh;
 use creabim_core::parts::{Form, Part};
@@ -197,22 +197,23 @@ pub fn sweep_mesh(profile: &[DVec2], path: &[DVec3], closed: bool) -> TriMesh {
 }
 
 /// The shoelace area of `p`, positive counter-clockwise.
-fn signed_area(p: &[DVec2]) -> f64 {
+pub(crate) fn signed_area(p: &[DVec2]) -> f64 {
     let n = p.len();
     (0..n).map(|i| p[i].perp_dot(p[(i + 1) % n])).sum::<f64>() / 2.0
 }
 
 // ---- site ----
 
-/// The triangles of a terrain's top surface, in model coordinates.
-pub fn terrain_top(model: &Model, s: &Site) -> Vec<[DVec3; 3]> {
+/// A terrain's top surface: its corners in model coordinates and its
+/// triangles.
+pub fn terrain_top_mesh(model: &Model, s: &Site) -> (Vec<DVec3>, Vec<[usize; 3]>) {
     let edited = edited(model, s);
     let s = edited.as_ref().unwrap_or(s);
     let SiteForm::Terrain {
         boundary, points, ..
     } = &s.form
     else {
-        return vec![];
+        return (vec![], vec![]);
     };
     let z = members::elevation(model, s.level);
     let inside: Vec<DVec2> = points
@@ -222,9 +223,44 @@ pub fn terrain_top(model: &Model, s: &Site) -> Vec<[DVec3; 3]> {
         .collect();
     let (verts, tris) = refine(boundary, &inside);
     let h = s.ground_heights(&verts);
-    tris.iter()
-        .map(|t| t.map(|i| verts[i].extend(z + h[i])))
-        .collect()
+    let pts: Vec<DVec3> = verts.iter().zip(&h).map(|(v, h)| v.extend(z + h)).collect();
+    (pts, tris)
+}
+
+/// The triangles of a terrain's top surface, in model coordinates.
+pub fn terrain_top(model: &Model, s: &Site) -> Vec<[DVec3; 3]> {
+    let (pts, tris) = terrain_top_mesh(model, s);
+    tris.iter().map(|t| t.map(|i| pts[i])).collect()
+}
+
+/// A terrain's top drawn smooth (George 2026-11-22: "zaobľ hrany"): its
+/// triangles share their corners, each corner lit by the mean of the
+/// faces round it (area-weighted), so no facet or crease shows.
+fn add_smooth_top(m: &mut TriMesh, pts: &[DVec3], tris: &[[usize; 3]]) {
+    let mut normals = vec![DVec3::ZERO; pts.len()];
+    let mut tris_up: Vec<[usize; 3]> = Vec::with_capacity(tris.len());
+    for t in tris {
+        let n = (pts[t[1]] - pts[t[0]]).cross(pts[t[2]] - pts[t[0]]);
+        // every face looks up
+        let (t, n) = if n.z < 0.0 {
+            ([t[0], t[2], t[1]], -n)
+        } else {
+            (*t, n)
+        };
+        for i in t {
+            normals[i] += n;
+        }
+        tris_up.push(t);
+    }
+    let base = m.positions.len() as u32;
+    for (p, n) in pts.iter().zip(&normals) {
+        let n = n.try_normalize().unwrap_or(DVec3::Z);
+        m.positions.push([p.x as f32, p.y as f32, p.z as f32]);
+        m.normals.push([n.x as f32, n.y as f32, n.z as f32]);
+    }
+    for t in tris_up {
+        m.indices.extend(t.map(|i| base + i as u32));
+    }
 }
 
 fn refine(boundary: &[DVec2], inner: &[DVec2]) -> (Vec<DVec2>, Vec<[usize; 3]>) {
@@ -259,20 +295,14 @@ fn terrain_mesh(model: &Model, s: &Site) -> TriMesh {
     };
     let z = members::elevation(model, s.level);
     if points.is_empty() {
-        let holes = creabim_core::site::ground_holes(model, s);
-        return slab_mesh_with_holes(boundary, &holes, z + top, *thickness);
+        // the hard landscape in it is cut out after (crate::areacut), down
+        // to each area's underside, not through the ground's whole depth
+        return slab_mesh_with_holes(boundary, &[], z + top, *thickness);
     }
-    let tops = terrain_top(model, s);
+    let (pts, tris) = terrain_top_mesh(model, s);
     let mut m = TriMesh::default();
-    for t in &tops {
-        m.add_polygon(t, &[[0, 1, 2]], (t[1] - t[0]).cross(t[2] - t[0]));
-    }
-    let low = tops
-        .iter()
-        .flatten()
-        .map(|p| p.z)
-        .fold(f64::INFINITY, f64::min)
-        - thickness;
+    add_smooth_top(&mut m, &pts, &tris);
+    let low = pts.iter().map(|p| p.z).fold(f64::INFINITY, f64::min) - thickness;
     let tris = triangulate(boundary);
     let under: Vec<DVec3> = boundary.iter().map(|p| p.extend(low)).collect();
     m.add_polygon(&under, &tris, -DVec3::Z);
@@ -490,6 +520,190 @@ pub fn mesh_of(model: &Model, e: &Element) -> Option<(TriMesh, [f32; 3])> {
     }
 }
 
+/// A chimney's scene items, one for each of its materials (George
+/// 2026-12-20): the block (or jacket), the insulation and the ceramic
+/// liner round each flue, each filled in its own hatch in plans and
+/// sections. The block takes the part's material when one is set.
+pub fn chimney_items(model: &Model, e: &Element, p: &Part) -> Option<Vec<SceneItem>> {
+    let c = p.chimney?;
+    let Form::Extrusion {
+        outline,
+        base,
+        height,
+        plane: None,
+        ..
+    } = &p.form
+    else {
+        return None;
+    };
+    use creabim_core::chimney::{Head, Layer};
+    let (at, dir) = creabim_core::chimney::Chimney::placement(outline);
+    let z = members::elevation(model, p.level) + base;
+    let own = creabim_core::material_of(model, e);
+    let mut out = vec![];
+    let mut push = |mesh: TriMesh, l: Layer| {
+        let shell = matches!(l, Layer::Block | Layer::Jacket);
+        let material = own.filter(|_| shell);
+        let (color, surface) =
+            material.map_or((l.colour(), PLAIN_SURFACE), |(_, m)| (m.color, m.surface()));
+        out.push(SceneItem {
+            id: e.id,
+            mesh,
+            color,
+            surface,
+            ghost: false,
+            layer: Some(crate::scene::LayerPart {
+                index: l.index(),
+                material: material.map(|(m, _)| m.id),
+                function: l.function(),
+                core: shell,
+                priority: 1,
+            }),
+            finish: None,
+        });
+    };
+    let mm = |v: f64| v / 1000.0;
+    let foot = c.system.foot().filter(|_| c.foot);
+    // the insulating base under the foot (George's sheets: ABSOLUT 100 mm)
+    let lift = foot.map_or(0.0, |f| mm(f.base)).min(*height);
+    if lift > 0.0 {
+        push(
+            slab_mesh_with_holes(outline, &[], z + lift, lift),
+            Layer::Base,
+        );
+    }
+    for piece in c.pieces(at, dir) {
+        push(
+            slab_mesh_with_holes(&piece.outline, &piece.holes, z + height, height - lift),
+            piece.layer,
+        );
+    }
+    // the doors and the flue connection on the face picked
+    let (face, n, _) = c.door_face(at, dir);
+    let t = n.perp();
+    let on_face = |w: f64, out: f64| {
+        vec![
+            face - t * (w / 2.0),
+            face + t * (w / 2.0),
+            face + t * (w / 2.0) + n * out,
+            face - t * (w / 2.0) + n * out,
+        ]
+    };
+    if let Some(f) = foot {
+        for (w, h, from) in [f.door, f.cover] {
+            let z0 = z + mm(f.base + from);
+            if z0 + mm(h) <= z + height {
+                push(
+                    slab_mesh(&on_face(mm(w), 0.025), z0 + mm(h), mm(h)),
+                    Layer::Steel,
+                );
+            }
+        }
+    }
+    if let Some(h) = c.connection_height().filter(|h| mm(*h) < *height) {
+        let d = c.flues(at, dir).first().map_or(c.flue, |f| f.1);
+        let r = mm(d as f64) / 2.0;
+        let a = face.extend(z + mm(h));
+        let b = a + (n * 0.2).extend(0.0);
+        let mut m = TriMesh::default();
+        crate::mep::lathe(
+            &mut m,
+            &[(a, 0.0), (a, r), (b, r), (b, 0.0)],
+            (b - a).normalize(),
+        );
+        push(m, Layer::Steel);
+    }
+    // the head above the roof: cover plate, cone, cap; the casing down to
+    // 150 mm over the roof (block systems: KERASTAR's has no sheet yet)
+    if c.has_casing() {
+        let top = z + height;
+        let plate = grown(outline, mm(Head::PLATE_OVER));
+        push(
+            slab_mesh(&plate, top + mm(Head::PLATE), mm(Head::PLATE)),
+            Layer::Plate,
+        );
+        let z1 = top + mm(Head::PLATE);
+        for (fc, d) in c.flues(at, dir) {
+            let d = d as f64;
+            let c0 = fc.extend(z1);
+            let c1 = fc.extend(z1 + mm(Head::CONE));
+            let c2 = fc.extend(z1 + mm(Head::CONE + Head::CAP));
+            let c3 = fc.extend(z1 + mm(Head::CONE + Head::CAP + Head::TOP));
+            let (rb, rc, rt) = (
+                mm(d + Head::CONE_BASE) / 2.0,
+                mm(d + Head::CAP_OVER) / 2.0,
+                mm(d + Head::TOP_OVER) / 2.0,
+            );
+            let mut m = TriMesh::default();
+            crate::mep::lathe(
+                &mut m,
+                &[
+                    (c0, 0.0),
+                    (c0, rb),
+                    (c1, rc),
+                    (c2, rc),
+                    (c2, rt),
+                    (c3, rt),
+                    (c3, 0.0),
+                ],
+                DVec3::Z,
+            );
+            push(m, Layer::Steel);
+        }
+        // where the chimney leaves the roof
+        let rules =
+            creabim_core::chimneycheck::Rules::read(&creabim_core::room::project_tables(model));
+        let roof =
+            creabim_core::chimneycheck::check_part(model, e.id, p, &rules).and_then(|f| f.roof);
+        // the casing's foot follows the roof all round (George 2026-12-20:
+        // "musí začínať pekne na streche z každej strany"); on a flat roof
+        // at least 150 mm above it, as the maker's flat-roof detail
+        if let Some(r) = roof {
+            let lift = if r.sloped {
+                0.0
+            } else {
+                mm(Head::CASING_ABOVE_ROOF)
+            };
+            let foot = |q: DVec2| {
+                creabim_core::chimneycheck::roof_top_at(model, r.id, q).unwrap_or(r.penetration)
+                    + lift
+            };
+            let outer = grown(outline, mm(Head::CASING_OUT));
+            let inner = grown(outline, mm(Head::CASING_OUT - Head::CASING));
+            if outer.iter().chain(&inner).all(|q| foot(*q) < top - 0.05) {
+                push(sloped_ring(&outer, &inner, &foot, top), Layer::Casing);
+            }
+        }
+    }
+    Some(out)
+}
+
+/// A ring between `outer` and `inner` (counter-clockwise, as many corners
+/// each, corner by corner), from `foot` at each corner up to `top`.
+fn sloped_ring(outer: &[DVec2], inner: &[DVec2], foot: &dyn Fn(DVec2) -> f64, top: f64) -> TriMesh {
+    let mut m = TriMesh::default();
+    let n = outer.len();
+    let up = |q: DVec2| q.extend(top);
+    let down = |q: DVec2| q.extend(foot(q));
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let (o0, o1, i0, i1) = (outer[i], outer[j], inner[i], inner[j]);
+        let out = -(o1 - o0).normalize_or_zero().perp();
+        // outer face, outwards; inner face, towards the chimney
+        m.add_quad([down(o0), down(o1), up(o1), up(o0)], out.extend(0.0));
+        m.add_quad([down(i1), down(i0), up(i0), up(i1)], (-out).extend(0.0));
+        // top and foot
+        m.add_quad([up(i0), up(o0), up(o1), up(i1)], DVec3::Z);
+        m.add_quad([down(o0), down(i0), down(i1), down(o1)], -DVec3::Z);
+    }
+    m
+}
+
+/// A convex counter-clockwise outline grown by `d` all round.
+fn grown(poly: &[DVec2], d: f64) -> Vec<DVec2> {
+    creabim_core::polygon::grown(poly, d)
+}
+
 /// The scene items of a part or a site element: a void as a see-through
 /// ghost, a plant's trunk and crown each in its own look.
 pub fn scene_items(model: &Model, e: &Element) -> Vec<SceneItem> {
@@ -508,11 +722,61 @@ pub fn scene_items(model: &Model, e: &Element) -> Vec<SceneItem> {
         finish: None,
     };
     match &e.kind {
+        ElementKind::Part(p) if p.chimney.is_some() && !p.void => {
+            chimney_items(model, e, p).unwrap_or_default()
+        }
         ElementKind::Part(p) => match part_mesh(model, p) {
             Some(m) if p.void => vec![item(m, (VOID_COLOR, PLAIN_SURFACE), true)],
             Some(m) => vec![item(m, look(PART_COLOR, true), false)],
             None => vec![],
         },
+        // a build-up's layers each a piece of its own material, so a
+        // section fills each as its material is (George 2026-12-04)
+        ElementKind::Site(Site {
+            level,
+            form:
+                SiteForm::Area {
+                    boundary,
+                    holes,
+                    top,
+                    layers,
+                    ..
+                },
+            ..
+        }) if !layers.is_empty() => {
+            let mut z = members::elevation(model, *level) + top;
+            let mut out = vec![];
+            for (i, l) in layers.iter().enumerate() {
+                if l.thickness <= 0.0 {
+                    continue;
+                }
+                let mesh = slab_mesh_with_holes(boundary, holes, z, l.thickness);
+                z -= l.thickness;
+                let material = creabim_core::paving::layer_material(model, l);
+                let (color, surface) = material
+                    .and_then(|m| match &model.get(m)?.kind {
+                        ElementKind::Material(m) => Some((m.color, m.surface())),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| look(AREA_COLOR, true));
+                out.push(SceneItem {
+                    id: e.id,
+                    mesh,
+                    color,
+                    surface,
+                    ghost: false,
+                    layer: Some(crate::scene::LayerPart {
+                        index: i,
+                        material,
+                        function: creabim_core::LayerFunction::Substrate,
+                        core: false,
+                        priority: 9,
+                    }),
+                    finish: None,
+                });
+            }
+            out
+        }
         ElementKind::Site(s) => site_meshes(model, s)
             .into_iter()
             .filter(|(m, ..)| !m.is_empty())
@@ -551,6 +815,22 @@ pub fn plan_items(model: &Model, e: &Element, cut: f64) -> Vec<PlanItem> {
                 0.995
             };
             overhead_outline_creased(&item, &mut out, crease);
+            out
+        }
+        // a chimney cut by the plan: each of its materials in its own
+        // hatch (George 2026-12-20)
+        ElementKind::Part(p)
+            if p.chimney.is_some()
+                && part_mesh(model, p)
+                    .and_then(|m| m.bounds())
+                    .is_some_and(|(lo, hi)| {
+                        (lo.z as f64) < z(p.level) - 1e-6 && (hi.z as f64) > z(p.level) + 1e-6
+                    }) =>
+        {
+            let mut out = vec![];
+            for item in chimney_items(model, e, p).unwrap_or_default() {
+                crate::plan::sliced_plan(model, &item, z(p.level), &mut out);
+            }
             out
         }
         ElementKind::Part(p) => {
@@ -671,6 +951,11 @@ pub fn plan_items(model: &Model, e: &Element, cut: f64) -> Vec<PlanItem> {
 /// A part's edges seen from below, flattened and dashed: how something
 /// above the plan cut is drawn.
 fn overhead_outline_creased(item: &SceneItem, out: &mut Vec<PlanItem>, crease: f32) {
+    edges_flat(item, Pen::Hidden, out, crease);
+}
+
+/// A body's edges flattened onto the plan in `pen`, each once.
+pub(crate) fn edges_flat(item: &SceneItem, pen: Pen, out: &mut Vec<PlanItem>, crease: f32) {
     let key = |p: DVec2| ((p.x * 1e3).round() as i64, (p.y * 1e3).round() as i64);
     let mut seen = std::collections::HashSet::new();
     for (a, b) in crate::section::feature_edges_over(item, crease) {
@@ -684,7 +969,7 @@ fn overhead_outline_creased(item: &SceneItem, out: &mut Vec<PlanItem>, crease: f
         }
         out.push(PlanItem::Line {
             id: item.id,
-            pen: Pen::Hidden,
+            pen,
             a,
             b,
         });
@@ -1392,6 +1677,8 @@ mod plan_look_tests {
                 material: None,
                 ifc_class: creabim_core::parts::PROXY.into(),
                 profile: None,
+                chimney: None,
+                was: None,
             }),
         )
     }

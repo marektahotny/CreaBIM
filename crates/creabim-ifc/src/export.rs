@@ -3,6 +3,11 @@ use crate::params::{
     CURTAIN_PSET, FOOTING_PSET, ROOM_PSET, TYPE_PSET,
 };
 use crate::step::{list, point2, point3, real, string, Ref, StepWriter};
+
+mod dss;
+mod gates;
+mod results;
+mod ufh;
 use creabim_core::{Element, ElementId, ElementKind, Model, OpeningKind};
 use glam::{DVec2, DVec3};
 use std::collections::HashMap;
@@ -142,13 +147,13 @@ impl Ctx {
     }
 
     /// A property set of single values.
-    fn pset(&mut self, name: &str, props: &[(&'static str, Prop)]) -> Ref {
+    fn pset<K: AsRef<str>>(&mut self, name: &str, props: &[(K, Prop)]) -> Ref {
         let refs: Vec<Ref> = props
             .iter()
             .map(|(k, v)| {
                 self.w.add(
                     "IFCPROPERTYSINGLEVALUE",
-                    format!("{},$,{},$", string(k), v.step()),
+                    format!("{},$,{},$", string(k.as_ref()), v.step()),
                 )
             })
             .collect();
@@ -160,7 +165,7 @@ impl Ctx {
     }
 
     /// A property set, given to `objects`.
-    fn pset_on(&mut self, objects: &[Ref], name: &str, props: &[(&'static str, Prop)]) {
+    fn pset_on<K: AsRef<str>>(&mut self, objects: &[Ref], name: &str, props: &[(K, Prop)]) {
         let set = self.pset(name, props);
         let g = self.guid();
         self.w.add(
@@ -184,6 +189,53 @@ impl Ctx {
         self.w.add(
             "IFCEXTRUDEDAREASOLID",
             format!("{prof},{pos},{},{}", self.z_axis, real(depth)),
+        )
+    }
+
+    /// An outline standing along x (its y up), pushed `depth` along −y from
+    /// `y`.
+    fn upright_extrusion(&mut self, pts: &[DVec2], y: f64, depth: f64) -> Ref {
+        let mut refs: Vec<Ref> = pts
+            .iter()
+            .map(|p| self.w.add("IFCCARTESIANPOINT", point2(p.x, p.y)))
+            .collect();
+        refs.push(refs[0]);
+        let poly = self.w.add("IFCPOLYLINE", list(&refs));
+        let prof = self
+            .w
+            .add("IFCARBITRARYCLOSEDPROFILEDEF", format!(".AREA.,$,{poly}"));
+        let pos = self.placement3d(DVec3::new(0.0, y, 0.0), Some(-DVec3::Y), Some(DVec3::X));
+        self.w.add(
+            "IFCEXTRUDEDAREASOLID",
+            format!("{prof},{pos},{},{}", self.z_axis, real(depth)),
+        )
+    }
+
+    /// A flat face anywhere in space, pushed `push` along its normal.
+    fn pushed_face(&mut self, face: &[DVec3], push: DVec3) -> Ref {
+        let z = push.normalize_or_zero();
+        let x = (face[1] - face[0]).normalize_or_zero();
+        let y = z.cross(x);
+        let mut pts: Vec<DVec2> = face
+            .iter()
+            .map(|p| DVec2::new((*p - face[0]).dot(x), (*p - face[0]).dot(y)))
+            .collect();
+        if creabim_core::polygon::signed_area2(&pts) < 0.0 {
+            pts.reverse();
+        }
+        let mut refs: Vec<Ref> = pts
+            .iter()
+            .map(|p| self.w.add("IFCCARTESIANPOINT", point2(p.x, p.y)))
+            .collect();
+        refs.push(refs[0]);
+        let poly = self.w.add("IFCPOLYLINE", list(&refs));
+        let prof = self
+            .w
+            .add("IFCARBITRARYCLOSEDPROFILEDEF", format!(".AREA.,$,{poly}"));
+        let pos = self.placement3d(face[0], Some(z), Some(x));
+        self.w.add(
+            "IFCEXTRUDEDAREASOLID",
+            format!("{prof},{pos},{},{}", self.z_axis, real(push.length())),
         )
     }
 
@@ -264,6 +316,8 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
         c.w.add("IFCSIUNIT", "*,.VOLUMEUNIT.,$,.CUBIC_METRE."),
         c.w.add("IFCSIUNIT", "*,.PLANEANGLEUNIT.,$,.RADIAN."),
     ];
+    // what the calculations' results are measured in
+    let units: Vec<Ref> = units.into_iter().chain(results::units(&mut c)).collect();
     let unit_assignment = c.w.add("IFCUNITASSIGNMENT", list(units));
     let project = c.w.add(
         "IFCPROJECT",
@@ -296,7 +350,7 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
     // Storeys, one per level.
     let mut storeys: HashMap<ElementId, (Ref, Ref)> = HashMap::new();
     let mut storey_order = Vec::new();
-    for (e, l) in model.levels() {
+    for (e, l) in model.all_levels() {
         let pl = c.local_placement(Some(bldg_pl), DVec3::new(0.0, 0.0, l.elevation), None);
         let s = c.w.add(
             "IFCBUILDINGSTOREY",
@@ -316,6 +370,7 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
                                                                         // how far each wall's axis (its location line) is from its centreline
     let mut wall_axes: HashMap<ElementId, f64> = HashMap::new();
     let joins = creabim_core::wall_joins(model);
+    let masonry_rules = creabim_core::masonry::rules(model);
     let mut by_material: HashMap<ElementId, Vec<Ref>> = HashMap::new();
     // layered elements, associated with their assembly's layer set instead
     let mut layered: Vec<(Ref, ElementId, LayerUse)> = Vec::new();
@@ -324,9 +379,15 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
     let cuts = creabim_geom::scene::cuts(model);
     let cutters: std::collections::HashSet<ElementId> = cuts.iter().map(|c| c.1).collect();
     // screen walls too: their holes are written in their shape
+    // and walls whose base stands on a sloped slab, as it follows it
     let screens: Vec<ElementId> = model
         .iter()
-        .filter(|e| creabim_core::screen::screen_of(model, e).is_some())
+        .filter(|e| {
+            creabim_core::screen::screen_of(model, e).is_some()
+                || (e.free.is_some()
+                    && matches!(e.kind, ElementKind::Wall(_) | ElementKind::Slab(_)))
+                || matches!(&e.kind, ElementKind::Wall(w) if !w.attach_base.is_empty())
+        })
         .map(|e| e.id)
         .collect();
     let mut cut_meshes: HashMap<ElementId, creabim_geom::mesh::TriMesh> =
@@ -378,6 +439,52 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
             }
         }
     }
+    // nor is a leaning wall, or one with a base of its own; one with only
+    // a top of its own is clipped by it, as one under a roof
+    for e in model.iter() {
+        let ElementKind::Wall(w) = &e.kind else {
+            continue;
+        };
+        let Some(level) = model.level(w.level) else {
+            continue;
+        };
+        let tessellated = w
+            .shape
+            .as_deref()
+            .is_some_and(|s| s.leans() || !s.base.is_empty());
+        if e.free.is_some() || !tessellated || cut_meshes.contains_key(&e.id) {
+            continue;
+        }
+        let ends = joins_now.get(&e.id).cloned().unwrap_or_default();
+        let top = creabim_core::walls::wall_profile(model, w);
+        // its openings are cut by their own
+        let m = creabim_geom::wall::wall_mesh(w, level.elevation, &[], &ends, top.as_ref());
+        cut_meshes.insert(e.id, m);
+    }
+    // a sloped slab (šikmá doska) is no upright extrusion: its own solid,
+    // tessellated, unless it is written so already
+    for e in model.iter() {
+        let ElementKind::Slab(s) = &e.kind else {
+            continue;
+        };
+        if s.slope.is_none() || cut_meshes.contains_key(&e.id) {
+            continue;
+        }
+        let Some(level) = model.level(s.level) else {
+            continue;
+        };
+        let holes = creabim_core::slab::holes_of(model, e);
+        let m = creabim_geom::scene::sloped(
+            s,
+            creabim_geom::scene::slab_mesh_with_holes(
+                &s.outline(),
+                &holes,
+                s.top(level.elevation),
+                s.vertical_thickness(),
+            ),
+        );
+        cut_meshes.insert(e.id, m);
+    }
     let layers_mode = opts.body == IfcBody::Layers;
     let elevation =
         |l: Option<ElementId>| l.and_then(|l| model.level(l)).map_or(0.0, |l| l.elevation);
@@ -385,6 +492,8 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
     let mut typed: HashMap<ElementId, Vec<Ref>> = HashMap::new();
     // ceilings over rooms, to tie to their spaces
     let mut ceilings: Vec<(ElementId, Ref)> = vec![];
+    // the gates in the fences, for their classes
+    let mut fence_gates: Vec<dss::Classed> = vec![];
     let mut of_type = |e: &Element, r: Ref| {
         if let Some(t) = &e.of_type {
             typed.entry(t.id).or_default().push(r);
@@ -504,12 +613,22 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
                 let top = creabim_core::walls::top_profile(model, wall);
                 let z0 = elevation(Some(wall.level)) + wall.base_offset;
                 let depth = top.as_ref().map_or(wall.height, |tp| {
+                    // and on both sides of where it bends or steps: a peak
+                    // between two steps counts too
                     let steps = 16;
+                    let bends = [t, -t].into_iter().flat_map(|s| {
+                        let (a, b) = (wall.start + n * s, wall.end + n * s);
+                        tp.breaks(a, b)
+                            .into_iter()
+                            .flat_map(|x| [x - 1e-6, x + 1e-6])
+                            .map(move |x| a.lerp(b, x))
+                    });
                     (0..=steps)
                         .flat_map(|i| {
                             let p = wall.start.lerp(wall.end, i as f64 / steps as f64);
                             [p + n * t, p - n * t]
                         })
+                        .chain(bends)
                         .filter_map(|p| tp.z_at(p))
                         .map(|z| z - z0)
                         .fold(wall.height, f64::max)
@@ -566,11 +685,19 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
                     "IFCPRODUCTDEFINITIONSHAPE",
                     format!("$,$,({body_rep},{axis_rep})"),
                 );
-                let r = product(&mut c, "IFCWALL", e, pl, shape, ",$,.STANDARD.");
+                // a wall that carries nothing is a partition, as the data
+                // standard has it (DSS NAB003)
+                let tail = if creabim_core::masonry::is_bearing(model, wall, &masonry_rules) {
+                    ",$,.STANDARD."
+                } else {
+                    ",$,.PARTITIONING."
+                };
+                let r = product(&mut c, "IFCWALL", e, pl, shape, tail);
+                own_form(&mut c, e, r);
                 of_type(e, r);
                 wall_refs.insert(e.id, (r, pl));
                 contained.entry(Some(wall.level)).or_default().push(r);
-                if cut.is_none() || layers_mode {
+                if cut.is_none() || layers_mode || e.free.is_some() {
                     let z = elevation(Some(wall.level));
                     write_layer_parts(
                         &mut c,
@@ -629,10 +756,17 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
                     }
                     None => c.shape("SweptSolid", &[solid]),
                 };
-                let r = product(&mut c, "IFCSLAB", e, pl, shape, ",$,.FLOOR.");
+                let tail = match creabim_core::slab::kind_of(model, slab) {
+                    creabim_core::SlabKind::Foundation | creabim_core::SlabKind::Base => {
+                        ",$,.BASESLAB."
+                    }
+                    creabim_core::SlabKind::Floor => ",$,.FLOOR.",
+                };
+                let r = product(&mut c, "IFCSLAB", e, pl, shape, tail);
+                own_form(&mut c, e, r);
                 of_type(e, r);
                 contained.entry(Some(slab.level)).or_default().push(r);
-                if cut.is_none() || layers_mode {
+                if cut.is_none() || layers_mode || e.free.is_some() {
                     let z = elevation(Some(slab.level));
                     write_layer_parts(
                         &mut c,
@@ -647,9 +781,12 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
                     );
                 }
                 // holes, and shafts passing through, as openings voiding it
+                // a sloped slab's from under its lowest to over its highest
+                let (lo, hi) = slab.top_range(0.0);
+                let (lo, hi) = (lo - slab.vertical_thickness(), hi);
                 for (i, h) in creabim_core::slab::holes_of(model, e).iter().enumerate() {
-                    let z = slab.top_offset - slab.thickness - 0.05;
-                    let solid = c.plan_extrusion(h, z, slab.thickness + 0.1);
+                    let z = lo - 0.05;
+                    let solid = c.plan_extrusion(h, z, hi - lo + 0.1);
                     c.void(r, pl, solid, &format!("{} hole {}", e.name, i + 1), None);
                 }
                 if let Some((a, _)) = creabim_core::assembly_of(model, e) {
@@ -727,14 +864,60 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
             }
             // a void is an opening in what it cuts, written below
             ElementKind::Part(p) if p.void => {}
+            // a valve or a terminal on a pipe: its body, with the class
+            // and predefined type of its kind
+            ElementKind::Valve(v) => {
+                let Some(pipe) = v.host(model) else { continue };
+                let level = pipe.level;
+                let Some(&(_, spl)) = storeys.get(&level) else {
+                    continue;
+                };
+                let Some((mesh, _)) = creabim_geom::valves::valve_mesh(model, v) else {
+                    continue;
+                };
+                let pl = c.local_placement(Some(spl), DVec3::ZERO, None);
+                let z0 = elevation(Some(level));
+                let fs = tessellate(&mut c, &mesh, |p| p - DVec3::Z * z0);
+                let shape = c.shape("Tessellation", &[fs]);
+                let kind = v.kind_def();
+                let (class, tail) = match kind {
+                    Some(k) if crate::classes::ifc4_element_tail(k.ifc.0).is_some() => {
+                        (k.ifc.0.to_ascii_uppercase(), format!(",$,.{}.", k.ifc.1))
+                    }
+                    _ => free_mesh_entity("IfcValve"),
+                };
+                let r = product(&mut c, &class, e, pl, shape, &tail);
+                let mut props = vec![
+                    ("Kind", Prop::Label(v.kind.clone())),
+                    ("System", Prop::Label(pipe.system.clone())),
+                    ("NominalDiameter", Prop::Length(pipe.nominal_mm / 1000.0)),
+                ];
+                if let Some(k) = kind {
+                    props.push(("Description", Prop::Label(k.name.to_string())));
+                    if !k.norm.is_empty() {
+                        props.push(("Standard", Prop::Label(k.norm.to_string())));
+                    }
+                }
+                c.pset_on(&[r], "CreaBIM_Valve", &props);
+                contained.entry(Some(level)).or_default().push(r);
+            }
             k if creabim_core::members::is_member(k) => {
                 let level = creabim_core::members::level_of(k);
                 let Some(&(_, spl)) = level.and_then(|l| storeys.get(&l)) else {
                     continue;
                 };
+                // a fence's gates are doors of their own, but for one cut or
+                // turned into a free form, which is one body
+                let apart = match k {
+                    ElementKind::Fence(f) if cut.is_none() && e.free.is_none() => {
+                        Some(creabim_geom::fence::apart(model, f))
+                    }
+                    _ => None,
+                };
                 // the shape as built, tessellated in the storey's frame
                 let mesh = match cut {
                     Some(m) => Some(m.clone()),
+                    None if apart.is_some() => apart.as_ref().map(|a| a.0.clone()),
                     None => creabim_geom::members::member_mesh(model, e).map(|m| m.0),
                 };
                 let Some(mesh) = mesh else { continue };
@@ -745,13 +928,16 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
                 let (class, tail) = match k {
                     ElementKind::Part(_) | ElementKind::Site(_) => part_entity(e),
                     _ => {
-                        let (class, tail) = member_entity(k);
+                        let (class, tail) = member_entity(model, k);
                         (class.to_string(), tail.to_string())
                     }
                 };
                 let r = product(&mut c, &class, e, pl, shape, &tail);
                 of_type(e, r);
                 contained.entry(level).or_default().push(r);
+                if let (ElementKind::Fence(f), Some((_, bodies))) = (k, &apart) {
+                    fence_gates.extend(gates::write(&mut c, model, e, f, bodies, (r, pl), z0));
+                }
                 if let ElementKind::Footing(f) = k {
                     // its own values, so CreaBIM reads it back as a footing
                     let host = f.host.filter(|h| model.get(*h).is_some());
@@ -760,10 +946,24 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
                 } else if let Ok(json) = serde_json::to_string(k) {
                     // its own definition, so CreaBIM reads it back as the
                     // same column, beam, roof, stair or railing
-                    let props = [("Definition", Prop::Text(json))];
+                    let mut props = vec![("Definition", Prop::Text(json))];
+                    // and a free form's own body with its calculation data
+                    if let Some(own) = e
+                        .free
+                        .as_deref()
+                        .and_then(|f| serde_json::to_string(f).ok())
+                    {
+                        props.push(("FreeForm", Prop::Text(own)));
+                    }
                     c.pset_on(&[r], crate::import::MEMBER_PSET, &props);
+                    if let ElementKind::Lift(l) = k {
+                        lift_psets(&mut c, l, r);
+                    }
+                    if let ElementKind::Pipe(p) = k {
+                        chosen_fittings(&mut c, p, r);
+                    }
                 }
-                if cut.is_none() || layers_mode {
+                if cut.is_none() || layers_mode || e.free.is_some() {
                     write_layer_parts(
                         &mut c,
                         model,
@@ -840,9 +1040,33 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
         };
         // on the wall's centreline, wherever its axis is
         let loc = wall_axes.get(&o.host).copied().unwrap_or(0.0);
-        let (pl, shape) = opening_body(&mut c, wall_pl, loc, wall, o);
+        let (pl, mut shape) = opening_body(&mut c, wall_pl, loc, wall, o);
+        // in a leaning wall it leans with it, and what fills it
+        let leaned = creabim_core::wallshape::lean(model, wall).map(|l| {
+            let z0 = elevation(Some(wall.level)) + wall.base_offset;
+            let (dir, start) = (wall.direction(), wall.start);
+            let to_local = move |p: DVec3| {
+                let q = p.truncate() - start;
+                DVec3::new(q.dot(dir) - o.offset, q.dot(dir.perp()), p.z - z0 - o.sill)
+            };
+            (l, z0, to_local)
+        });
+        if let Some((l, z0, to_local)) = &leaned {
+            // a little past the wall's faces, as the plumb one
+            let mut thicker = wall.clone();
+            if !o.is_niche() {
+                thicker.thickness += 0.1;
+            }
+            let level = z0 - wall.base_offset;
+            if let Some(mut m) = creabim_geom::opening::cut_box_mesh(o, &thicker, level) {
+                creabim_geom::wall::lean_mesh(&mut m, wall, l, *z0);
+                let body = tessellate(&mut c, &m, to_local);
+                shape = c.shape("Tessellation", &[body]);
+            }
+        }
         // a bare hole is the opening itself, under its own id
-        let hole = o.kind == OpeningKind::Hole;
+        // a niche too: an opening into the wall's face (RECESS)
+        let hole = matches!(o.kind, OpeningKind::Hole | OpeningKind::Niche);
         let (guid, name) = if hole {
             (string(&e.id.ifc_guid()), e.name.clone())
         } else {
@@ -850,7 +1074,15 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
         };
         let opening = c.w.add(
             "IFCOPENINGELEMENT",
-            format!("{guid},$,{},$,$,{pl},{shape},$,.OPENING.", string(&name)),
+            format!(
+                "{guid},$,{},$,$,{pl},{shape},$,{}",
+                string(&name),
+                if o.is_niche() {
+                    ".RECESS."
+                } else {
+                    ".OPENING."
+                }
+            ),
         );
         let g = c.guid();
         c.w.add(
@@ -877,7 +1109,26 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
             c.local_placement(Some(pl), start, None)
         };
         let mut parts = Vec::new();
-        for b in creabim_geom::opening::opening_boxes(o, wall) {
+        let asm = model
+            .get(o.host)
+            .and_then(|h| creabim_core::assembly_of(model, h))
+            .map(|x| x.1);
+        // with a shaped head, each part cut to its outline
+        let prisms = creabim_geom::opening::opening_prisms(o, wall, asm);
+        for p in prisms.iter().flatten() {
+            let (outline, y1) = if turned {
+                let x = |q: &DVec2| DVec2::new(width - q.x, q.y);
+                (p.face().iter().rev().map(x).collect(), -p.y0)
+            } else {
+                (p.face(), p.y1)
+            };
+            parts.push(c.upright_extrusion(&outline, y1, p.y1 - p.y0));
+        }
+        let boxes = match prisms {
+            Some(_) => vec![],
+            None => creabim_geom::opening::opening_boxes(o, wall, asm),
+        };
+        for b in boxes {
             let size = b.hi - b.lo;
             let lo = if turned {
                 DVec3::new(width - b.hi.x, -b.hi.y, b.lo.z)
@@ -887,13 +1138,56 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
             let pos = c.placement3d(lo, None, None);
             parts.push(c.rect_extrusion(size.truncate() / 2.0, size.x, size.y, pos, size.z));
         }
+        for r in creabim_geom::opening::garage_rails(o, wall, asm) {
+            let turn = |p: DVec3| {
+                if turned {
+                    DVec3::new(width - p.x, -p.y, p.z)
+                } else {
+                    p
+                }
+            };
+            let from = turn(DVec3::ZERO);
+            let face: Vec<DVec3> = r.face.iter().map(|p| turn(*p)).collect();
+            parts.push(c.pushed_face(&face, turn(r.push) - from));
+        }
         if parts.is_empty() {
             continue;
         }
-        let fill_shape = c.shape("SweptSolid", &parts);
+        let fill_shape = match &leaned {
+            Some((.., to_local)) => {
+                let only = std::collections::HashSet::from([e.id]);
+                let mut m = creabim_geom::mesh::TriMesh::default();
+                for i in creabim_geom::scene::build_scene_of(model, Some(&only)) {
+                    m.append(&i.mesh);
+                }
+                let body = tessellate(&mut c, &m, |p| {
+                    let q = to_local(p) - start;
+                    if turned {
+                        DVec3::new(width - q.x, -q.y, q.z)
+                    } else {
+                        q
+                    }
+                });
+                c.shape("Tessellation", &[body])
+            }
+            None => c.shape("SweptSolid", &parts),
+        };
         // hinged on the left seen along its y axis (the way it swings)
         let hinge_left = !o.flip_hand != turned;
         let (class, tail) = match o.kind {
+            OpeningKind::Door if o.is_garage() => {
+                let kind = o.garage.map(|g| g.kind.ifc_operation());
+                let (op, own) = kind.unwrap_or((".NOTDEFINED.", None));
+                (
+                    "IFCDOOR",
+                    format!(
+                        ",$,{},{},.DOOR.,{op},{}",
+                        real(o.height),
+                        real(o.width),
+                        own.map_or("$".into(), crate::step::string)
+                    ),
+                )
+            }
             OpeningKind::Door => (
                 "IFCDOOR",
                 format!(
@@ -915,7 +1209,7 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
                     real(o.width)
                 ),
             ),
-            OpeningKind::Hole => continue,
+            OpeningKind::Hole | OpeningKind::Niche => continue,
         };
         let fill = product(&mut c, class, e, fill_pl, fill_shape, &tail);
         of_type(e, fill);
@@ -1128,6 +1422,7 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
         let (class, tail) = match &t.params {
             P::Wall(w) if w.curtain.is_some() => ("IFCCURTAINWALLTYPE", ",.NOTDEFINED."),
             P::Wall(_) => ("IFCWALLTYPE", ",.STANDARD."),
+            P::Door(t) if t.garage.is_some() => ("IFCDOORTYPE", ",.DOOR.,.NOTDEFINED.,.F.,$"),
             P::Door(_) => ("IFCDOORTYPE", ",.DOOR.,.SINGLE_SWING_LEFT.,.F.,$"),
             P::Window(_) => ("IFCWINDOWTYPE", ",.WINDOW.,.SINGLE_PANEL.,.F.,$"),
             P::Slab(_) => ("IFCSLABTYPE", ",.FLOOR."),
@@ -1137,6 +1432,7 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
             P::Footing(f) => match f.kind {
                 creabim_core::FootingKind::Strip => ("IFCFOOTINGTYPE", ",.STRIP_FOOTING."),
                 creabim_core::FootingKind::Pad => ("IFCFOOTINGTYPE", ",.PAD_FOOTING."),
+                creabim_core::FootingKind::Pile => ("IFCPILETYPE", ",.BORED."),
             },
             P::Object(_) => unreachable!("object types are written above"),
         };
@@ -1171,6 +1467,16 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
             format!("{g},$,$,$,{building},{}", list(&storey_order)),
         );
     }
+    // the underfloor heating's loops, as heating surfaces (George
+    // 2026-11-30)
+    let coils = ufh::write(&mut c, model, &storeys);
+    for (level, r, _) in &coils {
+        contained.entry(Some(*level)).or_default().push(*r);
+    }
+    let mut classed: Vec<dss::Classed> = fence_gates;
+    if let Some(class) = creabim_core::dss::class(ufh::CLASS) {
+        classed.extend(coils.into_iter().map(|(_, r, p)| (r, class, p)));
+    }
     let mut keys: Vec<_> = contained.keys().copied().collect();
     keys.sort_by_key(|k| {
         k.map(|id| storeys.get(&id).map(|s| s.0 .0))
@@ -1188,6 +1494,13 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
             format!("{g},$,$,$,{},{container}", list(items)),
         );
     }
+
+    // the services' systems and circuits, and what the calculations found
+    let systems = results::write(&mut c, model, building);
+    // the walls', slabs' and roofs' U
+    results::thermal(&mut c, model);
+    // the classes of the data standard and their values
+    dss::write(&mut c, model, building, &systems, &classed);
 
     let header = format!(
         "FILE_DESCRIPTION(('ViewDefinition [DesignTransferView]'),'2;1');\n\
@@ -1256,13 +1569,16 @@ fn object_type(
     let mut curves = vec![];
     for s in o.plan_symbol() {
         let pts: Vec<DVec2> = match s {
-            creabim_core::objects::SymbolItem::Loop(mut p) => {
+            creabim_core::objects::SymbolItem::Loop(mut p)
+            | creabim_core::objects::SymbolItem::Fill(mut p)
+            | creabim_core::objects::SymbolItem::Net { points: mut p, .. } => {
                 if let Some(first) = p.first().copied() {
                     p.push(first);
                 }
                 p
             }
             creabim_core::objects::SymbolItem::Line(a, b) => vec![a, b],
+            creabim_core::objects::SymbolItem::Text { .. } => continue,
         };
         if pts.len() < 2 {
             continue;
@@ -1381,6 +1697,7 @@ fn object_type(
                 kind.predefined
             ),
         );
+        c.products.insert(oe.id, r);
         out.push((ob.level, r));
     }
     if !out.is_empty() {
@@ -1407,6 +1724,71 @@ fn layers_differ(e: &Element, joins: &HashMap<ElementId, creabim_core::WallEnds>
         ElementKind::Slab(s) => !s.layer_edges.is_empty(),
         ElementKind::Roof(r) => !r.layer_edges.is_empty(),
         _ => false,
+    }
+}
+
+/// A wall with a shape of its own, or a wall or slab turned into a free
+/// form: its definition and its own body
+/// with its calculation data, so CreaBIM reads it back as it was.
+fn own_form(c: &mut Ctx, e: &Element, r: Ref) {
+    let Some(f) = e.free.as_deref() else {
+        // a wall's own outline and lean, so it isn't read back as a plain
+        // one or a mesh
+        if matches!(&e.kind, ElementKind::Wall(w) if w.shape.is_some()) {
+            if let Ok(kind) = serde_json::to_string(&e.kind) {
+                let props = [
+                    ("Definition", Prop::Text(kind)),
+                    ("OwnShape", Prop::Bool(true)),
+                ];
+                c.pset_on(&[r], crate::import::MEMBER_PSET, &props);
+            }
+        }
+        return;
+    };
+    if let (Ok(kind), Ok(own)) = (serde_json::to_string(&e.kind), serde_json::to_string(f)) {
+        let props = [
+            ("Definition", Prop::Text(kind)),
+            ("FreeForm", Prop::Text(own)),
+        ];
+        c.pset_on(&[r], crate::import::MEMBER_PSET, &props);
+    }
+}
+
+/// A lift's load, car and use as other tools read them.
+fn lift_psets(c: &mut Ctx, l: &creabim_core::lift::Lift, r: Ref) {
+    let people = f64::from(l.persons_in());
+    let common = [
+        ("CapacityPeople", Prop::Measure("IFCCOUNTMEASURE", people)),
+        ("CapacityWeight", Prop::Measure("IFCMASSMEASURE", l.load)),
+        ("FireExit", Prop::Bool(l.evacuation)),
+    ];
+    c.pset_on(&[r], "Pset_TransportElementCommon", &common);
+    let size = |v: f64| Prop::Measure("IFCPOSITIVELENGTHMEASURE", v);
+    let car = [
+        ("FireFightingLift", Prop::Bool(l.fire)),
+        ("ClearWidth", size(l.car[0])),
+        ("ClearDepth", size(l.car[1])),
+        ("ClearHeight", size(l.car[2])),
+    ];
+    c.pset_on(&[r], "Pset_TransportElementElevator", &car);
+}
+
+/// The fittings chosen by hand at pipe `p`'s ends, by name and code, so
+/// other tools read them too.
+fn chosen_fittings(c: &mut Ctx, p: &creabim_core::mep::Pipe, r: Ref) {
+    let mut props = vec![];
+    for f in &p.fits {
+        let end = if f.end { "End" } else { "Start" };
+        for (i, x) in f.parts.iter().enumerate() {
+            let text = [x.label.as_str(), x.code.as_str()].join(" ");
+            props.push((
+                format!("{end} {}", i + 1),
+                Prop::Text(text.trim().to_string()),
+            ));
+        }
+    }
+    if !props.is_empty() {
+        c.pset_on(&[r], "CreaBIM_Fittings", &props);
     }
 }
 
@@ -1635,18 +2017,21 @@ fn opening_body(
 ) -> (Ref, Ref) {
     let eps = 0.05;
     let pl = c.local_placement(Some(wall_pl), DVec3::new(o.offset, -loc, o.sill), None);
+    // through the wall, or a niche's depth in from its face
+    let t = wall.thickness / 2.0;
+    let (s0, s1) = o.niche_span(wall).unwrap_or((-t, t));
+    let top = if s1 >= t - 1e-9 { s1 + eps } else { s1 };
+    let bottom = if s0 <= -t + 1e-9 { s0 - eps } else { s0 };
+    if let Some(p) = o.profile_on(wall) {
+        let solid = c.upright_extrusion(&p.outline(), top, top - bottom);
+        return (pl, c.shape("SweptSolid", &[solid]));
+    }
     let pos = c.placement3d(
-        DVec3::new(o.width / 2.0, wall.thickness / 2.0 + eps, o.height / 2.0),
+        DVec3::new(o.width / 2.0, top, o.height / 2.0),
         Some(-DVec3::Y),
         Some(DVec3::X),
     );
-    let solid = c.rect_extrusion(
-        DVec2::ZERO,
-        o.width,
-        o.height,
-        pos,
-        wall.thickness + 2.0 * eps,
-    );
+    let solid = c.rect_extrusion(DVec2::ZERO, o.width, o.height, pos, top - bottom);
     (pl, c.shape("SweptSolid", &[solid]))
 }
 
@@ -1736,6 +2121,7 @@ fn spaces(
             ),
         );
         by_storey.entry(r.level).or_default().push(space);
+        c.products.insert(e.id, space);
         let outdoor = [&r.occupancy, &r.department]
             .iter()
             .any(|s| s.eq_ignore_ascii_case("outdoor"));
@@ -1852,10 +2238,15 @@ fn product(c: &mut Ctx, class: &str, e: &Element, pl: Ref, shape: Ref, tail: &st
         }
         _ => tail,
     };
+    // what IFC4 has no predefined type for is named by its ObjectType
+    let kind = match e.kind {
+        ElementKind::Fence(_) => "'FENCE'",
+        _ => "$",
+    };
     let r = c.w.add(
         class,
         format!(
-            "{},$,{},$,$,{pl},{shape}{tail}",
+            "{},$,{},$,{kind},{pl},{shape}{tail}",
             string(&e.id.ifc_guid()),
             string(&e.name)
         ),
@@ -1889,8 +2280,22 @@ fn element_marks(model: &Model) -> HashMap<ElementId, String> {
     out
 }
 
+/// A ramp's tail by its flights and turns (IFC4 IfcRampTypeEnum).
+fn ramp_tail(model: &Model, s: &creabim_core::Stair) -> &'static str {
+    use creabim_core::ramp::RampShape as R;
+    let flights = s.layout(s.rise(model)).flights.len();
+    match (s.ramp_plan.map_or(R::Straight, |p| p.shape), flights) {
+        (R::L, _) => ",$,.QUARTER_TURN_RAMP.",
+        (R::Switchback, 2) => ",$,.HALF_TURN_RAMP.",
+        (R::Straight | R::Landings, 1) => ",$,.STRAIGHT_RUN_RAMP.",
+        (R::Straight | R::Landings, 2) => ",$,.TWO_STRAIGHT_RUN_RAMP.",
+        // more flights than the enumeration knows
+        _ => ",$,.NOTDEFINED.",
+    }
+}
+
 /// The STEP entity and record tail (Tag, PredefinedType) of a member.
-fn member_entity(k: &ElementKind) -> (&'static str, &'static str) {
+fn member_entity(model: &Model, k: &ElementKind) -> (&'static str, &'static str) {
     match k {
         ElementKind::Column(_) => ("IFCCOLUMN", ",$,.COLUMN."),
         ElementKind::Beam(_) => ("IFCBEAM", ",$,.BEAM."),
@@ -1903,11 +2308,33 @@ fn member_entity(k: &ElementKind) -> (&'static str, &'static str) {
                 creabim_core::RoofShape::Hip => ",$,.HIP_ROOF.",
             },
         ),
+        // a roof window: IFC4 IfcWindow SKYLIGHT ("a window in a roof"),
+        // one sash
+        // a rooflight on a kerb: IfcWindow LIGHTDOME (DSS QQA003 světlík)
+        ElementKind::RoofWindow(w) if w.on_kerb() => {
+            ("IFCWINDOW", ",$,$,$,.LIGHTDOME.,.SINGLE_PANEL.,$")
+        }
+        // a sun tunnel: IfcWindow, no predefined type (DSS QQA004
+        // světlovod gives none)
+        ElementKind::RoofWindow(w) if w.is_tunnel() => {
+            ("IFCWINDOW", ",$,$,$,.NOTDEFINED.,.SINGLE_PANEL.,$")
+        }
+        ElementKind::RoofWindow(_) => ("IFCWINDOW", ",$,$,$,.SKYLIGHT.,.SINGLE_PANEL.,$"),
+        ElementKind::Stair(s) if s.ramp.is_some() => ("IFCRAMP", ramp_tail(model, s)),
         ElementKind::Stair(s) if s.landing.is_some() => ("IFCSTAIR", ",$,.QUARTER_TURN_STAIR."),
+        ElementKind::Lift(_) => ("IFCTRANSPORTELEMENT", ",$,.ELEVATOR."),
+        ElementKind::Escalator(x) if x.walkway => ("IFCTRANSPORTELEMENT", ",$,.MOVINGWALKWAY."),
+        ElementKind::Escalator(_) => ("IFCTRANSPORTELEMENT", ",$,.ESCALATOR."),
+        ElementKind::RetainingWall(_) => ("IFCWALL", ",$,.RETAININGWALL."),
+        // IFC4 has no fence among its railings (IFC4x3 FENCE): named by
+        // its ObjectType
+        ElementKind::Fence(_) => ("IFCRAILING", ",$,.USERDEFINED."),
         ElementKind::Stair(_) => ("IFCSTAIR", ",$,.STRAIGHT_RUN_STAIR."),
         ElementKind::Footing(f) => match f.kind {
             creabim_core::FootingKind::Strip => ("IFCFOOTING", ",$,.STRIP_FOOTING."),
             creabim_core::FootingKind::Pad => ("IFCFOOTING", ",$,.PAD_FOOTING."),
+            // IFC4 IfcPile: Tag, PredefinedType, ConstructionType
+            creabim_core::FootingKind::Pile => ("IFCPILE", ",$,.BORED.,$"),
         },
         ElementKind::Pipe(p) if p.kind().is_air() => ("IFCDUCTSEGMENT", ",$,.RIGIDSEGMENT."),
         ElementKind::Pipe(_) => ("IFCPIPESEGMENT", ",$,.RIGIDSEGMENT."),

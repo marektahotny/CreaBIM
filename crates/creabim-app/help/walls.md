@@ -12,14 +12,25 @@ Hold `Shift` to keep walls square. Walls snap to corners, midpoints and other wa
 
 ## Curved walls, circles and rectangles
 
-The Wall tool's strip has four shapes:
+A palette of the **ways of drawing** opens over the view with the Wall tool. Drag it where you like, fold it to the way in use, or hide it: *Ways palette* in the tool options shows it again. *Way of drawing* there lists the same.
 
-| Shape | How |
+| Way | How |
 | --- | --- |
 | **Straight** | Click to start, click for each corner |
-| **Arc** | Its start, its end, then a point it passes through |
-| **Circle** | Its centre, then a point on it: two half walls that close a round room |
+| **Arc by three points** | Its start, its end, then a point it passes through |
+| **Arc about a centre** | Its centre, its start, then its end; the start again makes a whole circle |
+| **Tangent arc** | Goes on smoothly from the piece before, or from the end of a wall or a drafted line |
+| **Arc touching two lines** | Two straight walls or lines, then a point it passes through |
 | **Rectangle** | Two opposite corners: four walls joined at the corners |
+| **Turned rectangle** | The two ends of its first side, then how wide it is |
+| **Circle** | Its centre, then a point on it: four walls that close a round room |
+| **Ellipse** | Its centre, then the ends of both semi-axes |
+| **Smooth curve** | The points it passes through, then `Enter`; the first point again closes it |
+| **Along a line** | A drafted line, arc or circle, or a line of an underlay |
+| **Along a whole shape** | A drafted shape or a sketch: walls all along it |
+| **Between two lines** | Two parallel lines: the wall goes half way between them |
+
+Straight pieces and arcs mix in one run of walls: pick another way and go on from the last end. `C` closes the run, `Enter`, `Esc` or right-click ends it, and `Backspace` takes back the last wall. **∥** and **⊥** in the palette hold the next straight piece parallel or square to an edge you click. Lengths, angles and radii can be typed; `Tab` goes to the next field.
 
 While you draw, the wall's real shape shows as the ghost in plans and 3D, with its arc length, radius, or width × height by the pointer.
 

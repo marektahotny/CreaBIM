@@ -162,6 +162,16 @@ spec_enum! {
         Brick = "brick",
         Concrete = "concrete",
         Timber = "timber",
+        MasonryOuter = "masonry-outer",
+        MasonryInner = "masonry-inner",
+        Reinforced = "reinforced",
+        Ground = "ground",
+        EarthFill = "earth-fill",
+        Gravel = "gravel",
+        Insulation = "insulation",
+        Membrane = "membrane",
+        FormBlock = "form-block",
+        Xps = "xps",
     }
 }
 
@@ -184,6 +194,7 @@ spec_enum! {
         Wall = "wall",
         Floor = "floor",
         Roof = "roof",
+        Ceiling = "ceiling",
     }
 }
 
@@ -439,6 +450,177 @@ spec_struct! {
         /// A door opening to the wall's exterior; a window facing its
         /// interior.
         flip_facing: bool = false,
+        /// A window without its outer sill of sheet metal.
+        no_outer_sill: bool = false,
+        /// A window without its inner sill board.
+        no_inner_sill: bool = false,
+        /// A door with a threshold between its jambs.
+        threshold: bool = false,
+        /// How far the frame's outer face stands in from the outer edge
+        /// of the wall's core. Left out: on that edge in a layered wall,
+        /// in the middle of a plain one.
+        setback: Option<f64>,
+        /// How far the reveal's insulation laps over the frame.
+        reveal: Option<f64>,
+        /// How it is divided into fields, seen from outside, and how
+        /// each opens. A field is "FIX", "O-L", "O-P" (turning, hinges
+        /// left or right), "S" (tilting), "OS-L", "OS-P" (tilt and
+        /// turn), "V" (top hung), "P-L", "P-P" (sliding), "ZP-L", "ZP-P"
+        /// (lift and slide), "D-L", "D-P" (a door's leaf), with `*`
+        /// after it for a solid panel; a split is "v(1:OS-L,1:FIX)"
+        /// side by side or "h(0.3:S,0.7:OS-L)" top to bottom, each part
+        /// after its share.
+        division: Option<String>,
+        /// A door as joinery: the opening's `width` and `height` left
+        /// out are what its leaf and frame need.
+        door: Option<Door>,
+        /// What makes a door a garage door; its `width` and `height` are
+        /// then its opening's.
+        garage: Option<Garage>,
+        /// How it ends at the top. Left out: level.
+        head: Option<Head>,
+        /// A niche's depth into the wall. Left out: 0.15 m.
+        depth: Option<f64>,
+    }
+}
+
+spec_struct! {
+    /// A garage door. The room it needs round its opening, left out, is its
+    /// kind's, indicative.
+    pub struct Garage {
+        kind: GarageKind,
+        /// The panels' face.
+        finish: GarageFinish = GarageFinish::Ribbed,
+        /// How many panels. Left out: by the door's size.
+        sections: Option<u32>,
+        /// How a sectional door's tracks run.
+        track: GarageTrack = GarageTrack::Standard,
+        /// How far a high-lift track rises over the opening first. Left
+        /// out: 0.6 m.
+        lift: Option<f64>,
+        /// The width of a sectional door's wicket door, a door for people
+        /// in it. Left out: none.
+        wicket: Option<f64>,
+        /// Where the wicket door stands, seen from inside.
+        wicket_side: WicketSide = WicketSide::Left,
+        /// The room over the opening.
+        headroom: Option<f64>,
+        /// The room into the garage, from the frame.
+        backroom: Option<f64>,
+        /// The room beside the opening.
+        sideroom: Option<f64>,
+        /// A roller's box outside, not in the garage.
+        box_outside: bool = false,
+        /// An up-and-over door running back whole on tracks, not a canopy.
+        retractable: bool = false,
+    }
+}
+
+spec_enum! {
+    /// How a garage door opens.
+    pub enum GarageKind {
+        /// Level panels running up and back under the ceiling.
+        Sectional = "sectional",
+        /// A curtain of slats rolling up into a box over the head.
+        Roller = "roller",
+        /// One panel tilting up.
+        UpAndOver = "up_and_over",
+        /// Upright panels running along the side wall on the left, seen
+        /// from inside.
+        SideLeft = "side_left",
+        /// The same on the right.
+        SideRight = "side_right",
+    }
+}
+
+spec_enum! {
+    /// The face of a garage door's panels.
+    pub enum GarageFinish {
+        Ribbed = "ribbed",
+        Flat = "flat",
+        Grooved = "grooved",
+        /// A row of windows in the top panel.
+        GlazedTop = "glazed_top",
+    }
+}
+
+spec_enum! {
+    /// The tracks of a sectional garage door.
+    pub enum GarageTrack {
+        Standard = "standard",
+        LowHeadroom = "low_headroom",
+        /// Up over the opening first, then back.
+        HighLift = "high_lift",
+    }
+}
+
+spec_enum! {
+    /// Where a wicket door stands in a garage door.
+    pub enum WicketSide {
+        Left = "left",
+        Centre = "centre",
+        Right = "right",
+    }
+}
+
+spec_struct! {
+    /// How a door, a window or a bare hole ends at the top: an arch, a
+    /// triangle, a slope. The opening's height is measured to its top.
+    pub struct Head {
+        shape: HeadShape,
+        /// How far it rises above where its sides end, or its corners'
+        /// radius or cut. Left out: the shape's usual one, from the
+        /// opening's width. The semicircular arch and the round opening
+        /// have none of their own.
+        rise: Option<f64>,
+        /// A sloping head higher on its left seen from outside, not its
+        /// right.
+        flip: bool = false,
+    }
+}
+
+spec_enum! {
+    /// The shape of an opening's head.
+    pub enum HeadShape {
+        /// A flat arch, a piece of a circle.
+        Segmental = "segmental",
+        /// Half a circle.
+        Round = "round",
+        /// Half an ellipse.
+        Elliptical = "elliptical",
+        /// A pointed (gothic) arch.
+        Pointed = "pointed",
+        Triangle = "triangle",
+        /// Its two corners cut off.
+        Trapezoid = "trapezoid",
+        /// Sloping one way.
+        Slanted = "slanted",
+        /// Its two corners rounded.
+        Radiused = "radiused",
+        /// The whole opening round (a door: a semicircular arch).
+        Circle = "circle",
+    }
+}
+
+spec_struct! {
+    /// A door as joinery: its leaf's nominal size, its frame, its fire
+    /// rating.
+    pub struct Door {
+        /// The leaf's nominal width, without the frame.
+        leaf_width: f64 = 0.8,
+        /// The leaf's nominal height.
+        leaf_height: f64 = 1.97,
+        /// "steel", "aluminium", "timber" or "lining" (a timber lining
+        /// with architraves).
+        frame: String,
+        /// What the leaf is made of: "timber", "steel" or "aluminium".
+        leaf: Option<String>,
+        /// A fire door's rating, as "EW 30/D3".
+        fire_rating: Option<String>,
+        /// A fire door with a closer.
+        self_closing: bool = true,
+        /// A smoke tight fire door.
+        smoke_tight: bool = false,
     }
 }
 
@@ -448,6 +630,9 @@ spec_enum! {
         Door = "door",
         Window = "window",
         Hole = "hole",
+        /// A recess into one face of the wall (`depth` deep), the
+        /// interior's unless `flip_facing`.
+        Niche = "niche",
     }
 }
 
@@ -913,6 +1098,51 @@ spec_enum! {
         Rooms = "rooms",
         /// The take-off by material.
         Materials = "materials",
+        /// The drawn window list (výpis okien).
+        WindowList = "window_list",
+        /// The drawn door list (výpis dverí).
+        DoorList = "door_list",
+        /// The legend of a services drawing: pipes and sanitary fixtures.
+        ServicesLegend = "services_legend",
+        /// The list of the documentation: the sheets by part.
+        Documents = "documents",
+        MaterialLegend = "material_legend",
+        PipeList = "pipe_list",
+        ElectricalList = "electrical_list",
+        GasList = "gas_list",
+        RoomLegend = "room_legend",
+        FireZones = "fire_zones",
+        FireFacades = "fire_facades",
+        Occupancy = "occupancy",
+        BoardDiagram = "board_diagram",
+        LintelList = "lintel_list",
+        VentilationHrv = "ventilation_hrv",
+        HeaterList = "heater_list",
+        BuildingFigures = "building_figures",
+        EnclosedVolume = "enclosed_volume",
+        FireRisk = "fire_risk",
+        FlashingTable = "flashing_table",
+        Identification = "identification",
+        LintelPositions = "lintel_positions",
+        RingBeamList = "ring_beam_list",
+        DrainSections = "drain_sections",
+        WaterAxonometry = "water_axonometry",
+        TimberList = "timber_list",
+        SteelList = "steel_list",
+        KariList = "kari_list",
+        FloorBuildUps = "floor_build_ups",
+        BuildUpLegend = "build_up_legend",
+        FinishLegend = "finish_legend",
+        LoadList = "load_list",
+        HeatingScheme = "heating_scheme",
+        TrussReactions = "truss_reactions",
+        RebarDetail = "rebar_detail",
+        RebarList = "rebar_list",
+        CesspitDetail = "cesspit_detail",
+        ShaftDetail = "shaft_detail",
+        PipeBedding = "pipe_bedding",
+        ConnectionProfile = "connection_profile",
+        ChamberDetail = "chamber_detail",
     }
 }
 

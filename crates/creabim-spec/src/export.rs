@@ -76,6 +76,10 @@ fn some_if(v: f64, keep: bool) -> Option<f64> {
 
 /// Can the format describe this element as it is?
 fn covered(model: &Model, e: &Element) -> bool {
+    // its own body has no words in the format
+    if e.free.is_some() {
+        return false;
+    }
     match &e.kind {
         ElementKind::Wall(w) => w.curtain.is_none(),
         ElementKind::ElementType(t) if matches!(t.params, core::TypeParams::Object(_)) => {
@@ -182,6 +186,7 @@ pub fn export(model: &Model) -> Exported {
     for e in model.iter() {
         if !keep.contains(&e.id) {
             let kind = match &e.kind {
+                _ if e.free.is_some() => "free form",
                 ElementKind::Wall(w) if w.curtain.is_some() => "curtain wall",
                 ElementKind::ElementType(_) if covered(model, e) => "type",
                 ElementKind::ElementType(t) => match t.params {
@@ -271,6 +276,7 @@ pub fn export(model: &Model) -> Exported {
                     core::AssemblyUse::Wall => f::AssemblyUsage::Wall,
                     core::AssemblyUse::Floor => f::AssemblyUsage::Floor,
                     core::AssemblyUse::Roof => f::AssemblyUsage::Roof,
+                    core::AssemblyUse::Ceiling => f::AssemblyUsage::Ceiling,
                 },
                 layers: a
                     .layers
@@ -533,7 +539,8 @@ pub fn export(model: &Model) -> Exported {
                 })
             }
             ElementKind::Tag(t) => {
-                lost_notes += usize::from(t.style.is_some() || !t.fields.is_empty());
+                lost_notes +=
+                    usize::from(t.style.is_some() || !t.fields.is_empty() || t.is_custom());
                 spec.tags.push(f::Tag {
                     view: ids.get(t.view).unwrap_or_default(),
                     element: ids.get(t.host).unwrap_or_default(),
@@ -596,6 +603,16 @@ fn material(e: &Element, id: &str, m: &core::Material) -> f::Material {
         core::Hatch::Brick => f::Hatch::Brick,
         core::Hatch::Concrete => f::Hatch::Concrete,
         core::Hatch::Timber => f::Hatch::Timber,
+        core::Hatch::MasonryOuter => f::Hatch::MasonryOuter,
+        core::Hatch::MasonryInner => f::Hatch::MasonryInner,
+        core::Hatch::Reinforced => f::Hatch::Reinforced,
+        core::Hatch::Ground => f::Hatch::Ground,
+        core::Hatch::EarthFill => f::Hatch::EarthFill,
+        core::Hatch::Gravel => f::Hatch::Gravel,
+        core::Hatch::FormBlock => f::Hatch::FormBlock,
+        core::Hatch::Xps => f::Hatch::Xps,
+        core::Hatch::Insulation => f::Hatch::Insulation,
+        core::Hatch::Membrane => f::Hatch::Membrane,
     };
     let text = |s: &String| (!s.is_empty()).then(|| s.clone());
     let unit = |v: f32, d: f32| (v != d).then_some(short(v));
@@ -783,6 +800,7 @@ fn opening(e: &Element, id: &str, o: &core::Opening, ids: &Ids) -> f::Opening {
         core::OpeningKind::Door => f::OpeningKind::Door,
         core::OpeningKind::Window => f::OpeningKind::Window,
         core::OpeningKind::Hole => f::OpeningKind::Hole,
+        core::OpeningKind::Niche => f::OpeningKind::Niche,
     };
     let typed = e.of_type.is_some();
     let default_sill = if o.kind == core::OpeningKind::Window {
@@ -809,6 +827,56 @@ fn opening(e: &Element, id: &str, o: &core::Opening, ids: &Ids) -> f::Opening {
         frame: (own(e, Param::Frame) && (typed || !o.frame.is_default())).then(|| frame(&o.frame)),
         flip_hand: o.flip_hand,
         flip_facing: o.flip_facing,
+        no_outer_sill: o.no_outer_sill,
+        no_inner_sill: o.no_inner_sill,
+        threshold: o.threshold,
+        setback: o.setback,
+        reveal: o.reveal,
+        division: o.division.as_ref().map(|d| d.code()),
+        door: o.door.as_ref().map(|d| f::Door {
+            leaf_width: d.nom_width,
+            leaf_height: d.nom_height,
+            frame: d.frame.code().into(),
+            leaf: Some(d.leaf.code().into()),
+            fire_rating: d.fire.as_ref().map(|x| x.rating.clone()),
+            self_closing: d.fire.as_ref().is_none_or(|x| x.self_closing),
+            smoke_tight: d.fire.as_ref().is_some_and(|x| x.smoke_tight),
+        }),
+        garage: o.garage.map(|g| f::Garage {
+            kind: garage_kind(g.kind),
+            finish: garage_finish(g.finish),
+            sections: g.sections,
+            track: garage_track(g.track),
+            lift: g.lift,
+            wicket: g.wicket.map(|w| w.width),
+            wicket_side: garage_side(g.wicket.map(|w| w.side).unwrap_or_default()),
+            headroom: g.headroom,
+            backroom: g.backroom,
+            sideroom: g.sideroom,
+            box_outside: g.box_outside,
+            retractable: g.retractable,
+        }),
+        head: o.head.map(|h| f::Head {
+            shape: head_shape(h.kind),
+            rise: h.rise,
+            flip: h.flip,
+        }),
+        depth: o.niche_depth,
+    }
+}
+
+fn head_shape(k: core::headshape::HeadKind) -> f::HeadShape {
+    use core::headshape::HeadKind as K;
+    match k {
+        K::Segmental => f::HeadShape::Segmental,
+        K::Round => f::HeadShape::Round,
+        K::Elliptical => f::HeadShape::Elliptical,
+        K::Pointed => f::HeadShape::Pointed,
+        K::Triangle => f::HeadShape::Triangle,
+        K::Trapezoid => f::HeadShape::Trapezoid,
+        K::Slanted => f::HeadShape::Slanted,
+        K::Radiused => f::HeadShape::Radiused,
+        K::Circle => f::HeadShape::Circle,
     }
 }
 
@@ -926,6 +994,7 @@ fn site_element(e: &Element, id: &str, s: &site::Site, ids: &Ids) -> f::SiteElem
             top,
             thickness,
             pattern,
+            ..
         } => {
             out.kind = f::SiteKind::Area;
             out.outline = boundary.clone();
@@ -968,6 +1037,7 @@ fn site_element(e: &Element, id: &str, s: &site::Site, ids: &Ids) -> f::SiteElem
             slope,
             pit,
             topsoil,
+            ..
         } => {
             out.kind = if *pit {
                 f::SiteKind::Pit
@@ -1069,6 +1139,47 @@ fn view(e: &Element, id: &str, v: &core::View, ids: &Ids) -> f::View {
                 core::ScheduleCategory::Fixtures => f::ScheduleCategory::Fixtures,
                 core::ScheduleCategory::Rooms => f::ScheduleCategory::Rooms,
                 core::ScheduleCategory::Materials => f::ScheduleCategory::Materials,
+                core::ScheduleCategory::WindowList => f::ScheduleCategory::WindowList,
+                core::ScheduleCategory::DoorList => f::ScheduleCategory::DoorList,
+                core::ScheduleCategory::ServicesLegend => f::ScheduleCategory::ServicesLegend,
+                core::ScheduleCategory::Documents => f::ScheduleCategory::Documents,
+                core::ScheduleCategory::MaterialLegend => f::ScheduleCategory::MaterialLegend,
+                core::ScheduleCategory::PipeList => f::ScheduleCategory::PipeList,
+                core::ScheduleCategory::ElectricalList => f::ScheduleCategory::ElectricalList,
+                core::ScheduleCategory::GasList => f::ScheduleCategory::GasList,
+                core::ScheduleCategory::RoomLegend => f::ScheduleCategory::RoomLegend,
+                core::ScheduleCategory::FireZones => f::ScheduleCategory::FireZones,
+                core::ScheduleCategory::FireFacades => f::ScheduleCategory::FireFacades,
+                core::ScheduleCategory::Occupancy => f::ScheduleCategory::Occupancy,
+                core::ScheduleCategory::BoardDiagram => f::ScheduleCategory::BoardDiagram,
+                core::ScheduleCategory::LintelList => f::ScheduleCategory::LintelList,
+                core::ScheduleCategory::VentilationHrv => f::ScheduleCategory::VentilationHrv,
+                core::ScheduleCategory::HeaterList => f::ScheduleCategory::HeaterList,
+                core::ScheduleCategory::BuildingFigures => f::ScheduleCategory::BuildingFigures,
+                core::ScheduleCategory::EnclosedVolume => f::ScheduleCategory::EnclosedVolume,
+                core::ScheduleCategory::FireRisk => f::ScheduleCategory::FireRisk,
+                core::ScheduleCategory::FlashingTable => f::ScheduleCategory::FlashingTable,
+                core::ScheduleCategory::DrainSections => f::ScheduleCategory::DrainSections,
+                core::ScheduleCategory::WaterAxonometry => f::ScheduleCategory::WaterAxonometry,
+                core::ScheduleCategory::Identification => f::ScheduleCategory::Identification,
+                core::ScheduleCategory::LintelPositions => f::ScheduleCategory::LintelPositions,
+                core::ScheduleCategory::RingBeamList => f::ScheduleCategory::RingBeamList,
+                core::ScheduleCategory::TimberList => f::ScheduleCategory::TimberList,
+                core::ScheduleCategory::SteelList => f::ScheduleCategory::SteelList,
+                core::ScheduleCategory::KariList => f::ScheduleCategory::KariList,
+                core::ScheduleCategory::FloorBuildUps => f::ScheduleCategory::FloorBuildUps,
+                core::ScheduleCategory::BuildUpLegend => f::ScheduleCategory::BuildUpLegend,
+                core::ScheduleCategory::FinishLegend => f::ScheduleCategory::FinishLegend,
+                core::ScheduleCategory::LoadList => f::ScheduleCategory::LoadList,
+                core::ScheduleCategory::HeatingScheme => f::ScheduleCategory::HeatingScheme,
+                core::ScheduleCategory::TrussReactions => f::ScheduleCategory::TrussReactions,
+                core::ScheduleCategory::RebarDetail => f::ScheduleCategory::RebarDetail,
+                core::ScheduleCategory::RebarList => f::ScheduleCategory::RebarList,
+                core::ScheduleCategory::CesspitDetail => f::ScheduleCategory::CesspitDetail,
+                core::ScheduleCategory::ShaftDetail => f::ScheduleCategory::ShaftDetail,
+                core::ScheduleCategory::PipeBedding => f::ScheduleCategory::PipeBedding,
+                core::ScheduleCategory::ConnectionProfile => f::ScheduleCategory::ConnectionProfile,
+                core::ScheduleCategory::ChamberDetail => f::ScheduleCategory::ChamberDetail,
             });
         }
     }
@@ -1080,4 +1191,43 @@ fn view(e: &Element, id: &str, v: &core::View, ids: &Ids) -> f::View {
         });
     }
     out
+}
+
+fn garage_kind(v: core::garage::GarageKind) -> f::GarageKind {
+    use core::garage::GarageKind as K;
+    match v {
+        K::Sectional => f::GarageKind::Sectional,
+        K::Roller => f::GarageKind::Roller,
+        K::UpAndOver => f::GarageKind::UpAndOver,
+        K::SideLeft => f::GarageKind::SideLeft,
+        K::SideRight => f::GarageKind::SideRight,
+    }
+}
+
+fn garage_finish(v: core::garage::GarageFinish) -> f::GarageFinish {
+    use core::garage::GarageFinish as K;
+    match v {
+        K::Ribbed => f::GarageFinish::Ribbed,
+        K::Flat => f::GarageFinish::Flat,
+        K::Grooved => f::GarageFinish::Grooved,
+        K::GlazedTop => f::GarageFinish::GlazedTop,
+    }
+}
+
+fn garage_track(v: core::garage::GarageTrack) -> f::GarageTrack {
+    use core::garage::GarageTrack as K;
+    match v {
+        K::Standard => f::GarageTrack::Standard,
+        K::LowHeadroom => f::GarageTrack::LowHeadroom,
+        K::HighLift => f::GarageTrack::HighLift,
+    }
+}
+
+fn garage_side(v: core::garage::WicketSide) -> f::WicketSide {
+    use core::garage::WicketSide as K;
+    match v {
+        K::Left => f::WicketSide::Left,
+        K::Centre => f::WicketSide::Centre,
+        K::Right => f::WicketSide::Right,
+    }
 }

@@ -41,6 +41,14 @@ pub struct Part {
     /// updates it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// A Schiedel chimney (George 2026-11-27): its outline and flue come
+    /// from the system and type picked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chimney: Option<crate::chimney::Chimney>,
+    /// A sweep detached from its wall ([`crate::detach`]): the path along
+    /// the wall it had, to follow it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<Path>,
 }
 
 fn is_false(v: &bool) -> bool {
@@ -147,6 +155,8 @@ impl Part {
             material: None,
             ifc_class: proxy(),
             profile: None,
+            chimney: None,
+            was: None,
         }
     }
 
@@ -159,6 +169,40 @@ impl Part {
             material: None,
             ifc_class: proxy(),
             profile: None,
+            chimney: None,
+            was: None,
+        }
+    }
+
+    /// A Schiedel chimney `c` centred on `at`, its block's sides along
+    /// `dir`, from `base` above `level` up `height`.
+    pub fn chimney(
+        level: ElementId,
+        c: crate::chimney::Chimney,
+        at: DVec2,
+        dir: DVec2,
+        base: f64,
+        height: f64,
+    ) -> Self {
+        let (outline, holes) = c.shape(at, dir);
+        let mut p = Self::extrusion(level, outline, base, height);
+        if let Form::Extrusion { holes: h, .. } = &mut p.form {
+            *h = holes;
+        }
+        p.ifc_class = "IfcChimney".into();
+        p.chimney = Some(c);
+        p
+    }
+
+    /// Redraws a chimney's outline and flue after its system or type
+    /// changed, where it stood.
+    pub fn reshape_chimney(&mut self) {
+        let Some(c) = self.chimney else {
+            return;
+        };
+        if let Form::Extrusion { outline, holes, .. } = &mut self.form {
+            let (at, dir) = crate::chimney::Chimney::placement(outline);
+            (*outline, *holes) = c.shape(at, dir);
         }
     }
 
@@ -170,6 +214,9 @@ impl Part {
 
     /// "Extrusion", "Sweep", "Void"...: what it is called by default.
     pub fn label(&self) -> &'static str {
+        if self.chimney.is_some() && !self.void {
+            return "Chimney";
+        }
         match (&self.form, self.void) {
             (Form::Extrusion { .. }, false) => "Extrusion",
             (Form::Sweep { .. }, false) => "Sweep",
@@ -470,6 +517,14 @@ pub fn element_bounds(model: &Model, e: &Element) -> Option<(DVec3, DVec3)> {
         ElementKind::Wall(w) => {
             let t = DVec2::splat(w.thickness);
             let base = z0(w.level) + w.base_offset;
+            // a leaning wall reaches out as far as it leans
+            let out = w.shape.as_ref().map_or(0.0, |s| {
+                s.lean
+                    .iter()
+                    .map(|a| a.to_radians().tan().abs() * w.height)
+                    .fold(0.0, f64::max)
+            });
+            let t = t + DVec2::splat(out);
             let top = if w.attach_top.is_empty() {
                 w.height
             } else {
@@ -526,6 +581,52 @@ pub fn void_cuts(model: &Model) -> Vec<(ElementId, ElementId)> {
         }
     }
     out
+}
+
+/// Every chimney and what it passes through: (target, chimney), in
+/// model order. A chimney cuts the walls, slabs, roofs and ceilings it
+/// meets as if it were a solid block of its outline (George 2026-12-20),
+/// so its flues and shafts run open through them; it stays drawn itself.
+pub fn chimney_cuts(model: &Model) -> Vec<(ElementId, ElementId)> {
+    let chimneys: Vec<(ElementId, (DVec3, DVec3))> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Part(p) if p.chimney.is_some() && !p.void => {
+                Some((e.id, p.bounds(model)?))
+            }
+            _ => None,
+        })
+        .collect();
+    if chimneys.is_empty() {
+        return vec![];
+    }
+    let mut out = vec![];
+    for e in model.iter() {
+        let bounds = match &e.kind {
+            ElementKind::Wall(w) if w.curtain.is_none() => element_bounds(model, e),
+            ElementKind::Slab(_) | ElementKind::Roof(_) => element_bounds(model, e),
+            ElementKind::Ceiling(c) => flat_bounds(&c.boundary).map(|(lo, hi)| {
+                let z = crate::members::elevation(model, c.level) + c.height;
+                (lo.extend(z - 0.5), hi.extend(z + c.thickness + 0.5))
+            }),
+            _ => None,
+        };
+        let Some((lo, hi)) = bounds else {
+            continue;
+        };
+        for (c, (clo, chi)) in &chimneys {
+            let eps = 1e-6;
+            if *c != e.id && clo.cmplt(hi - eps).all() && lo.cmplt(*chi - eps).all() {
+                out.push((e.id, *c));
+            }
+        }
+    }
+    out
+}
+
+/// Is `id` a chimney?
+pub fn is_chimney(model: &Model, id: ElementId) -> bool {
+    matches!(model.get(id).map(|e| &e.kind), Some(ElementKind::Part(p)) if p.chimney.is_some() && !p.void)
 }
 
 /// Is `id` a void?
@@ -763,6 +864,55 @@ mod tests {
         let m = Model::from_elements([lv, near, far, firebox]).unwrap();
         assert_eq!(void_cuts(&m), vec![(cid, vid)]);
         assert!(is_void(&m, vid) && !is_void(&m, cid));
+    }
+
+    #[test]
+    fn a_chimney_cuts_the_slab_it_passes_through() {
+        let lv = level();
+        let l = lv.id;
+        let chimney = Element::new(
+            "Komín",
+            ElementKind::Part(Part::chimney(
+                l,
+                crate::chimney::Chimney::default(),
+                DVec2::new(1.0, 1.0),
+                DVec2::X,
+                0.0,
+                6.0,
+            )),
+        );
+        let through = Element::new(
+            "Strop",
+            ElementKind::Slab(Slab::new(
+                l,
+                crate::polygon::rectangle(DVec2::ZERO, DVec2::new(4.0, 4.0)),
+                0.25,
+            )),
+        );
+        let far = Element::new(
+            "Slab",
+            ElementKind::Slab(Slab::new(
+                l,
+                crate::polygon::rectangle(DVec2::new(10.0, 10.0), DVec2::new(12.0, 12.0)),
+                0.2,
+            )),
+        );
+        let (cid, sid) = (chimney.id, through.id);
+        let mut m = Model::from_elements([lv, chimney, through, far]).unwrap();
+        // the slab lies 2.8 m up, the chimney runs through it
+        let before = m.get(sid).unwrap().clone();
+        let mut after = before.clone();
+        if let ElementKind::Slab(s) = &mut after.kind {
+            s.top_offset = 2.8;
+        }
+        crate::Transaction::new("up")
+            .replace(before, after)
+            .apply(&mut m)
+            .unwrap();
+        assert_eq!(chimney_cuts(&m), vec![(sid, cid)]);
+        assert!(is_chimney(&m, cid) && !is_chimney(&m, sid));
+        // a chimney is no void: it cuts nothing as one
+        assert!(void_cuts(&m).is_empty());
     }
 
     #[test]

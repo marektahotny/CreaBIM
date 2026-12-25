@@ -4,10 +4,11 @@
 //! (lengths, radii, horizontal, vertical, perpendicular, parallel, equal)
 //! are added in the Properties panel and shown on the sketch.
 
+use crate::drawways::{self, Side, Way};
 use crate::planview::{PaneKind, Xf};
 use creabim_core::{
-    bulge_through, Constraint, Curve, Document, Element, ElementId, ElementKind, FreeMesh, Model,
-    ModelError, SegmentKind, Sketch, Transaction, Workplane,
+    Constraint, Curve, Document, Element, ElementId, ElementKind, FreeMesh, Model, ModelError,
+    SegmentKind, Sketch, Transaction, Workplane,
 };
 use eframe::egui::{self, Color32, Pos2, Stroke};
 use glam::{DVec2, DVec3};
@@ -172,6 +173,169 @@ pub fn hint(shape: Shape, draft: Option<&SketchDraft>) -> String {
     .into()
 }
 
+static NETWORK: std::sync::Mutex<Option<creabim_core::utility::NetKind>> =
+    std::sync::Mutex::new(None);
+
+/// The kind of utility network the sketch tool draws now (the Cadastre
+/// tab's "Utility network" button), or none for plain sketches.
+pub fn network() -> Option<creabim_core::utility::NetKind> {
+    NETWORK.lock().map(|n| *n).unwrap_or(None)
+}
+
+/// Make the sketch tool draw utility networks of `kind`, or plain sketches.
+pub fn set_network(kind: Option<creabim_core::utility::NetKind>) {
+    if let Ok(mut n) = NETWORK.lock() {
+        *n = kind;
+    }
+    if kind.is_some() {
+        set_mark(None);
+        set_surface(None);
+        clear_turning();
+    }
+}
+
+static SURFACE: std::sync::Mutex<Option<creabim_core::utility::SurfaceKind>> =
+    std::sync::Mutex::new(None);
+
+/// The kind of ground surface the sketch tool outlines now (the Cadastre
+/// tab's "Kind of surface" button), or none.
+pub fn surface() -> Option<creabim_core::utility::SurfaceKind> {
+    SURFACE.lock().map(|n| *n).unwrap_or(None)
+}
+
+/// Make the sketch tool outline ground surfaces of `kind`, or not.
+pub fn set_surface(kind: Option<creabim_core::utility::SurfaceKind>) {
+    if let Ok(mut n) = SURFACE.lock() {
+        *n = kind;
+    }
+    if kind.is_some() {
+        if let Ok(mut n) = NETWORK.lock() {
+            *n = None;
+        }
+        if let Ok(mut n) = MARK.lock() {
+            *n = None;
+        }
+        clear_turning();
+    }
+}
+
+static TURNING: std::sync::Mutex<Option<creabim_core::turning::TurningArea>> =
+    std::sync::Mutex::new(None);
+
+/// The turning area the sketch tool lays now (the Cadastre tab's
+/// "Turning area": two clicks, the road's axis where it starts to widen
+/// and the way into it), or none.
+pub fn turning() -> Option<creabim_core::turning::TurningArea> {
+    TURNING.lock().map(|n| *n).unwrap_or(None)
+}
+
+/// Make the sketch tool lay turning areas like `t`, or not.
+pub fn set_turning(t: Option<creabim_core::turning::TurningArea>) {
+    if let Ok(mut n) = TURNING.lock() {
+        *n = t;
+    }
+    if t.is_some() {
+        if let Ok(mut n) = NETWORK.lock() {
+            *n = None;
+        }
+        if let Ok(mut n) = SURFACE.lock() {
+            *n = None;
+        }
+        if let Ok(mut n) = MARK.lock() {
+            *n = None;
+        }
+        if let Ok(mut n) = ROAD.lock() {
+            *n = None;
+        }
+    }
+}
+
+static NET_STATE: std::sync::Mutex<creabim_core::utility::NetState> =
+    std::sync::Mutex::new(creabim_core::utility::NetState::Proposed);
+
+/// Whether the networks drawn now are proposed, existing or to go.
+pub fn net_state() -> creabim_core::utility::NetState {
+    NET_STATE.lock().map(|n| *n).unwrap_or_default()
+}
+
+pub fn set_net_state(s: creabim_core::utility::NetState) {
+    if let Ok(mut n) = NET_STATE.lock() {
+        *n = s;
+    }
+}
+
+static MARK: std::sync::Mutex<Option<creabim_core::utility::SiteMark>> =
+    std::sync::Mutex::new(None);
+
+/// The site plan symbol the sketch tool places now (two clicks: where,
+/// and the way it faces), or none.
+pub fn mark() -> Option<creabim_core::utility::SiteMark> {
+    MARK.lock().map(|n| *n).unwrap_or(None)
+}
+
+pub fn set_mark(m: Option<creabim_core::utility::SiteMark>) {
+    if let Ok(mut n) = MARK.lock() {
+        *n = m;
+    }
+    if m.is_some() {
+        if let Ok(mut n) = NETWORK.lock() {
+            *n = None;
+        }
+        if let Ok(mut n) = SURFACE.lock() {
+            *n = None;
+        }
+        clear_turning();
+    }
+}
+
+fn clear_turning() {
+    if let Ok(mut n) = TURNING.lock() {
+        *n = None;
+    }
+    if let Ok(mut n) = ROAD.lock() {
+        *n = None;
+    }
+}
+
+static ROAD: std::sync::Mutex<Option<creabim_core::road::RoadKind>> = std::sync::Mutex::new(None);
+
+/// The road or footpath the sketch tool lays along its axis now (the
+/// Cadastre tab's "Road" and "Footpath"), or none.
+pub fn road() -> Option<creabim_core::road::RoadKind> {
+    ROAD.lock().map(|n| *n).unwrap_or(None)
+}
+
+static ALONG: std::sync::Mutex<creabim_core::road::Along> =
+    std::sync::Mutex::new(creabim_core::road::Along::Axis);
+
+/// The line of a road the sketch tool's clicks lay it along: its axis or
+/// an edge (the last one chosen in Properties).
+pub fn road_along() -> creabim_core::road::Along {
+    ALONG.lock().map(|a| *a).unwrap_or_default()
+}
+
+pub fn set_road_along(a: creabim_core::road::Along) {
+    if let Ok(mut n) = ALONG.lock() {
+        *n = a;
+    }
+}
+
+/// Make the sketch tool lay roads or footpaths of `kind` along the axis
+/// clicked, or not.
+pub fn set_road(kind: Option<creabim_core::road::RoadKind>) {
+    if kind.is_some() {
+        set_network(None);
+        set_mark(None);
+        set_surface(None);
+        if let Ok(mut n) = TURNING.lock() {
+            *n = None;
+        }
+    }
+    if let Ok(mut n) = ROAD.lock() {
+        *n = kind;
+    }
+}
+
 /// A sketch being drawn. The plane is in model coordinates (absolute
 /// heights) until the sketch is finished and given a level.
 #[derive(Clone, Debug)]
@@ -188,6 +352,11 @@ pub struct SketchDraft {
     pub arc_end: Option<DVec2>,
     /// A circle's radius, once its second click is in.
     radius: Option<f64>,
+    /// How an arc is drawn: through a point, about a centre (`arc_end` is
+    /// then the centre) or on from the side before.
+    way: Way,
+    /// How far an arc about a centre has been turned, radians.
+    turn: f64,
 }
 
 pub enum Click {
@@ -206,14 +375,75 @@ impl SketchDraft {
             shape: Shape::Line,
             arc_end: None,
             radius: None,
+            way: Way::Arc,
+            turn: 0.0,
         }
+    }
+
+    /// Draw the next side this way (an outline tool's choice).
+    pub fn draw_way(&mut self, way: Way) {
+        let shape = if way == Way::Line {
+            Shape::Line
+        } else {
+            Shape::Arc
+        };
+        if self.shape != shape || (shape == Shape::Arc && self.way != way) {
+            self.arc_end = None;
+            self.turn = 0.0;
+            self.shape = shape;
+            if shape == Shape::Arc {
+                self.way = way;
+            }
+        }
+    }
+
+    /// Follow the pointer round an arc's centre.
+    pub fn track(&mut self, p: DVec2) {
+        if let (Way::ArcCentre, Some(c), Some(a)) = (self.way, self.arc_end, self.points.last()) {
+            self.turn = drawways::turned(self.turn, c, *a, p);
+        }
+    }
+
+    /// The way the last side left its end.
+    fn dir(&self) -> Option<DVec2> {
+        let n = self.points.len();
+        (n >= 2).then(|| {
+            let k = match self.kinds.get(n - 2) {
+                Some(SegmentKind::Arc { bulge }) => *bulge,
+                _ => 0.0,
+            };
+            creabim_core::drawpath::end_direction(self.points[n - 2], self.points[n - 1], k)
+        })
+    }
+
+    /// The points clicked made into the whole shape `way`; false when they
+    /// make none.
+    pub fn whole(&mut self, way: Way) -> bool {
+        let Some(path) = way
+            .shape(&self.points, creabim_core::drawpath::TOLERANCE)
+            .filter(|p| p.closed)
+        else {
+            return false;
+        };
+        self.kinds = path
+            .pieces()
+            .iter()
+            .map(|(_, _, k)| match k.abs() < 1e-9 {
+                true => SegmentKind::Line,
+                false => SegmentKind::Arc { bulge: *k },
+            })
+            .collect();
+        self.points = path.points;
+        true
     }
 
     /// Whether a click on the first point would close the outline.
     fn closes_at_first(&self) -> bool {
         match self.shape {
             Shape::Line => self.points.len() >= 3,
-            Shape::Arc => self.points.len() >= 2 && self.arc_end.is_none(),
+            Shape::Arc => {
+                self.points.len() >= 2 && (self.arc_end.is_none() || self.way == Way::ArcCentre)
+            }
             Shape::Circle | Shape::Rectangle => false,
         }
     }
@@ -261,33 +491,30 @@ impl SketchDraft {
                 self.radius = Some(r);
                 Some(Click::Closed)
             }
-            Shape::Arc => match self.arc_end {
-                None => {
-                    if last.distance(p) < 1e-6 {
-                        return None;
+            Shape::Arc => {
+                match drawways::side(self.way, last, self.dir(), self.arc_end, self.turn, p) {
+                    Side::Nothing => None,
+                    Side::Held(q) => {
+                        self.arc_end = Some(q);
+                        self.turn = 0.0;
+                        Some(Click::Added)
                     }
-                    self.arc_end = Some(p);
-                    Some(Click::Added)
+                    Side::Done(end, bulge) => {
+                        self.arc_end = None;
+                        self.turn = 0.0;
+                        self.kinds.push(if bulge == 0.0 {
+                            SegmentKind::Line
+                        } else {
+                            SegmentKind::Arc { bulge }
+                        });
+                        if self.points.len() >= 2 && end.distance(first) < 1e-6 {
+                            return Some(Click::Closed);
+                        }
+                        self.points.push(end);
+                        Some(Click::Added)
+                    }
                 }
-                Some(end) => {
-                    let bulge = bulge_through(last, end, p);
-                    if bulge.abs() > 50.0 {
-                        // too near an end to say which way the arc runs
-                        return None;
-                    }
-                    self.arc_end = None;
-                    self.kinds.push(if bulge.abs() < 1e-6 {
-                        SegmentKind::Line
-                    } else {
-                        SegmentKind::Arc { bulge }
-                    });
-                    if self.points.len() >= 2 && end.distance(first) < 1e-9 {
-                        return Some(Click::Closed);
-                    }
-                    self.points.push(end);
-                    Some(Click::Added)
-                }
-            },
+            }
             Shape::Line => {
                 if self.points.len() >= 3 && p.distance(first) < 1e-9 {
                     self.kinds.push(SegmentKind::Line);
@@ -398,6 +625,9 @@ impl SketchDraft {
             return Err("Draw a wall opening on a wall's face.".into());
         };
         let o = creabim_core::Opening {
+            niche_depth: None,
+            head: None,
+            garage: None,
             host,
             kind: creabim_core::OpeningKind::Hole,
             offset: u0,
@@ -408,6 +638,17 @@ impl SketchDraft {
             frame: Default::default(),
             flip_hand: false,
             flip_facing: false,
+            no_outer_sill: false,
+            no_inner_sill: false,
+            threshold: false,
+            threshold_material: None,
+            penetration: None,
+            setback: None,
+            reveal: None,
+            division: None,
+            door: None,
+            texts: None,
+            performance: None,
         };
         let e = Element::new("Opening", ElementKind::Opening(o));
         let id = e.id;
@@ -421,8 +662,92 @@ impl SketchDraft {
         if self.points.len() < 2 && self.radius.is_none() {
             return Ok(None);
         }
-        let sketch = self.placed(doc, closed);
-        let e = Element::new("Sketch", ElementKind::Sketch(sketch));
+        let mut sketch = self.placed(doc, closed);
+        // drawn in a site plan, it is the site plan's
+        sketch.view = self.pane.filter(|v| {
+            matches!(doc.model().get(*v).map(|e| &e.kind),
+                Some(ElementKind::View(w)) if w.graphics.range.is_site())
+        });
+        // a road or footpath along the axis clicked: a paved area of the
+        // site laid from it (crate::road)
+        if let Some(kind) = road() {
+            if sketch.points.len() < 2 || self.radius.is_some() {
+                return Ok(None);
+            }
+            let axis: Vec<DVec2> = sketch
+                .points
+                .iter()
+                .map(|p| sketch.plane.to_model(*p).truncate())
+                .collect();
+            let level = sketch
+                .level
+                .or_else(|| doc.model().site_level())
+                .or_else(|| doc.model().levels().next().map(|(e, _)| e.id));
+            let Some(level) = level else {
+                return Ok(None);
+            };
+            let mut road = creabim_core::road::Road::new(kind, axis);
+            road.along = road_along();
+            let Some(site) = creabim_core::road::area(level, road) else {
+                return Ok(None);
+            };
+            let name = crate::i18n::t(kind.label()).to_string();
+            let e = Element::new(name, ElementKind::Site(site));
+            let id = e.id;
+            doc.commit(Transaction::new("Draw road").insert(e))?;
+            return Ok(Some(id));
+        }
+        // drawn with the Cadastre tab's utility network button
+        if let Some(t) = turning() {
+            // a turning area: its figure laid from the two clicks
+            let [a, b, ..] = sketch.points[..] else {
+                return Ok(None);
+            };
+            let x = (b - a).normalize_or_zero();
+            if x == DVec2::ZERO {
+                return Ok(None);
+            }
+            let s = creabim_core::turning::shape(t);
+            sketch.points = s.points.iter().map(|p| a + x.rotate(*p)).collect();
+            sketch.kinds = s.kinds;
+            sketch.circle = None;
+            sketch.closed = true;
+            sketch.surface = Some(creabim_core::utility::GroundSurface {
+                turning: Some(t),
+                ..Default::default()
+            });
+        } else if let Some(m) = mark() {
+            sketch.mark = Some(m);
+            sketch.points.truncate(2);
+            sketch.closed = false;
+        } else if let Some(kind) = network() {
+            sketch.net = Some(creabim_core::utility::UtilityLine {
+                kind,
+                state: net_state(),
+                ..Default::default()
+            });
+        } else if let Some(kind) = surface() {
+            // an outline of a surface is always closed
+            if sketch.points.len() < 3 && sketch.circle.is_none() {
+                return Ok(None);
+            }
+            sketch.closed = true;
+            sketch.surface = Some(creabim_core::utility::GroundSurface {
+                kind,
+                note: String::new(),
+                fire_access: None,
+                turning: None,
+            });
+        }
+        // named for what it is, so it reads in Properties and lists
+        let name = if sketch.surface.as_ref().is_some_and(|g| g.turning.is_some()) {
+            crate::i18n::t("Turning area").to_string()
+        } else if is_surface(&sketch) {
+            crate::i18n::t("Kind of surface").to_string()
+        } else {
+            "Sketch".to_string()
+        };
+        let e = Element::new(name, ElementKind::Sketch(sketch));
         let id = e.id;
         doc.commit(Transaction::new("Draw sketch").insert(e))?;
         Ok(Some(id))
@@ -535,28 +860,28 @@ impl SketchDraft {
             }
         }
         let last = *self.points.last().unwrap_or(&DVec2::ZERO);
+        // an arc, drawn as an outline's sides are
+        if let (Shape::Arc, Some(h)) = (self.shape, hover) {
+            let g = drawways::side_ghost(self.way, last, self.dir(), self.arc_end, self.turn, h);
+            drawways::draw_ghost(painter, &at, &g, None, h);
+        }
         // what the next click would add, and its size
-        let ghost = hover.map(|h| match (self.shape, self.arc_end) {
-            (Shape::Circle, _) if self.points.len() == 1 => {
-                let r = h.distance(self.points[0]);
-                let c = Curve::Arc {
-                    center: self.points[0],
-                    radius: r,
-                    start: 0.0,
-                    sweep: std::f64::consts::TAU,
-                };
-                (c, format!("R {}", crate::units::len(r)))
-            }
-            (Shape::Arc, Some(end)) => {
-                let c = Curve::arc(last, end, bulge_through(last, end, h).clamp(-50.0, 50.0));
-                let r = match c {
-                    Curve::Arc { radius, .. } => format!("R {}", crate::units::len(radius)),
-                    Curve::Line(..) => crate::units::len(last.distance(end)),
-                };
-                (c, r)
-            }
-            _ => (Curve::Line(last, h), crate::units::len(h.distance(last))),
-        });
+        let ghost =
+            hover
+                .filter(|_| self.shape != Shape::Arc)
+                .map(|h| match (self.shape, self.arc_end) {
+                    (Shape::Circle, _) if self.points.len() == 1 => {
+                        let r = h.distance(self.points[0]);
+                        let c = Curve::Arc {
+                            center: self.points[0],
+                            radius: r,
+                            start: 0.0,
+                            sweep: std::f64::consts::TAU,
+                        };
+                        (c, format!("R {}", crate::units::len(r)))
+                    }
+                    _ => (Curve::Line(last, h), crate::units::len(h.distance(last))),
+                });
         // a rectangle shows whole, with its two sides
         let boxed = self.shape == Shape::Rectangle && self.points.len() == 1;
         let ghost = match (boxed, hover) {
@@ -715,7 +1040,7 @@ pub fn properties(ui: &mut egui::Ui, sk: &mut Sketch) -> Edit {
         .count();
     match sk.circle {
         Some(_) => {
-            ui.label("A circle");
+            ui.label(crate::i18n::t("A circle"));
         }
         None => {
             let n = sk.segment_count();
@@ -768,7 +1093,7 @@ pub fn properties(ui: &mut egui::Ui, sk: &mut Sketch) -> Edit {
     // column, a remove icon at its end (MU35)
     ui.add_space(4.0);
     crate::props::row(ui, "Constraints", |ui| {
-        ui.label(format!("{}", sk.constraints.len()))
+        ui.label(crate::i18n::tr(&format!("{}", sk.constraints.len())))
     });
     if sk.constraints.is_empty() {
         crate::props::note(ui, "None yet. Add one below; the sketch moves to meet it.");
@@ -1046,6 +1371,187 @@ pub fn draw_marks_in_pane(
         }
     }
     draw_marks(painter, model, selection, &project, &show);
+}
+
+/// Is it an outline of a kind of ground surface (the Cadastre tab's
+/// "Kind of surface"), not a network or a site symbol?
+pub fn is_surface(sk: &Sketch) -> bool {
+    sk.surface.is_some() && sk.net.is_none() && sk.mark.is_none()
+}
+
+/// The sketch as an outline of a kind of ground surface (George
+/// 2026-12-15): its kind and what is written after it. The name of the
+/// change, if any.
+pub fn surface_fields(ui: &mut egui::Ui, sk: &mut Sketch) -> Option<&'static str> {
+    use creabim_core::utility::{GroundSurface, SurfaceKind};
+    if sk.net.is_some() || sk.mark.is_some() || !sk.closed {
+        return None;
+    }
+    let t = crate::i18n::t;
+    let mut label = None;
+    let width = ui.available_width().min(220.0);
+    let now = sk.surface.as_ref().map(|g| g.kind);
+    crate::app::helpui::combo(ui, "Kind of surface")
+        .selected_text(match now {
+            Some(k) => t(k.label()).to_string(),
+            None => t("– none –").to_string(),
+        })
+        .width(width)
+        .show_ui(ui, |ui| {
+            if ui.selectable_label(now.is_none(), t("– none –")).clicked() && now.is_some() {
+                sk.surface = None;
+                label = Some("Kind of surface");
+            }
+            for k in SurfaceKind::ALL {
+                if ui.selectable_label(now == Some(k), t(k.label())).clicked() && now != Some(k) {
+                    let mut g = sk.surface.clone().unwrap_or(GroundSurface {
+                        kind: k,
+                        note: String::new(),
+                        fire_access: None,
+            turning: None,
+                    });
+                    g.kind = k;
+                    sk.surface = Some(g);
+                    label = Some("Kind of surface");
+                }
+            }
+        })
+        .response
+        .on_hover_text(t(
+            "What the ground is inside this outline: the long profiles of the water and sewer connections split their row \"Kind of surface\" where the route crosses it. Not printed.",
+        ));
+    if let Some(g) = sk.surface.as_mut() {
+        crate::props::row(ui, "Description", |ui| {
+            if ui
+                .add(egui::TextEdit::singleline(&mut g.note).hint_text("cesta III. triedy č. 1295"))
+                .on_hover_text(t("Written after the kind in the long profile"))
+                .changed()
+            {
+                label = Some("Kind of surface");
+            }
+        });
+        if let Some(mut area) = g.turning {
+            let was = area;
+            // the figure's number alone in the box, its vehicle written
+            // whole under it (no cut text)
+            crate::app::helpui::combo(ui, "Turning area")
+                .selected_text(format!("{} {}", t("Fig."), area.figure.number()))
+                .width(width)
+                .show_ui(ui, |ui| {
+                    for f in creabim_core::turning::TurningFigure::ALL {
+                        ui.selectable_value(&mut area.figure, f, t(f.label()));
+                    }
+                })
+                .response
+                .on_hover_text(t(
+                    "The figure of the draft STN 73 6110 for public discussion (14.1) it is laid from: its outline, the free zone of 1,00 m round it and its dimensions, as the figure draws them. Changing it lays the new figure at the same mouth.",
+                ));
+            ui.add(egui::Label::new(egui::RichText::new(t(area.figure.label())).small()).wrap());
+            if area.figure.one_sided() {
+                crate::props::switch(ui, &mut area.mirrored, "Widens to the right")
+                    .on_hover_text(t(
+                        "The draft lays a one-sided turning area on the left of the way in (14.1.5); switch on to mirror it.",
+                    ));
+            }
+            if area != was {
+                // laid anew at the same mouth, if the outline still is the
+                // figure's
+                if let Some((o, x)) = creabim_core::turning::frame_of(was, &sk.points) {
+                    let s = creabim_core::turning::shape(area);
+                    sk.points = s.points.iter().map(|p| o + x.rotate(*p)).collect();
+                    sk.kinds = s.kinds;
+                    g.turning = Some(area);
+                    label = Some("Turning area");
+                }
+            }
+        }
+        let mut on = g.is_fire_access();
+        if crate::props::switch(ui, &mut on, "Fire access road")
+            .on_hover_text(t(
+                "Decree 94/2004 Z. z. § 82 (3): a free width of at least 3 m and at least 80 kN on one axle, a parking lane not counted. A road counts unless switched off; switch it on for a drive on the plot only where it is built so. The fire safety check measures the distance to the building and its entrance from these.",
+            ))
+            .changed()
+        {
+            g.fire_access = if on == g.kind.is_road() { None } else { Some(on) };
+            label = Some("Kind of surface");
+        }
+    }
+    label
+}
+
+/// The sketch as a utility network in the site plan (PilonDesigner's
+/// Inžinierska sieť): its kind, whether existing, proposed or to go, and
+/// what is written after its code. The name of the change, if any.
+pub fn network_fields(ui: &mut egui::Ui, sk: &mut Sketch) -> Option<&'static str> {
+    use creabim_core::utility::{NetKind, NetState};
+    let t = crate::i18n::t;
+    let mut label = None;
+    let width = ui.available_width().min(220.0);
+    let now = sk.net.as_ref().map(|n| n.kind);
+    crate::app::helpui::combo(ui, "Utility network")
+        .selected_text(match now {
+            Some(k) => format!("{} – {}", k.code(), t(k.label())),
+            None => t("– a plain line –").to_string(),
+        })
+        .width(width)
+        .show_ui(ui, |ui| {
+            if ui.selectable_label(now.is_none(), t("– a plain line –")).clicked() && now.is_some() {
+                sk.net = None;
+                label = Some("Utility network");
+            }
+            for k in NetKind::ALL {
+                let text = format!("{} – {}", k.code(), t(k.label()));
+                if ui.selectable_label(now == Some(k), text).clicked() && now != Some(k) {
+                    let mut n = sk.net.clone().unwrap_or_default();
+                    n.kind = k;
+                    sk.net = Some(n);
+                    label = Some("Utility network");
+                }
+            }
+        })
+        .response
+        .on_hover_text(t(
+            "Colour, line type, layer and code by the kind of network: proposed heavy, existing thin, cancelled with crosses; a sewer has arrows the way it was drawn",
+        ));
+    let Some(n) = sk.net.as_mut() else {
+        return label;
+    };
+    let state = n.state;
+    crate::app::helpui::combo(ui, "State")
+        .selected_text(t(state.label()))
+        .width(width)
+        .show_ui(ui, |ui| {
+            for st in NetState::ALL {
+                if ui.selectable_label(state == st, t(st.label())).clicked() && state != st {
+                    n.state = st;
+                    label = Some("Utility network");
+                }
+            }
+        });
+    crate::props::row(ui, "Description", |ui| {
+        if ui
+            .add(egui::TextEdit::singleline(&mut n.note).hint_text("DN 150"))
+            .on_hover_text(t("Written after the code in the line: a size, a material"))
+            .changed()
+        {
+            label = Some("Utility network");
+        }
+    });
+    if n.takes_depth() {
+        let mut d = n.depth.unwrap_or(0.0);
+        crate::props::row(ui, "Depth of the pipe's bottom", |ui| {
+            if crate::props::fill(ui, crate::units::drag(&mut d).range(0.0..=20.0))
+                .on_hover_text(t(
+                    "How deep the bottom of the public pipe lies under the ground where the connection joins it, m: the long profile of the connection computes its heights above sea level (Bpv) from it and from the project's ±0,000. 0 = not entered.",
+                ))
+                .changed()
+            {
+                n.depth = (d > 1e-6).then_some(d);
+                label = Some("Utility network");
+            }
+        });
+    }
+    label
 }
 
 #[cfg(test)]

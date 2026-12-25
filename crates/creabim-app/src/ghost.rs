@@ -39,9 +39,15 @@ pub fn shows(tool: Tool) -> bool {
         Tool::Door
             | Tool::Window
             | Tool::Opening
+            | Tool::Niche
             | Tool::Column
             | Tool::Footing
             | Tool::Stair
+            | Tool::Lift
+            | Tool::Escalator
+            | Tool::Ramp
+            | Tool::RetainingWall
+            | Tool::Gate
             | Tool::Mass
             | Tool::Object
             | Tool::Planting
@@ -63,6 +69,8 @@ fn scratch_state(state: &PlanState) -> PlanState {
     st.wall_thickness = state.wall_thickness;
     st.wall_location = state.wall_location;
     st.wall_flip = state.wall_flip;
+    // the ghost shows no tags: don't make them (each one drew the plans)
+    st.tag_new = false;
     st
 }
 
@@ -78,6 +86,9 @@ pub fn simulate(
 ) -> Option<Ghost> {
     if !shows(tool) || state.pending.is_some() {
         return None;
+    }
+    if tool == Tool::Gate {
+        return crate::fenceui::gate_ghost(model, p, state);
     }
     let mut doc = Document::from_model(model.clone());
     let mut st = scratch_state(state);

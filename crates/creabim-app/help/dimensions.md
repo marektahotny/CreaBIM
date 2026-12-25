@@ -43,7 +43,13 @@ With nothing selected, `D` picks the Dimension tool; with a selection, `D` shows
 
 ## Angles
 
-Pick the **Angle** tool. Click two lines (wall faces, edges), then where the arc goes. Or click the corner and one point on each arm. The side you place the arc on picks the inside or outside angle.
+Pick the **Angle dimension** tool. Click two lines (wall faces, edges), then where the arc goes. Or click the corner and one point on each arm. The side you place the arc on picks the inside or outside angle.
+
+## Slopes
+
+Pick **Slope dimension** on the Annotate tab. In a section or elevation, click a sloping line (a roof, a ramp, terrain, a pipe) or two points on it, then the side the arrow goes: an arrow pointing down the slope is drawn beside it, with the slope written over it. In the tool options pick how it reads: **%** (`2,5 %`), **°** (`35°`) or **1:n** (`1:40`). It follows the line when what it is on moves.
+
+In a plan every line is level, so there the slope is typed: set **Slope in a plan** in the tool options, then click two points the way the slope falls and the side the arrow goes. Change what a placed one reads in *Properties*.
 
 ## Radius and diameter
 
@@ -54,6 +60,10 @@ Pick **Radius** or **Diameter**. Click an arc or circle (a door swing, a sketch 
 Pick **Arc length**. Click an arc, or its start, a point on it and its end, then where the dimension goes.
 
 ![A radius and an arc length on a door swing](img/dimensions.jpg)
+
+## Measure
+
+Pick **Measure** on the Annotate tab and click two points in a plan or section: the distance between them shows with its run across (Δx) and up (Δy) and its angle, and stays until the next click. Nothing is added to the drawing. It snaps as drawing does; `Shift` keeps it level or plumb; `Esc` cancels. On a sheet it measures the paper 1:1 in mm.
 
 ## How they look
 

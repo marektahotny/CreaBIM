@@ -26,6 +26,8 @@ New terrain is flat at its level and covered in *Grass* from the material librar
 
 The app listens for the map on this computer only, and answers the map's own site only.
 
+**Parcel numbers from the cadastre** (*Cadastre › Map underlays*) asks the cadastre's public service for the numbers of the parcels the map leaves without one, for the long profiles. Only the parcels' coordinates are sent, and only when you click it. When a long profile is made and numbers are missing, CreaBIM asks whether to get them.
+
 ### A map package
 
 **Map package** on the *Cadastre* tab puts in a ZIP from Pilon Map Downloader, as PilonDesigner does: pick the ZIP with a plan open, and its files are unpacked into a folder of the same name beside it.

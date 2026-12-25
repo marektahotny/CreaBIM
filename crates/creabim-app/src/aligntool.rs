@@ -51,7 +51,7 @@ impl AlignMode {
         match self {
             AlignMode::Align => "Turn the edge you pick parallel to the reference and move it flush",
             AlignMode::Extend => {
-                "Stretch or trim the end of a wall, beam or grid line you pick to meet the reference"
+                "Stretch or trim the end of a wall, beam, pipe, duct or grid line you pick to meet the reference"
             }
             AlignMode::Stretch => {
                 "Stretch the edge or face you pick to the reference, the rest staying put: a wall end or side, a slab or roof edge, a beam end, a column top"
@@ -96,7 +96,7 @@ pub fn hint(state: &AlignState) -> &'static str {
     match (state.reference.is_some(), state.mode) {
         (false, _) => "Align: click the reference line: a wall face, slab edge, centre line (dashed purple), guide, grid line or a temporary guide.",
         (true, AlignMode::Align) => "Now click the edge to align to it: the element turns parallel and moves flush. Esc lets go of the reference.",
-        (true, AlignMode::Extend) => "Now click near the end of a wall, beam or grid line to stretch it to the reference. Esc lets go of the reference.",
+        (true, AlignMode::Extend) => "Now click near the end of a wall, beam, pipe, duct or grid line to stretch or trim it to the reference. Esc lets go of the reference.",
         (true, AlignMode::Stretch) => "Now click the edge to stretch to it: a wall end or face, slab or roof edge, beam end, column top or bottom. The rest stays put. Esc lets go of the reference.",
     }
 }
@@ -348,6 +348,58 @@ pub fn click(
                     return Ok(());
                 }
             }
+        }
+        // a pipe or duct: its end nearer the click on along it (or back)
+        // to the reference, at the height its own run gives there, so one
+        // falling keeps its slope (George 2026-11-30: extend and trim
+        // pipes, also in fall); the pipes joined there follow it
+        (AlignMode::Extend | AlignMode::Stretch, PaneKind::Plan { .. })
+            if matches!(e.kind, ElementKind::Pipe(_)) =>
+        {
+            let mut now = e.clone();
+            let ElementKind::Pipe(p) = &mut now.kind else {
+                return Ok(());
+            };
+            let (a, b) = (p.start.truncate(), p.end.truncate());
+            if a.distance(b) < 1e-6 {
+                state.status = Some(
+                    "A vertical pipe has no end in plan to extend; extend the pipe joined to it."
+                        .into(),
+                );
+                return Ok(());
+            }
+            let Some(hit) = meet(a, b, r0, r1) else {
+                state.status =
+                    Some("It runs parallel to the reference, so it never meets it.".into());
+                return Ok(());
+            };
+            let run = b - a;
+            let t = (hit - a).dot(run) / run.length_squared();
+            let z = p.start.z + (p.end.z - p.start.z) * t;
+            let at = hit.extend(z);
+            if raw.distance(a) <= raw.distance(b) {
+                p.start = at;
+            } else {
+                p.end = at;
+            }
+            if p.start.truncate().distance(p.end.truncate()) < 0.01 {
+                state.status = Some("That would leave the pipe with no length.".into());
+                return Ok(());
+            }
+            // what is joined to the end that went goes with it
+            let mut changed = vec![now.clone()];
+            let follow = creabim_core::joins::follow(model, &mut changed);
+            let mut tx = Transaction::new("Extend to reference").replace(e.clone(), now);
+            for (o, n) in follow {
+                tx = tx.replace(o, n);
+            }
+            doc.commit(tx)?;
+            selection.only(e.id);
+            state.status = Some(
+                "Extend to reference. Click more ends to extend or trim them to the same reference; Esc lets it go."
+                    .into(),
+            );
+            return Ok(());
         }
         (AlignMode::Extend | AlignMode::Stretch, PaneKind::Plan { .. }) => {
             let mut now = e.clone();

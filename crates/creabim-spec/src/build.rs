@@ -474,6 +474,16 @@ fn hatch(h: f::Hatch) -> core::Hatch {
         f::Hatch::Brick => core::Hatch::Brick,
         f::Hatch::Concrete => core::Hatch::Concrete,
         f::Hatch::Timber => core::Hatch::Timber,
+        f::Hatch::MasonryOuter => core::Hatch::MasonryOuter,
+        f::Hatch::MasonryInner => core::Hatch::MasonryInner,
+        f::Hatch::Reinforced => core::Hatch::Reinforced,
+        f::Hatch::Ground => core::Hatch::Ground,
+        f::Hatch::EarthFill => core::Hatch::EarthFill,
+        f::Hatch::Gravel => core::Hatch::Gravel,
+        f::Hatch::FormBlock => core::Hatch::FormBlock,
+        f::Hatch::Xps => core::Hatch::Xps,
+        f::Hatch::Insulation => core::Hatch::Insulation,
+        f::Hatch::Membrane => core::Hatch::Membrane,
     }
 }
 
@@ -585,10 +595,17 @@ fn assembly(c: &mut Ctx, a: &f::Assembly, at: &Path) {
             f::AssemblyUsage::Wall => core::AssemblyUse::Wall,
             f::AssemblyUsage::Floor => core::AssemblyUse::Floor,
             f::AssemblyUsage::Roof => core::AssemblyUse::Roof,
+            f::AssemblyUsage::Ceiling => core::AssemblyUse::Ceiling,
         },
         layers,
         description: a.description.clone().unwrap_or_default(),
+        fire_resistance: String::new(),
         wrap: Default::default(),
+        thermal: None,
+        plinth: None,
+        r_required: None,
+        grid: None,
+        drywall: None,
     };
     c.insert(
         &a.id,
@@ -888,8 +905,56 @@ fn opening(c: &mut Ctx, o: &f::Opening, at: &Path) {
         f::OpeningKind::Door => core::OpeningKind::Door,
         f::OpeningKind::Window => core::OpeningKind::Window,
         f::OpeningKind::Hole => core::OpeningKind::Hole,
+        f::OpeningKind::Niche => core::OpeningKind::Niche,
     };
+    let division = match o.division.as_deref().map(core::joinery::FrameNode::parse) {
+        Some(Ok(d)) => Some(d),
+        Some(Err(e)) => {
+            c.err(&at.key("division"), e);
+            None
+        }
+        None => None,
+    };
+    let door = o.door.as_ref().and_then(|d| {
+        let dat = at.key("door");
+        let Some(frame) = core::joinery::DoorFrame::of_code(&d.frame) else {
+            c.err(
+                &dat.key("frame"),
+                format!(
+                    "`{}` is not one of steel, aluminium, timber, lining",
+                    d.frame
+                ),
+            );
+            return None;
+        };
+        let leaf = match d.leaf.as_deref() {
+            None => core::joinery::DoorMaterial::Timber,
+            Some(l) => match core::joinery::DoorMaterial::of_code(l) {
+                Some(m) => m,
+                None => {
+                    c.err(
+                        &dat.key("leaf"),
+                        format!("`{l}` is not one of timber, steel, aluminium"),
+                    );
+                    return None;
+                }
+            },
+        };
+        Some(core::joinery::DoorSpec {
+            frame,
+            leaf,
+            nom_width: c.l(d.leaf_width),
+            nom_height: c.l(d.leaf_height),
+            fire: d.fire_rating.as_ref().map(|r| core::joinery::FireDoor {
+                rating: r.clone(),
+                self_closing: d.self_closing,
+                smoke_tight: d.smoke_tight,
+            }),
+            jamb: None,
+        })
+    });
     let opening = core::Opening {
+        niche_depth: o.depth.map(|v| c.l(v)),
         host,
         kind,
         offset: 0.0,
@@ -904,14 +969,46 @@ fn opening(c: &mut Ctx, o: &f::Opening, at: &Path) {
         frame: Default::default(),
         flip_hand: o.flip_hand,
         flip_facing: o.flip_facing,
+        no_outer_sill: o.no_outer_sill,
+        no_inner_sill: o.no_inner_sill,
+        threshold: o.threshold,
+        threshold_material: None,
+        penetration: None,
+        setback: o.setback.map(|v| c.l(v)),
+        reveal: o.reveal.map(|v| c.l(v)),
+        division,
+        door,
+        garage: o.garage.as_ref().map(|g| core::garage::GarageDoor {
+            kind: garage_kind(&g.kind),
+            finish: garage_finish(&g.finish),
+            sections: g.sections,
+            track: garage_track(&g.track),
+            lift: g.lift.map(|v| c.l(v)),
+            wicket: g.wicket.map(|v| core::garage::Wicket {
+                width: c.l(v),
+                side: garage_side(&g.wicket_side),
+            }),
+            headroom: g.headroom.map(|v| c.l(v)),
+            backroom: g.backroom.map(|v| c.l(v)),
+            sideroom: g.sideroom.map(|v| c.l(v)),
+            box_outside: g.box_outside,
+            retractable: g.retractable,
+        }),
+        head: o.head.as_ref().map(|h| core::headshape::Head {
+            kind: head_kind(&h.shape),
+            rise: h.rise.map(|v| c.l(v)),
+            flip: h.flip,
+        }),
+        texts: None,
+        performance: None,
     };
     let mut e = Element::new(name_of(&o.name, &o.id), ElementKind::Opening(opening));
     let typed = match o.kind {
         f::OpeningKind::Door => stamp(c, &mut e, &o.r#type, f::TypeCategory::Door, at),
         f::OpeningKind::Window => stamp(c, &mut e, &o.r#type, f::TypeCategory::Window, at),
-        f::OpeningKind::Hole => {
+        f::OpeningKind::Hole | f::OpeningKind::Niche => {
             if o.r#type.is_some() {
-                c.err(&at.key("type"), "a hole has no type");
+                c.err(&at.key("type"), "a hole or a niche has no type");
                 false
             } else {
                 true
@@ -921,7 +1018,16 @@ fn opening(c: &mut Ctx, o: &f::Opening, at: &Path) {
     if !typed {
         return c.fail(&o.id);
     }
-    if o.r#type.is_none() {
+    // a door as joinery says what opening it needs
+    let needs = match &e.kind {
+        ElementKind::Opening(op) => op.door.as_ref().map(|d| d.opening()),
+        _ => None,
+    };
+    if let (Some((dw, dh)), ElementKind::Opening(op)) = (needs, &mut e.kind) {
+        op.width = dw;
+        op.height = dh;
+    }
+    if o.r#type.is_none() && needs.is_none() {
         for (v, key) in [(o.width, "width"), (o.height, "height")] {
             if v.is_none() {
                 c.err(at, format!("an opening needs `{key}` or a `type`"));
@@ -1078,6 +1184,10 @@ fn roof(c: &mut Ctx, r: &f::Roof, at: &Path) {
         material: None,
         assembly: None,
         holes: r.holes.iter().map(|h| c.pts(h)).collect(),
+        slopes: vec![],
+        battens: None,
+        butts: vec![],
+        planes: None,
     };
     let mut e = Element::new(name_of(&r.name, &r.id), ElementKind::Roof(roof));
     if !stamp(c, &mut e, &r.r#type, f::TypeCategory::Roof, at) {
@@ -1123,6 +1233,12 @@ fn column(c: &mut Ctx, col: &f::Column, at: &Path) {
         height: col.height.map(|h| c.l(h)),
         material: None,
         section: None,
+        in_wall: None,
+        wrap: None,
+        piece: None,
+        mark_at: None,
+        framing: None,
+        rebar: None,
         top: match top {
             Some(t) => core::WallTop::UpToLevel {
                 level: t,
@@ -1178,6 +1294,12 @@ fn beam(c: &mut Ctx, b: &f::Beam, at: &Path) {
         up: None,
         extend: [0.0, 0.0],
         cuts: [None, None],
+        lintel: None,
+        wrap: None,
+        piece: None,
+        framing: None,
+        rebar: None,
+        mark_at: None,
     };
     let mut e = Element::new(name_of(&b.name, &b.id), ElementKind::Beam(beam));
     if !stamp(c, &mut e, &b.r#type, f::TypeCategory::Beam, at) {
@@ -1226,6 +1348,7 @@ fn stair(c: &mut Ctx, s: &f::Stair, at: &Path) {
             left: l.turn == f::Side::Left,
         }),
         material,
+        ..core::Stair::new(level, c.p(s.start), s.direction)
     };
     c.insert(
         &s.id,
@@ -1277,7 +1400,7 @@ fn railing(c: &mut Ctx, r: &f::Railing, at: &Path) {
         post_spacing: c.l(r.post_spacing),
         stair,
         material,
-        rail_profile: None,
+        ..core::Railing::new(level, vec![])
     };
     c.insert(
         &r.id,
@@ -1436,6 +1559,9 @@ fn site_element(c: &mut Ctx, s: &f::SiteElement, at: &Path) {
                     top: c.l(s.top),
                     thickness,
                     pattern,
+                    layers: vec![],
+                    buildup: String::new(),
+                    road: None,
                 }
             }
         }
@@ -1453,6 +1579,8 @@ fn site_element(c: &mut Ctx, s: &f::SiteElement, at: &Path) {
                 slope,
                 pit: s.kind == f::SiteKind::Pit,
                 topsoil: c.l(s.topsoil),
+                fill: vec![],
+                fill_under: vec![],
             }
         }
         f::SiteKind::Plant => {
@@ -1601,7 +1729,23 @@ fn room(c: &mut Ctx, r: &f::Room, at: &Path) {
         occupancy: r.occupancy.clone(),
         department: r.department.clone(),
         height: r.height.map(|h| c.l(h)),
+        fire_zone: String::new(),
+        fire_use: String::new(),
+        design_count: None,
+        load_use: String::new(),
+        fire_load: String::new(),
+        fire_ps: None,
+        fire_pvm: None,
+        fire_group: String::new(),
+        tiling: None,
+        tiling_parts: vec![],
         ufh: None,
+        decentral_hrv: false,
+        air_tag_off: false,
+        living: None,
+        heated_to: None,
+        unheated: false,
+        ufh_holes: vec![],
     };
     c.insert(
         &r.id,
@@ -1666,6 +1810,47 @@ fn view(c: &mut Ctx, v: &f::View, at: &Path) {
                 f::ScheduleCategory::Fixtures => core::ScheduleCategory::Fixtures,
                 f::ScheduleCategory::Rooms => core::ScheduleCategory::Rooms,
                 f::ScheduleCategory::Materials => core::ScheduleCategory::Materials,
+                f::ScheduleCategory::WindowList => core::ScheduleCategory::WindowList,
+                f::ScheduleCategory::DoorList => core::ScheduleCategory::DoorList,
+                f::ScheduleCategory::ServicesLegend => core::ScheduleCategory::ServicesLegend,
+                f::ScheduleCategory::Documents => core::ScheduleCategory::Documents,
+                f::ScheduleCategory::MaterialLegend => core::ScheduleCategory::MaterialLegend,
+                f::ScheduleCategory::PipeList => core::ScheduleCategory::PipeList,
+                f::ScheduleCategory::ElectricalList => core::ScheduleCategory::ElectricalList,
+                f::ScheduleCategory::GasList => core::ScheduleCategory::GasList,
+                f::ScheduleCategory::RoomLegend => core::ScheduleCategory::RoomLegend,
+                f::ScheduleCategory::FireZones => core::ScheduleCategory::FireZones,
+                f::ScheduleCategory::FireFacades => core::ScheduleCategory::FireFacades,
+                f::ScheduleCategory::Occupancy => core::ScheduleCategory::Occupancy,
+                f::ScheduleCategory::BoardDiagram => core::ScheduleCategory::BoardDiagram,
+                f::ScheduleCategory::LintelList => core::ScheduleCategory::LintelList,
+                f::ScheduleCategory::VentilationHrv => core::ScheduleCategory::VentilationHrv,
+                f::ScheduleCategory::HeaterList => core::ScheduleCategory::HeaterList,
+                f::ScheduleCategory::BuildingFigures => core::ScheduleCategory::BuildingFigures,
+                f::ScheduleCategory::EnclosedVolume => core::ScheduleCategory::EnclosedVolume,
+                f::ScheduleCategory::FireRisk => core::ScheduleCategory::FireRisk,
+                f::ScheduleCategory::FlashingTable => core::ScheduleCategory::FlashingTable,
+                f::ScheduleCategory::DrainSections => core::ScheduleCategory::DrainSections,
+                f::ScheduleCategory::WaterAxonometry => core::ScheduleCategory::WaterAxonometry,
+                f::ScheduleCategory::Identification => core::ScheduleCategory::Identification,
+                f::ScheduleCategory::LintelPositions => core::ScheduleCategory::LintelPositions,
+                f::ScheduleCategory::RingBeamList => core::ScheduleCategory::RingBeamList,
+                f::ScheduleCategory::TimberList => core::ScheduleCategory::TimberList,
+                f::ScheduleCategory::SteelList => core::ScheduleCategory::SteelList,
+                f::ScheduleCategory::KariList => core::ScheduleCategory::KariList,
+                f::ScheduleCategory::FloorBuildUps => core::ScheduleCategory::FloorBuildUps,
+                f::ScheduleCategory::BuildUpLegend => core::ScheduleCategory::BuildUpLegend,
+                f::ScheduleCategory::FinishLegend => core::ScheduleCategory::FinishLegend,
+                f::ScheduleCategory::LoadList => core::ScheduleCategory::LoadList,
+                f::ScheduleCategory::HeatingScheme => core::ScheduleCategory::HeatingScheme,
+                f::ScheduleCategory::TrussReactions => core::ScheduleCategory::TrussReactions,
+                f::ScheduleCategory::RebarDetail => core::ScheduleCategory::RebarDetail,
+                f::ScheduleCategory::RebarList => core::ScheduleCategory::RebarList,
+                f::ScheduleCategory::CesspitDetail => core::ScheduleCategory::CesspitDetail,
+                f::ScheduleCategory::ShaftDetail => core::ScheduleCategory::ShaftDetail,
+                f::ScheduleCategory::PipeBedding => core::ScheduleCategory::PipeBedding,
+                f::ScheduleCategory::ConnectionProfile => core::ScheduleCategory::ConnectionProfile,
+                f::ScheduleCategory::ChamberDetail => core::ScheduleCategory::ChamberDetail,
             };
             let mut view = core::View::schedule(category);
             view.kind = core::ViewKind::Schedule {
@@ -1759,6 +1944,7 @@ fn sheet(c: &mut Ctx, s: &f::Sheet, at: &Path) {
             center: vp.at,
             target,
             crop: vp.crop.as_ref().map(|r| [c.p(r.min), c.p(r.max)]),
+            ink: Default::default(),
         };
         c.commit(
             &s.id,
@@ -1766,5 +1952,59 @@ fn sheet(c: &mut Ctx, s: &f::Sheet, at: &Path) {
                 .insert(Element::new("Viewport", ElementKind::Viewport(viewport))),
             &vat,
         );
+    }
+}
+
+fn head_kind(s: &f::HeadShape) -> core::headshape::HeadKind {
+    use core::headshape::HeadKind as K;
+    match s {
+        f::HeadShape::Segmental => K::Segmental,
+        f::HeadShape::Round => K::Round,
+        f::HeadShape::Elliptical => K::Elliptical,
+        f::HeadShape::Pointed => K::Pointed,
+        f::HeadShape::Triangle => K::Triangle,
+        f::HeadShape::Trapezoid => K::Trapezoid,
+        f::HeadShape::Slanted => K::Slanted,
+        f::HeadShape::Radiused => K::Radiused,
+        f::HeadShape::Circle => K::Circle,
+    }
+}
+
+fn garage_kind(v: &f::GarageKind) -> core::garage::GarageKind {
+    use core::garage::GarageKind as K;
+    match v {
+        f::GarageKind::Sectional => K::Sectional,
+        f::GarageKind::Roller => K::Roller,
+        f::GarageKind::UpAndOver => K::UpAndOver,
+        f::GarageKind::SideLeft => K::SideLeft,
+        f::GarageKind::SideRight => K::SideRight,
+    }
+}
+
+fn garage_finish(v: &f::GarageFinish) -> core::garage::GarageFinish {
+    use core::garage::GarageFinish as K;
+    match v {
+        f::GarageFinish::Ribbed => K::Ribbed,
+        f::GarageFinish::Flat => K::Flat,
+        f::GarageFinish::Grooved => K::Grooved,
+        f::GarageFinish::GlazedTop => K::GlazedTop,
+    }
+}
+
+fn garage_track(v: &f::GarageTrack) -> core::garage::GarageTrack {
+    use core::garage::GarageTrack as K;
+    match v {
+        f::GarageTrack::Standard => K::Standard,
+        f::GarageTrack::LowHeadroom => K::LowHeadroom,
+        f::GarageTrack::HighLift => K::HighLift,
+    }
+}
+
+fn garage_side(v: &f::WicketSide) -> core::garage::WicketSide {
+    use core::garage::WicketSide as K;
+    match v {
+        f::WicketSide::Left => K::Left,
+        f::WicketSide::Centre => K::Centre,
+        f::WicketSide::Right => K::Right,
     }
 }

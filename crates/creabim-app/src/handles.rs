@@ -120,12 +120,21 @@ pub enum HandleKind {
         i: usize,
         free: bool,
     },
+    /// Grip `i` of a downpipe's own way: across the plan, and up and down
+    /// in sections and elevations.
+    Bend(usize),
     /// An end of a section or elevation line.
     ViewEnd {
         end: bool,
     },
     /// How far a section or elevation sees, from its line.
     ViewDepth,
+    /// Jog `i` of a section line: where along the line it steps, and how
+    /// far aside.
+    ViewJog(usize),
+    /// The icon beside a section or elevation line: a click turns it to
+    /// look the other way (as Space does).
+    ViewFlip,
     /// Face `i` of a crop box (see [`creabim_core::CropBox::face`]).
     CropFace(usize),
     /// A crop box as a whole, across the plan.
@@ -167,6 +176,11 @@ pub enum HandleKind {
     ColumnSize {
         depth: bool,
     },
+    /// An end of an object that is drawn out (a built-in wardrobe, a
+    /// kitchen island): its other end stays.
+    ObjectEnd {
+        right: bool,
+    },
     /// Slide a whole wall square to itself; the walls joined to it stretch.
     WallSlide,
     /// The middle of a curved wall: drag it to bend the wall more or less,
@@ -180,6 +194,13 @@ pub enum HandleKind {
     DetailWidth,
     /// A repeating detail's unit length, at the end of its first unit.
     DetailSpacing,
+    /// A fill's area text (or its `perimeter` text), moved anywhere.
+    FillText {
+        perimeter: bool,
+    },
+    /// Text `n` of a road or footpath in the site plan (its radius, note,
+    /// kerb), moved anywhere (George 2026-12-18).
+    RoadText(u8),
     /// A plant's canopy, at the edge of its crown.
     PlantCanopy,
     /// A plant's height, at its top (in 3D and sections).
@@ -218,7 +239,9 @@ impl HandleKind {
             HandleKind::WallEnd { .. }
                 | HandleKind::GridEnd { .. }
                 | HandleKind::Member { free: true, .. }
+                | HandleKind::Bend(_)
                 | HandleKind::ViewEnd { .. }
+                | HandleKind::ViewJog(_)
                 | HandleKind::CropMove
                 | HandleKind::RefMove
                 | HandleKind::RefScale(_)
@@ -228,6 +251,8 @@ impl HandleKind {
                 | HandleKind::MeshVertex(_)
                 | HandleKind::MeshEdge(..)
                 | HandleKind::MeshMove
+                | HandleKind::FillText { .. }
+                | HandleKind::RoadText(_)
         )
     }
 
@@ -242,11 +267,12 @@ impl HandleKind {
             | HandleKind::AddVertex { .. }
             | HandleKind::Ring { .. } => "Reshape",
             HandleKind::Rotate => "Rotate",
-            HandleKind::ColumnSize { .. } => "Resize",
+            HandleKind::ColumnSize { .. } | HandleKind::ObjectEnd { .. } => "Resize",
             HandleKind::WallSlide | HandleKind::OpeningSlide => "Slide",
             HandleKind::WallBend => "Bend",
             HandleKind::BeamWidth | HandleKind::DetailWidth => "Change width of",
             HandleKind::DetailSpacing => "Change the unit of",
+            HandleKind::FillText { .. } | HandleKind::RoadText(_) => "Move the text of",
             HandleKind::PlantCanopy => "Change the canopy of",
             HandleKind::PlantHeight => "Change height of",
             HandleKind::CalloutCorner(_) | HandleKind::CalloutEdge(_) => "Resize the callout of",
@@ -260,6 +286,7 @@ impl HandleKind {
             HandleKind::OpeningSill => "Change sill of",
             HandleKind::Face(_) => "Push/pull",
             HandleKind::ViewDepth => "Change depth of",
+            HandleKind::ViewJog(_) => "Move a jog of",
             HandleKind::CropFace(_) => "Resize",
             HandleKind::CropMove
             | HandleKind::RefMove
@@ -298,9 +325,11 @@ impl HandleKind {
             HandleKind::OpeningSill => "Sill: raise",
             HandleKind::GridEnd { .. } => "Grid end",
             HandleKind::Face(_) => "Face: push",
-            HandleKind::Member { .. } => "Point",
+            HandleKind::Member { .. } | HandleKind::Bend(_) => "Point",
             HandleKind::ViewEnd { .. } => "Line end",
             HandleKind::ViewDepth => "Depth",
+            HandleKind::ViewJog(_) => "Jog",
+            HandleKind::ViewFlip => "Look the other way",
             HandleKind::CropFace(_) => "Crop face",
             HandleKind::CropMove => "Crop box: move",
             HandleKind::RefMove => "Reference: move",
@@ -314,11 +343,15 @@ impl HandleKind {
             HandleKind::Rotate => "Turn",
             HandleKind::ColumnSize { depth: false } => "Width",
             HandleKind::ColumnSize { depth: true } => "Depth",
+            HandleKind::ObjectEnd { .. } => "Length",
             HandleKind::WallSlide => "Wall: slide",
             HandleKind::WallBend => "Wall: bend",
             HandleKind::OpeningSlide => "Slide along the wall",
             HandleKind::BeamWidth | HandleKind::DetailWidth => "Width",
             HandleKind::DetailSpacing => "Unit",
+            HandleKind::FillText { perimeter: false } => "Area text",
+            HandleKind::FillText { perimeter: true } => "Perimeter text",
+            HandleKind::RoadText(_) => "Text",
             HandleKind::PlantCanopy => "Canopy",
             HandleKind::PlantHeight => "Height",
             HandleKind::CalloutCorner(_) => "Callout corner",
@@ -346,7 +379,7 @@ impl HandleKind {
             HandleKind::AddVertex { .. } => "Drag: pull out a new corner · Right-click: more",
             HandleKind::Edge { .. } if edit => "Drag: offset the edge · Right-click: more",
             HandleKind::Edge { .. } => "Drag: offset the edge",
-            HandleKind::WallEnd { .. } => "Drag: move the end (Ctrl: free of its joins)",
+            HandleKind::WallEnd { .. } => "Drag: move the end · Ctrl: only this wall, the joined walls stay",
             HandleKind::WallTop | HandleKind::ShaftTop => "Drag: change the top",
             HandleKind::ShaftBase => "Drag: change the base",
             HandleKind::WallFace => "Drag: change the thickness",
@@ -361,17 +394,22 @@ impl HandleKind {
             HandleKind::MeshMove => "Drag: move the mass across the plan",
             HandleKind::MeshLift => "Drag: move the mass up or down",
             HandleKind::ViewDepth => "Drag: change how deep it sees",
+            HandleKind::ViewJog(_) => "Drag: move where the line steps, and how far aside",
+            HandleKind::ViewFlip => "Click: turn the section to look the other way (Space)",
             HandleKind::CropFace(_) => "Drag: move the crop face",
             HandleKind::RefMove => "Drag: move the reference",
-            HandleKind::RefScale(_) => "Drag: scale it about its middle (Calibrate in Properties sets an exact size)",
+            HandleKind::RefScale(_) => "Drag: scale it about its middle (S scales it by two points, to a real distance)",
             HandleKind::Rotate => "Drag: turn it about its middle (steps of 5°; Alt for any angle)",
             HandleKind::ColumnSize { depth: false } => "Drag: change the width",
             HandleKind::ColumnSize { depth: true } => "Drag: change the depth",
+            HandleKind::ObjectEnd { .. } => "Drag: draw it out or in, its other end staying",
             HandleKind::WallSlide => "Drag: slide the wall square to itself (joined walls follow)",
             HandleKind::WallBend => "Drag: bend the wall through this point; its ends stay (its radius is in Properties)",
             HandleKind::OpeningSlide => "Drag: slide it along the wall · Tab: type how far",
             HandleKind::BeamWidth | HandleKind::DetailWidth => "Drag: change the width",
             HandleKind::DetailSpacing => "Drag: change the unit's length (the joint stays)",
+            HandleKind::FillText { .. } => "Drag: move the text anywhere (its fill's Properties put it back in the middle)",
+            HandleKind::RoadText(_) => "Drag: move the text anywhere (Properties put the road's texts back in their places)",
             HandleKind::PlantCanopy => "Drag: change how wide the crown is",
             HandleKind::PlantHeight => "Drag: change how tall it is",
             HandleKind::CalloutCorner(_) => {
@@ -491,6 +529,9 @@ pub fn layers() -> bool {
 
 /// Does `id` have layers to edit one by one?
 pub fn has_layers(model: &Model, id: ElementId) -> bool {
+    if model.get(id).is_some_and(|e| e.free.is_some()) {
+        return false;
+    }
     !layer_handles(model, id).is_empty()
 }
 
@@ -641,6 +682,7 @@ fn edge_handles(model: &Model, e: &Element) -> Vec<Handle> {
                 })
                 .collect()
         }
+        ElementKind::Roof(r) if r.planes.is_some() => return vec![],
         ElementKind::Roof(r) => {
             let base = r.base(model);
             let k = r.vertical_thickness() / r.thickness.max(1e-9);
@@ -841,9 +883,19 @@ fn ref_local(model: &Model, r: &creabim_core::Reference, w: DVec3) -> DVec2 {
 }
 
 pub fn handles(model: &Model, id: ElementId, face: Option<usize>) -> Vec<Handle> {
-    let Some(e) = model.get(id) else {
+    model.get(id).map_or(vec![], |e| handles_of(model, e, face))
+}
+
+fn handles_of(model: &Model, e: &Element, face: Option<usize>) -> Vec<Handle> {
+    // a locked element has nothing to drag (see creabim_core::lock)
+    if e.locked {
         return vec![];
-    };
+    }
+    // a free form is grabbed by its body, as a mass; its sizes no longer
+    // shape it
+    if e.free.is_some() {
+        return e.as_mass().map_or(vec![], |m| handles_of(model, &m, face));
+    }
     let line = |kind, at: DVec3, dir: DVec3| Handle {
         kind,
         at,
@@ -883,11 +935,38 @@ pub fn handles(model: &Model, id: ElementId, face: Option<usize>) -> Vec<Handle>
             } else {
                 (mid, n)
             };
-            bend.into_iter()
+            // the points of its own outline; the grip of its whole top then
+            // stands beside them
+            // and all of them in the middle of a leaning wall where they are
+            let lean = creabim_core::wallshape::lean(model, w);
+            let leant = |p: DVec3| match &lean {
+                Some(l) => {
+                    let (t, up) = (w.thickness / 2.0, p.z - z0);
+                    p + (n * (l.at(t, up) + l.at(-t, up)) / 2.0).extend(0.0)
+                }
+                None => p,
+            };
+            let own: Vec<Handle> = creabim_core::members::grips(model, e)
+                .into_iter()
+                .enumerate()
+                .map(|(i, g)| (i, leant(g.at)))
+                .map(|(i, at)| Handle {
+                    constraint: Constraint::Plane {
+                        point: at,
+                        normal: n.extend(0.0),
+                    },
+                    ..flat(HandleKind::Bend(i), at)
+                })
+                .collect();
+            let high = creabim_core::wallshape::level_spot(w).map_or(mid.extend(w.height), |p| {
+                w.start.lerp(w.end, p.x).extend(p.y)
+            });
+            own.into_iter()
+                .chain(bend)
                 .chain([
                     flat(HandleKind::WallEnd { end: false }, a.extend(z0)),
                     flat(HandleKind::WallEnd { end: true }, b.extend(z0)),
-                    line(HandleKind::WallTop, mid.extend(z0 + w.height), DVec3::Z),
+                    line(HandleKind::WallTop, leant(high + DVec3::Z * z0), DVec3::Z),
                     line(
                         HandleKind::WallFace,
                         (mid + n * w.thickness / 2.0).extend(z0 + w.height / 2.0),
@@ -905,15 +984,16 @@ pub fn handles(model: &Model, id: ElementId, face: Option<usize>) -> Vec<Handle>
         }
         ElementKind::Slab(s) => {
             // its outline's grips are every outline's (see handles_in)
-            let z = s.top(elevation(model, Some(s.level)));
             let n = s.boundary.len();
             // the face a thickness handle sits on is the one that moves
             let c = s.boundary.iter().copied().sum::<DVec2>() / n.max(1) as f64;
+            // on a sloped slab's faces over that point
+            let z = s.top_at(elevation(model, Some(s.level)), c);
             vec![
                 line(HandleKind::SlabTop, c.extend(z), DVec3::Z),
                 line(
                     HandleKind::SlabUnderside,
-                    c.extend(z - s.thickness),
+                    c.extend(z - s.vertical_thickness()),
                     DVec3::Z,
                 ),
             ]
@@ -948,7 +1028,10 @@ pub fn handles(model: &Model, id: ElementId, face: Option<usize>) -> Vec<Handle>
                     DVec3::Z,
                 ),
             ];
-            if matches!(o.kind, OpeningKind::Window | OpeningKind::Hole) {
+            if matches!(
+                o.kind,
+                OpeningKind::Window | OpeningKind::Hole | OpeningKind::Niche
+            ) {
                 out.push(line(HandleKind::OpeningSill, at(mid, o.sill), DVec3::Z));
             }
             // in the middle, to slide it along its wall
@@ -974,8 +1057,9 @@ pub fn handles(model: &Model, id: ElementId, face: Option<usize>) -> Vec<Handle>
             ViewKind::Section {
                 start, end, depth, ..
             } => {
-                let look = (end - start).normalize_or_zero().perp();
-                vec![
+                let along = (end - start).normalize_or_zero();
+                let look = along.perp();
+                let mut out = vec![
                     flat(HandleKind::ViewEnd { end: false }, start.extend(0.0)),
                     flat(HandleKind::ViewEnd { end: true }, end.extend(0.0)),
                     line(
@@ -983,7 +1067,24 @@ pub fn handles(model: &Model, id: ElementId, face: Option<usize>) -> Vec<Handle>
                         ((start + end) / 2.0 + look * depth).extend(0.0),
                         look.extend(0.0),
                     ),
-                ]
+                ];
+                // a jogged line: a grip at each step's outer corner
+                for (i, j) in v.line.jogs.iter().enumerate() {
+                    out.push(flat(
+                        HandleKind::ViewJog(i),
+                        (start + along * j.at + look * j.offset).extend(0.0),
+                    ));
+                }
+                // by the middle of the line: the flip icon behind it, the
+                // turn grip in front of it
+                let mid = (start + end) / 2.0;
+                let aside = (start.distance(end) * 0.08).clamp(0.4, 1.2);
+                out.push(flat(HandleKind::ViewFlip, (mid - look * aside).extend(0.0)));
+                out.push(flat(
+                    HandleKind::Rotate,
+                    (mid + look * aside.min(depth / 2.0)).extend(0.0),
+                ));
+                out
             }
             _ => vec![],
         },
@@ -1050,6 +1151,23 @@ pub fn handles(model: &Model, id: ElementId, face: Option<usize>) -> Vec<Handle>
                     ),
                 ]
             }
+            // a road's texts, each by its own grip (its axis's points
+            // are its outline's grips, see handles_in)
+            creabim_core::SiteForm::Area {
+                road: Some(ref r),
+                ref buildup,
+                top,
+                ..
+            } => {
+                let z = elevation(model, Some(s.level)) + top;
+                let mm = creabim_geom::roadplan::site_mm(model);
+                creabim_geom::roadplan::text_blocks(r, buildup, mm)
+                    .iter()
+                    .enumerate()
+                    .take(usize::from(u8::MAX))
+                    .map(|(i, b)| flat(HandleKind::RoadText(i as u8), b.at.extend(z)))
+                    .collect()
+            }
             // its outline's grips are every outline's (see handles_in)
             _ => vec![],
         },
@@ -1088,7 +1206,17 @@ pub fn handles(model: &Model, id: ElementId, face: Option<usize>) -> Vec<Handle>
                 .map(|t| t.bounds())
                 .unwrap_or((DVec3::new(-0.3, -0.6, 0.0), DVec3::new(0.3, 0.0, 1.0)));
             let front = DVec2::new((lo.x + hi.x) / 2.0, lo.y - 0.25);
-            vec![flat(HandleKind::Rotate, o.to_plan(front).extend(z))]
+            let mut out = vec![flat(HandleKind::Rotate, o.to_plan(front).extend(z))];
+            // one drawn out to its length: its two ends
+            if creabim_core::objects::stretch_range(model, e).is_some() {
+                let axis = (o.to_plan(DVec2::X) - o.to_plan(DVec2::ZERO)).extend(0.0);
+                let mid = (lo.y + hi.y) / 2.0;
+                for (right, x) in [(false, lo.x), (true, hi.x)] {
+                    let at = o.to_plan(DVec2::new(x, mid)).extend(z);
+                    out.push(line(HandleKind::ObjectEnd { right }, at, axis));
+                }
+            }
+            out
         }
         _ => creabim_core::members::grips(model, e)
             .into_iter()
@@ -1107,6 +1235,14 @@ pub fn handles(model: &Model, id: ElementId, face: Option<usize>) -> Vec<Handle>
                 creabim_core::members::GripMove::Along(d) => {
                     line(HandleKind::Member { i, free: false }, g.at, d.extend(0.0))
                 }
+                creabim_core::members::GripMove::Space => flat(HandleKind::Bend(i), g.at),
+                creabim_core::members::GripMove::Upright(d) => Handle {
+                    constraint: Constraint::Plane {
+                        point: g.at,
+                        normal: d.perp().extend(0.0),
+                    },
+                    ..flat(HandleKind::Bend(i), g.at)
+                },
             })
             .chain(member_extras(model, e))
             .collect(),
@@ -1173,6 +1309,30 @@ fn detail_grips(model: &Model, d: &creabim_core::DetailItem) -> Vec<Handle> {
         return vec![];
     };
     let mut out = vec![];
+    // a fill's texts, each by its own grip, anywhere on the drawing
+    if let DetailKind::Fill(f) = &d.kind {
+        let mm = match model.get(d.view).map(|e| &e.kind) {
+            Some(ElementKind::View(v)) => v.scale / 1000.0,
+            _ => 0.1,
+        };
+        for per in [false, true] {
+            let shown = if per { f.perimeter.show } else { f.area.show };
+            if !shown || d.points.len() < 3 {
+                continue;
+            }
+            let at = frame.to_model(creabim_geom::detail::fill_text_at(d, f, per, mm));
+            out.push(Handle {
+                kind: HandleKind::FillText { perimeter: per },
+                at,
+                constraint: Constraint::Plane {
+                    point: at,
+                    normal: frame.normal(),
+                },
+                nudge: 0.0,
+            });
+        }
+        return out;
+    }
     let (Some(a), Some(b)) = (d.points.first(), d.points.get(1)) else {
         return out;
     };
@@ -1284,6 +1444,9 @@ fn member_extras(model: &Model, e: &Element) -> Vec<Handle> {
 
 /// The point a rotate grip turns its element about, in plan.
 fn pivot_of(model: &Model, e: &Element) -> Option<DVec2> {
+    if let Some(f) = &e.free {
+        return Some(f.body.origin.truncate());
+    }
     match &e.kind {
         ElementKind::Object(o) => {
             let (lo, hi) = creabim_core::objects::type_of(model, e)?.bounds();
@@ -1293,6 +1456,12 @@ fn pivot_of(model: &Model, e: &Element) -> Option<DVec2> {
         ElementKind::Stair(s) => Some(s.start),
         ElementKind::FreeMesh(m) => Some(m.origin.truncate()),
         ElementKind::Reference(r) => Some(r.at),
+        ElementKind::View(v) => match v.kind {
+            ViewKind::Section { start, end, .. } if v.callout.is_none() => {
+                Some((start + end) / 2.0)
+            }
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -1301,7 +1470,7 @@ fn pivot_of(model: &Model, e: &Element) -> Option<DVec2> {
 /// every other face, a grip on every corner and edge middle, and the
 /// up/down arrow.
 fn mass_edit_handles(model: &Model, id: ElementId, face: Option<usize>) -> Vec<Handle> {
-    let Some(ElementKind::FreeMesh(m)) = model.get(id).map(|e| &e.kind) else {
+    let Some(m) = model.get(id).and_then(Element::mesh) else {
         return vec![];
     };
     if m.mesh.faces.len() > MASS_GRIP_FACES || m.mesh.vertices.len() > MASS_GRIP_CORNERS {
@@ -1388,8 +1557,13 @@ pub fn turn_object(model: &Model, e: &mut Element, by: f64) {
 /// outline grips instead.
 fn outline_grips(e: &Element) -> usize {
     match &e.kind {
+        ElementKind::Roof(r) if r.planes.is_some() => 0,
         ElementKind::Roof(r) => r.boundary.len(),
         ElementKind::Railing(r) if r.stair.is_none() => r.path.len(),
+        ElementKind::RetainingWall(w) => w.points.len(),
+        ElementKind::Fence(f) => f.points.len(),
+        ElementKind::Dormer(d) => d.own.as_ref().map_or(0, |h| h.len()),
+        ElementKind::Soffit(s) if s.own.is_some() => s.points(),
         _ => 0,
     }
 }
@@ -1405,6 +1579,22 @@ pub fn in_section(h: Handle, look: DVec3) -> Handle {
         return Handle { nudge: 0.0, ..h };
     }
     match h.constraint {
+        // a body's corners and edges go up and down there too
+        Constraint::Plane { point, .. }
+            if look.z.abs() < 0.1
+                && matches!(
+                    h.kind,
+                    HandleKind::MeshVertex(_) | HandleKind::MeshEdge(..) | HandleKind::Bend(_)
+                ) =>
+        {
+            Handle {
+                constraint: Constraint::Plane {
+                    point,
+                    normal: look.with_z(0.0).normalize_or(DVec3::Y),
+                },
+                ..h
+            }
+        }
         Constraint::Plane { point, normal } if normal.z.abs() > 0.99 && look.z.abs() < 0.1 => {
             Handle {
                 constraint: Constraint::Line {
@@ -1452,8 +1642,142 @@ pub fn originals(
                 }
             }
         }
+        // a corner whose centrelines don't meet at one point (walls drawn
+        // on a face or core face, George 2026-12-12): the wall at the
+        // corner goes along all the same, so its end stays on this one
+        if joined.is_empty() && models.is_some() {
+            if let Some(o) = creabim_core::joins::corner_partner(model, id, end) {
+                if let Some((other, ElementKind::Wall(ow))) = model.get(o).map(|x| (x, &x.kind)) {
+                    let oe = ow.end.distance(p) < ow.start.distance(p);
+                    if !ow.disallow_join[usize::from(oe)] {
+                        out.push(other.clone());
+                        joined.push((out.len() - 1, oe));
+                    }
+                }
+            }
+        }
+    }
+    // a pipe's end takes along the pipes joined to it, and what a riser
+    // among them is joined to at its other end
+    if let ElementKind::Pipe(_) = &e.kind {
+        let world = |p: &creabim_core::mep::Pipe| {
+            let z = DVec3::Z * model.level(p.level).map_or(0.0, |l| l.elevation);
+            [p.start + z, p.end + z]
+        };
+        let mut at = 0;
+        while at < out.len() {
+            let ElementKind::Pipe(p) = &out[at].kind else {
+                break;
+            };
+            let upright = p.start.truncate().distance(p.end.truncate()) < 1e-6;
+            let ends = world(p);
+            at += 1;
+            if at > 1 && !upright {
+                continue;
+            }
+            for other in model.iter() {
+                let ElementKind::Pipe(o) = &other.kind else {
+                    continue;
+                };
+                if out.iter().any(|x| x.id == other.id) {
+                    continue;
+                }
+                let theirs = world(o);
+                if ends
+                    .iter()
+                    .any(|q| theirs.iter().any(|t| t.distance(*q) < 0.002))
+                {
+                    out.push(other.clone());
+                }
+            }
+        }
     }
     (out, joined)
+}
+
+/// How near a face a drawn-out object's end has to come to stop on it, m.
+const END_MAGNET: f64 = 0.15;
+
+/// The length object `e` drawn out by its right (or left) end to `raw`
+/// would have to stop with that end on the nearest face across its path
+/// within `tol`: a wall's layer faces (plaster and insulation too), a
+/// column's sides, another object's box on the same level.
+pub fn end_magnet(model: &Model, e: &Element, raw: f64, right: bool, tol: f64) -> Option<f64> {
+    let ElementKind::Object(o) = &e.kind else {
+        return None;
+    };
+    let (lo, hi) = creabim_core::objects::type_of(model, e)?.bounds();
+    let (min, max) = creabim_core::objects::stretch_range(model, e)?;
+    let fixed = if right { lo.x } else { hi.x };
+    let sign = if right { 1.0 } else { -1.0 };
+    // the edges of what stands on its level, in plan
+    let mut edges: Vec<(DVec2, DVec2)> = vec![];
+    let ring = |edges: &mut Vec<(DVec2, DVec2)>, pts: &[DVec2]| {
+        for i in 0..pts.len() {
+            edges.push((pts[i], pts[(i + 1) % pts.len()]));
+        }
+    };
+    for x in model.iter().filter(|x| x.id != e.id) {
+        match &x.kind {
+            ElementKind::Wall(w) if w.level == o.level && w.length() > 1e-6 => {
+                let n = w.direction().perp();
+                let mut offs: Vec<f64> = (0..64)
+                    .map_while(|k| walls::boundary_offset(model, w, k))
+                    .collect();
+                if offs.is_empty() {
+                    offs = vec![w.thickness / 2.0, -w.thickness / 2.0];
+                }
+                let t = w.direction() * (w.thickness / 2.0);
+                for k in offs {
+                    edges.push((w.start - t + n * k, w.end + t + n * k));
+                }
+            }
+            ElementKind::Column(c) if c.level == o.level => ring(&mut edges, &c.outline()),
+            ElementKind::Object(other) if other.level == o.level => {
+                let Some(t) = creabim_core::objects::type_of(model, x) else {
+                    continue;
+                };
+                let (a, b) = t.bounds();
+                ring(
+                    &mut edges,
+                    &[
+                        other.to_plan(DVec2::new(a.x, a.y)),
+                        other.to_plan(DVec2::new(b.x, a.y)),
+                        other.to_plan(DVec2::new(b.x, b.y)),
+                        other.to_plan(DVec2::new(a.x, b.y)),
+                    ],
+                );
+            }
+            _ => {}
+        }
+    }
+    // where each edge crosses its back, middle and front lines, as lengths
+    // from the end that stays
+    let from = |y: f64| o.to_plan(DVec2::new(fixed, y));
+    let dir = (o.to_plan(DVec2::X) - o.to_plan(DVec2::ZERO)) * sign;
+    let inset = ((hi.y - lo.y) * 0.05).min(0.02);
+    let mut best: Option<f64> = None;
+    for y in [lo.y + inset, (lo.y + hi.y) / 2.0, hi.y - inset] {
+        let p = from(y);
+        for (a, b) in &edges {
+            let e = *b - *a;
+            let den = dir.perp_dot(e);
+            if den.abs() < 1e-9 {
+                continue;
+            }
+            let w = *a - p;
+            let len = w.perp_dot(e) / den;
+            let s = w.perp_dot(dir) / den;
+            if !(-1e-6..=1.0 + 1e-6).contains(&s) || len < min - 1e-9 || len > max + 1e-9 {
+                continue;
+            }
+            if (len - raw).abs() <= tol && best.is_none_or(|b| (len - raw).abs() < (b - raw).abs())
+            {
+                best = Some(len);
+            }
+        }
+    }
+    best
 }
 
 fn round(v: f64, step: f64) -> f64 {
@@ -1462,6 +1786,63 @@ fn round(v: f64, step: f64) -> f64 {
     } else {
         v
     }
+}
+
+/// Free form `e` with grip `kind` of its body dragged: a face, an edge or
+/// a corner changes the body, its base point and turning grip move the
+/// whole element.
+fn drag_free(
+    model: &Model,
+    e: &Element,
+    kind: HandleKind,
+    grab: DVec3,
+    now: DVec3,
+    step: f64,
+) -> Result<Element, String> {
+    const NO: &str = "this can't move that way";
+    let mass = e.as_mass().ok_or(NO)?;
+    let done = apply(
+        model,
+        std::slice::from_ref(&mass),
+        &[],
+        kind,
+        grab,
+        now,
+        step,
+    )?;
+    let (Some(was), Some(m)) = (mass.mesh(), done.first().and_then(Element::mesh)) else {
+        return Err(NO.into());
+    };
+    let whole = match kind {
+        HandleKind::MeshMove | HandleKind::MeshLift => Xform::Move(m.origin - was.origin),
+        HandleKind::Rotate => Xform::Rotate {
+            center: was.origin.truncate(),
+            degrees: m.rotation - was.rotation,
+        },
+        _ => {
+            let mut out = e.clone();
+            out.set_mesh(m.clone());
+            return Ok(out);
+        }
+    };
+    transform::transformed(model, e, &whole).ok_or_else(|| NO.into())
+}
+
+/// The corners a grip of a body moves in a drawing seen along `look`: with
+/// each the ones behind it, so a wall's top edge stays level through its
+/// thickness. In 3D (no look) each corner is its own.
+fn with_behind(e: &Element, kind: HandleKind, look: Option<DVec3>) -> Option<Vec<u32>> {
+    let vs = match kind {
+        HandleKind::MeshVertex(i) => vec![i as u32],
+        HandleKind::MeshEdge(a, b) => vec![a, b],
+        _ => return None,
+    };
+    let m = &e.free.as_deref()?.body;
+    Some(creabim_core::meshedit::behind(
+        &m.mesh,
+        &vs,
+        m.to_local(look?),
+    ))
 }
 
 /// The dragged elements with handle `kind` moved from `grab` to `now`
@@ -1477,6 +1858,9 @@ pub fn apply(
     now: DVec3,
     step: f64,
 ) -> Result<Vec<Element>, String> {
+    if let Some(e) = originals.first().filter(|e| e.free.is_some()) {
+        return drag_free(model, e, kind, grab, now, step).map(|e| vec![e]);
+    }
     let mut out = originals.to_vec();
     let d = now - grab;
     let mut moved_end = None;
@@ -1495,8 +1879,9 @@ pub fn apply(
             if a.distance(b) < 0.05 {
                 return Err("a wall needs some length".into());
             }
+            let was = if end { w.end } else { w.start };
             walls::set_location_line(model, w, a, b);
-            moved_end = Some(if end { w.end } else { w.start });
+            moved_end = Some((if end { w.end } else { w.start }) - was);
         }
         (ElementKind::Wall(w), HandleKind::LayerEnd { layer, end }) => {
             // out past the end is more, back along the wall less
@@ -1557,14 +1942,21 @@ pub fn apply(
             }
         }
         (ElementKind::Slab(s), HandleKind::SlabUnderside) => {
-            s.set_thickness(round(s.thickness - d.z, step / 5.0), false);
-            if s.thickness < 0.02 {
+            // upright on a sloped slab, its thickness square to the slope
+            s.set_thickness(
+                round(s.thickness - d.z / s.slope_factor(), step / 5.0),
+                false,
+            );
+            if s.thickness < creabim_core::slab::MIN_THICKNESS {
                 return Err("too thin".into());
             }
         }
         (ElementKind::Slab(s), HandleKind::SlabTop) => {
-            s.set_thickness(round(s.thickness + d.z, step / 5.0), true);
-            if s.thickness < 0.02 {
+            s.set_thickness(
+                round(s.thickness + d.z / s.slope_factor(), step / 5.0),
+                true,
+            );
+            if s.thickness < creabim_core::slab::MIN_THICKNESS {
                 return Err("too thin".into());
             }
         }
@@ -1619,6 +2011,17 @@ pub fn apply(
                 }
             }
         }
+        (ElementKind::View(v), HandleKind::ViewJog(i)) => {
+            if let ViewKind::Section { start, end, .. } = v.kind {
+                let along = (end - start).normalize_or_zero();
+                let p = now.truncate() - start;
+                let length = start.distance(end);
+                if let Some(j) = v.line.jogs.get_mut(i) {
+                    j.at = round(p.dot(along), step).clamp(0.1, (length - 0.1).max(0.1));
+                    j.offset = round(p.dot(along.perp()), step);
+                }
+            }
+        }
         (ElementKind::View(v), HandleKind::ViewDepth) => {
             if let ViewKind::Section {
                 start, end, depth, ..
@@ -1637,12 +2040,12 @@ pub fn apply(
             m.mesh.translate_vertices(&verts, local);
         }
         (ElementKind::FreeMesh(m), HandleKind::MeshVertex(i)) => {
-            let by = DVec3::new(round(d.x, step), round(d.y, step), 0.0);
+            let by = DVec3::new(round(d.x, step), round(d.y, step), round(d.z, step));
             let local = m.to_local(by);
             m.mesh.translate_vertices(&[i as u32], local);
         }
         (ElementKind::FreeMesh(m), HandleKind::MeshEdge(a, b)) => {
-            let by = DVec3::new(round(d.x, step), round(d.y, step), 0.0);
+            let by = DVec3::new(round(d.x, step), round(d.y, step), round(d.z, step));
             let local = m.to_local(by);
             m.mesh.translate_vertices(&[a, b], local);
         }
@@ -1694,6 +2097,37 @@ pub fn apply(
         (ElementKind::Beam(b), HandleKind::BeamWidth) => {
             let n = (b.end - b.start).normalize_or_zero().perp();
             b.width = round(b.width + 2.0 * d.truncate().dot(n), step / 5.0).max(0.05);
+        }
+        (ElementKind::Detail(dt), HandleKind::FillText { perimeter }) => {
+            let frame = creabim_core::DrawingFrame::of(model, dt.view).ok_or("its view is gone")?;
+            let mm = match model.get(dt.view).map(|e| &e.kind) {
+                Some(ElementKind::View(v)) => v.scale / 1000.0,
+                _ => 0.1,
+            };
+            let moved = frame.to_drawing(now) - frame.to_drawing(grab);
+            let mid = dt.middle();
+            let item = dt.clone();
+            if let DetailKind::Fill(f) = &mut dt.kind {
+                let was = creabim_geom::detail::fill_text_at(&item, f, perimeter, mm);
+                let to = was + moved - mid;
+                let t = if perimeter {
+                    &mut f.perimeter
+                } else {
+                    &mut f.area
+                };
+                t.at = Some(to);
+                // the other text keeps where it was shown, not pushed
+                // about by this one leaving its usual place
+                let other = creabim_geom::detail::fill_text_at(&item, f, !perimeter, mm) - mid;
+                let o = if perimeter {
+                    &mut f.area
+                } else {
+                    &mut f.perimeter
+                };
+                if o.at.is_none() && o.show {
+                    o.at = Some(other);
+                }
+            }
         }
         (ElementKind::Detail(dt), HandleKind::DetailWidth | HandleKind::DetailSpacing) => {
             let frame = creabim_core::DrawingFrame::of(model, dt.view).ok_or("its view is gone")?;
@@ -1764,6 +2198,22 @@ pub fn apply(
             c.lo = lo;
             c.hi = hi;
         }
+        (ElementKind::Site(st), HandleKind::RoadText(i)) => {
+            let creabim_core::SiteForm::Area {
+                road: Some(r),
+                buildup,
+                ..
+            } = &mut st.form
+            else {
+                return Err("only roads have that grip".into());
+            };
+            let mm = creabim_geom::roadplan::site_mm(model);
+            let key = creabim_geom::roadplan::text_blocks(r, buildup, mm)
+                .get(usize::from(i))
+                .map(|b| b.key.clone())
+                .ok_or("that text is gone")?;
+            r.texts.shift(&key, d.truncate());
+        }
         (ElementKind::Site(st), HandleKind::PlantCanopy | HandleKind::PlantHeight) => {
             let creabim_core::SiteForm::Plant { canopy, height, .. } = &mut st.form else {
                 return Err("only plants have that grip".into());
@@ -1778,9 +2228,8 @@ pub fn apply(
             // through the point dragged to, its ends where they are; a
             // point on the straight line between them straightens it
             let through = now.truncate();
-            w.bulge = crate::planview::bulge_through(w.start, through, w.end)
-                .filter(|k| k.abs() < 20.0)
-                .unwrap_or(0.0);
+            let k = creabim_core::bulge_through(w.start, w.end, through);
+            w.bulge = if k.abs() < 20.0 { k } else { 0.0 };
         }
         (ElementKind::Wall(w), HandleKind::WallSlide) => {
             let n = w.direction().perp();
@@ -1803,6 +2252,26 @@ pub fn apply(
                 }
             }
         }
+        (ElementKind::Object(o), HandleKind::ObjectEnd { right }) => {
+            let original = originals.first().ok_or("nothing to draw out")?;
+            let axis = o.to_plan(DVec2::X) - o.to_plan(DVec2::ZERO);
+            let along = d.truncate().dot(axis);
+            let now = creabim_core::objects::type_of(model, original)
+                .ok_or("it has no type")?
+                .size()
+                .x;
+            let raw = now + if right { along } else { -along };
+            // its end catches the nearest wall face (plaster too), column
+            // or other piece of furniture across its path (George
+            // 2026-11-22); an exact length is typed in Properties
+            let len = match end_magnet(model, original, raw, right, END_MAGNET) {
+                Some(l) => l,
+                None => round(raw, step / 5.0),
+            };
+            let out_e = creabim_core::objects::stretch(model, original, len, right)
+                .ok_or("this doesn't draw out")?;
+            *first = out_e;
+        }
         (_, HandleKind::Rotate) => {
             let original = originals.first().ok_or("nothing to turn")?;
             let c = pivot_of(model, original).ok_or("this doesn't turn")?;
@@ -1819,10 +2288,28 @@ pub fn apply(
                 ElementKind::Stair(s) => s.direction = (s.direction + by).rem_euclid(360.0),
                 ElementKind::FreeMesh(m) => m.rotation = (m.rotation + by).rem_euclid(360.0),
                 ElementKind::Reference(r) => r.rotation = (r.rotation + by).rem_euclid(360.0),
+                ElementKind::View(v) => {
+                    // the line holds level, plumb, or along or square to
+                    // a wall when it comes within 2° of one
+                    let by = match creabim_core::transform::view_angle(v).filter(|_| step > 0.0) {
+                        Some(was) => match align_bearing(model, was + raw, 2.0) {
+                            Some((t, _)) => {
+                                let d = (t - (was + raw)).rem_euclid(180.0);
+                                let d = if d > 90.0 { d - 180.0 } else { d };
+                                raw + d
+                            }
+                            None => by,
+                        },
+                        None => by,
+                    };
+                    if !creabim_core::transform::turn_view(v, by) {
+                        return Err("this doesn't turn".into());
+                    }
+                }
                 _ => return Err("this doesn't turn".into()),
             }
         }
-        (_, HandleKind::Member { i, .. }) => {
+        (_, HandleKind::Member { i, .. } | HandleKind::Bend(i)) => {
             creabim_core::members::drag_grip(model, first, i, grab, now, step)?
         }
         (
@@ -1834,6 +2321,7 @@ pub fn apply(
             | HandleKind::ShaftBase
             | HandleKind::ShaftTop,
         ) => crate::editmode::reshape(model, first, kind, grab, now, step)?,
+        (_, HandleKind::ViewFlip) => return Err("click it to turn the view round".into()),
         _ => return Err("this handle doesn't fit this element".into()),
     }
     let opening_ok = match &first.kind {
@@ -1846,16 +2334,32 @@ pub fn apply(
     if !opening_ok {
         return Err("taller than its wall".into());
     }
-    if let Some(p) = moved_end {
+    // the joined ends go as far: onto the end where they met it, or as
+    // far from it as they were at a corner of face-drawn walls
+    if let Some(by) = moved_end {
         for &(i, oe) in joined {
             if let ElementKind::Wall(o) = &mut out[i].kind {
                 if oe {
-                    o.end = p;
+                    o.end += by;
                 } else {
-                    o.start = p;
+                    o.start += by;
                 }
             }
         }
+    }
+    // the pipes joined to a pipe's end stay joined
+    if matches!(kind, HandleKind::Member { .. }) && matches!(out[0].kind, ElementKind::Pipe(_)) {
+        let mut moved = [out[0].clone()];
+        for (_, after) in creabim_core::joins::follow(model, &mut moved) {
+            if let Some(o) = out.iter_mut().skip(1).find(|o| o.id == after.id) {
+                *o = after;
+            } else {
+                out.push(after);
+            }
+        }
+        // a drain's end takes the height that keeps its fall
+        let [first] = moved;
+        out[0] = first;
     }
     for e in &out {
         e.validate()?;
@@ -1925,6 +2429,11 @@ pub fn readout(changed: &[Element]) -> String {
             r.pitch,
             crate::units::area(r.plan_area())
         ),
+        Some(ElementKind::Stair(s)) if s.ramp.is_some() => format!(
+            "width {}, slope {} %",
+            crate::units::len(s.width),
+            crate::i18n::num(s.ramp.unwrap_or_default() * 100.0, 2)
+        ),
         Some(ElementKind::Stair(s)) => {
             format!(
                 "width {}, treads {}",
@@ -1981,6 +2490,9 @@ pub struct PaneInput<'a> {
     /// being edited: 3D only (plans and sections give none). A grip
     /// sliding along a line stops where it meets it.
     pub face: &'a dyn Fn(Pos2) -> Option<(DVec3, DVec3)>,
+    /// The straight edge of something else under the pointer, for a line
+    /// held parallel or square to it; none while snapping is off.
+    pub edge: &'a dyn Fn(Pos2) -> Option<(DVec3, DVec3)>,
 }
 
 /// A handle or a whole element being dragged.
@@ -1991,12 +2503,20 @@ pub struct Drag {
     constraint: Constraint,
     edit: LiveEdit,
     joined: Vec<(usize, bool)>,
+    /// A wall end dragged with the walls joined to it: the label it would
+    /// have free of them. Ctrl or Alt pressed during the drag sets it free
+    /// for the rest of it, the joined walls back where they were
+    /// (George 2026-12-09: lengthen one wall without pulling the next).
+    unjoin: Option<String>,
     grab: DVec3,
     /// Where the press was on screen: nothing moves until the pointer
     /// leaves it.
     press: Pos2,
     /// Where the pointer last put the grip, in the model.
     last: DVec3,
+    /// The edges the pointer ran over during the drag, newest last: the
+    /// grip holds parallel and square to them.
+    edges: Vec<(DVec3, DVec3)>,
     /// A length being typed (Tab, or a digit, starts it): the grip goes
     /// that far from where it was grabbed, the way the pointer went.
     typed: Option<String>,
@@ -2077,6 +2597,8 @@ struct GripMenu {
     pane: egui::Id,
     at: Pos2,
     on: MenuOn,
+    /// Which way the drawing looks; none in 3D.
+    look: Option<DVec3>,
 }
 
 /// What a right-click in Edit mode was on.
@@ -2085,6 +2607,10 @@ enum MenuOn {
     Corner(Ring, usize),
     /// An edge, and the model point clicked on it.
     Edge(Ring, usize, DVec3),
+    /// A body's corner.
+    MeshPoint(u32),
+    /// A body's edge, and how far along it, 0 to 1.
+    MeshEdge(u32, u32, f64),
     Hole(usize),
     /// A layer's start, end or edge, in Layers.
     Layer(HandleKind),
@@ -2519,6 +3045,42 @@ pub fn grip_style() -> GripStyle {
 
 /// An object's turn grip: a round handle with a curved arrow, on a thin
 /// leader from `front` (its front edge on screen).
+/// The flip icon of a section line: a round button with a double arrow
+/// across the line (`across`, on screen).
+fn draw_flip_icon(painter: &Painter, c: Pos2, across: Vec2, state: GripState, look: &GripLook) {
+    let accent = if state == GripState::Faded {
+        look.accent.gamma_multiply(0.4)
+    } else {
+        look.accent
+    };
+    let r = match state {
+        GripState::Hover | GripState::Held => 9.5,
+        _ => 8.0,
+    };
+    let (fill, ink) = if matches!(state, GripState::Held | GripState::Hover) {
+        (accent, Color32::WHITE)
+    } else {
+        (Color32::WHITE, accent)
+    };
+    painter.circle(c, r, fill, Stroke::new(1.5, accent));
+    let a = r * 0.62;
+    let side = across.rot90();
+    painter.line_segment([c - across * a, c + across * a], Stroke::new(1.5, ink));
+    for d in [across, -across] {
+        let tip = c + d * a;
+        let head = 2.8;
+        painter.add(egui::Shape::convex_polygon(
+            vec![
+                tip + d * 1.0,
+                tip - d * head + side * head,
+                tip - d * head - side * head,
+            ],
+            ink,
+            Stroke::NONE,
+        ));
+    }
+}
+
 fn draw_turn_grip(
     painter: &Painter,
     c: Pos2,
@@ -2905,9 +3467,9 @@ fn edge_palette(
                 ui.horizontal(|ui| {
                     let mut item = |ui: &mut egui::Ui, on: bool, text: &str, tip: &str, r| {
                         let b = ui
-                            .add_enabled(on, egui::Button::new(text).small())
-                            .on_hover_text(tip)
-                            .on_disabled_hover_text(tip);
+                            .add_enabled(on, egui::Button::new(crate::i18n::tr(text)).small())
+                            .on_hover_text(crate::i18n::tr(tip))
+                            .on_disabled_hover_text(crate::i18n::tr(tip));
                         if b.clicked() {
                             asked = Some(r);
                         }
@@ -3044,6 +3606,21 @@ fn live_lengths(model: &Model, e: &Element, kind: HandleKind, grab: DVec3, now: 
     }
 }
 
+/// Change the points of `id`'s mesh, as one undo step.
+fn edit_points<T>(
+    doc: &mut Document,
+    id: ElementId,
+    label: &str,
+    change: impl FnOnce(&mut creabim_core::FreeMesh) -> Result<T, String>,
+) -> Result<T, String> {
+    let e = doc.model().get(id).ok_or("It is gone.")?;
+    let mut m = e.mesh().ok_or("It has no points of its own.")?.clone();
+    let out = change(&mut m)?;
+    doc.edit(id, label, |e| e.set_mesh(m))
+        .map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
 /// The right-click menu of Edit mode, for one frame. Runs what is picked
 /// and returns the status line; `None` while nothing was picked.
 fn grip_menu(
@@ -3064,6 +3641,8 @@ fn grip_menu(
     enum Act {
         RemoveCorners,
         AddCorner(Ring, usize, DVec3),
+        AddPoint(u32, u32, f64),
+        RemovePoint(u32),
         Arc(usize, bool),
         RemoveHole(usize),
         MoveHole(usize),
@@ -3090,7 +3669,7 @@ fn grip_menu(
                 ui.set_min_width(170.0);
                 let mut item = |ui: &mut egui::Ui, on: bool, text: &str, a: Act| {
                     if ui
-                        .add_enabled(on, egui::Button::new(text).frame(false))
+                        .add_enabled(on, egui::Button::new(crate::i18n::tr(text)).frame(false))
                         .clicked()
                     {
                         act = Some(a);
@@ -3120,7 +3699,8 @@ fn grip_menu(
                             None => {
                                 ui.add_enabled(
                                     false,
-                                    egui::Button::new("Make arc (slab outlines)").frame(false),
+                                    egui::Button::new(crate::i18n::t("Make arc (slab outlines)"))
+                                        .frame(false),
                                 );
                             }
                         }
@@ -3128,6 +3708,18 @@ fn grip_menu(
                             ui.separator();
                             item(ui, true, "Remove hole", Act::RemoveHole(k));
                         }
+                    }
+                    MenuOn::MeshPoint(i) => {
+                        item(ui, true, "Remove point", Act::RemovePoint(i));
+                    }
+                    MenuOn::MeshEdge(a, b, t) => {
+                        item(ui, true, "Add point here", Act::AddPoint(a, b, t));
+                        item(
+                            ui,
+                            true,
+                            "Add point in the middle",
+                            Act::AddPoint(a, b, 0.5),
+                        );
                     }
                     MenuOn::Hole(k) => {
                         item(ui, true, "Remove hole", Act::RemoveHole(k));
@@ -3196,6 +3788,34 @@ fn grip_menu(
             r
         }
         Act::AddCorner(ring, i, at) => crate::editmode::add_corner(doc, id, ring, i, Some(at)),
+        Act::AddPoint(a, b, t) => {
+            let r = edit_points(doc, id, "Add point", |f| {
+                let along = m.look.map(|d| f.to_local(d));
+                Ok(creabim_core::meshedit::add_point(
+                    &mut f.mesh,
+                    a,
+                    b,
+                    t,
+                    along,
+                ))
+            });
+            r.map(|new| {
+                sel.clear();
+                sel.mesh = new;
+                "Point added: drag it where it belongs.".into()
+            })
+        }
+        Act::RemovePoint(i) => {
+            let r = edit_points(doc, id, "Remove point", |f| {
+                let vs = match m.look {
+                    Some(d) => creabim_core::meshedit::behind(&f.mesh, &[i], f.to_local(d)),
+                    None => vec![i],
+                };
+                creabim_core::meshedit::remove_points(&mut f.mesh, &vs)
+            });
+            sel.clear();
+            r.map(|()| "Point removed.".into())
+        }
         Act::Arc(i, on) => crate::editmode::set_arc(doc, id, i, on),
         Act::MoveHole(k) => {
             sel.pick_hole(k, false);
@@ -3446,8 +4066,8 @@ pub fn interact(
     // a mass's edge is taken anywhere along it, not only at its middle,
     // as Blender's (MU39: edges were hard to pick)
     let mesh_ends: Option<(DVec3, creabim_core::FreeMesh)> =
-        match doc.model().get(id).map(|e| &e.kind) {
-            Some(ElementKind::FreeMesh(m)) if edit => Some((
+        match doc.model().get(id).and_then(Element::mesh) {
+            Some(m) if edit => Some((
                 m.origin + DVec3::Z * elevation(doc.model(), m.level),
                 m.clone(),
             )),
@@ -3482,8 +4102,13 @@ pub fn interact(
             .map(|(h, _)| *h)
     };
     let element = doc.model().get(id).cloned();
-    if let (true, Some(e)) = (edit, &element) {
+    // a dragged corner or edge only previewed: its outline where it goes
+    let preview = crate::modal::preview_of(id);
+    if let (true, Some(e)) = (edit, preview.as_ref().or(element.as_ref())) {
         draw_rings(doc.model(), e, painter, input, grips, interaction_ink());
+    }
+    if !edit && preview.is_some() {
+        crate::modal::draw_preview(painter, doc.model(), input.project);
     }
     if let Some(ElementKind::View(v)) = element.as_ref().map(|e| &e.kind) {
         if let ViewKind::Section {
@@ -3510,14 +4135,10 @@ pub fn interact(
     // a mass in Edit mode, as Blender's: its wires thin and dark, its
     // corners small dots; edges and faces light up only under the pointer
     // (MU39)
-    let mesh_edit = edit
-        && matches!(
-            element.as_ref().map(|e| &e.kind),
-            Some(ElementKind::FreeMesh(_))
-        );
+    let mesh_edit = edit && element.as_ref().is_some_and(|e| e.mesh().is_some());
     let (wire_w, dot) = edit_display();
     if mesh_edit {
-        if let Some(ElementKind::FreeMesh(m)) = element.as_ref().map(|e| &e.kind) {
+        if let Some(m) = element.as_ref().and_then(Element::mesh) {
             let base = m.origin + DVec3::Z * elevation(doc.model(), m.level);
             let ink = Color32::from_gray(20);
             for (a, b) in mesh_edges(&m.mesh) {
@@ -3531,7 +4152,7 @@ pub fn interact(
     // what is picked on the mass: its faces tinted, its edges and points
     // in the accent, lit until another pick (MU39)
     if mesh_edit && !grips.mesh.is_empty() {
-        if let Some(ElementKind::FreeMesh(m)) = element.as_ref().map(|e| &e.kind) {
+        if let Some(m) = element.as_ref().and_then(Element::mesh) {
             let base = m.origin + DVec3::Z * elevation(doc.model(), m.level);
             let accent = crate::theme::interaction();
             let p = |i: u32| (input.project)(base + m.to_model(m.mesh.vertices[i as usize]));
@@ -3585,7 +4206,7 @@ pub fn interact(
                     continue;
                 }
                 HandleKind::MeshEdge(a, b) if state == GripState::Hover => {
-                    if let Some(ElementKind::FreeMesh(m)) = element.as_ref().map(|e| &e.kind) {
+                    if let Some(m) = element.as_ref().and_then(Element::mesh) {
                         let base = m.origin + DVec3::Z * elevation(doc.model(), m.level);
                         let p = |i: u32| {
                             (input.project)(base + m.to_model(m.mesh.vertices[i as usize]))
@@ -3599,7 +4220,7 @@ pub fn interact(
                 }
                 // Edges picked (2): every edge shows, to grab (MU39)
                 HandleKind::MeshEdge(a, b) if pick() == 2 => {
-                    if let Some(ElementKind::FreeMesh(m)) = element.as_ref().map(|e| &e.kind) {
+                    if let Some(m) = element.as_ref().and_then(Element::mesh) {
                         let base = m.origin + DVec3::Z * elevation(doc.model(), m.level);
                         let p = |i: u32| {
                             (input.project)(base + m.to_model(m.mesh.vertices[i as usize]))
@@ -3673,6 +4294,13 @@ pub fn interact(
             // an object's turn grip: a curved arrow on a short leader from
             // its front edge, so it reads as part of the object (A7-7)
             let front = element.as_ref().and_then(|e| {
+                // a section's: from the middle of its line
+                if let ElementKind::View(v) = &e.kind {
+                    let ViewKind::Section { start, end, .. } = v.kind else {
+                        return None;
+                    };
+                    return (input.project)(((start + end) / 2.0).extend(0.0));
+                }
                 let ElementKind::Object(o) = &e.kind else {
                     return None;
                 };
@@ -3683,6 +4311,27 @@ pub fn interact(
             draw_turn_grip(painter, c, front, state, &look);
             if state == GripState::Hover {
                 ctx.set_cursor_icon(egui::CursorIcon::Grab);
+            }
+            continue;
+        }
+        if h.kind == HandleKind::ViewFlip {
+            // two arrows across the line: the way it looks, and the other
+            let across = element.as_ref().and_then(|e| {
+                let ElementKind::View(v) = &e.kind else {
+                    return None;
+                };
+                let ViewKind::Section { start, end, .. } = v.kind else {
+                    return None;
+                };
+                let mid = (start + end) / 2.0;
+                let look = (end - start).normalize_or_zero().perp();
+                let a = (input.project)(mid.extend(0.0))?;
+                let b = (input.project)((mid + look).extend(0.0))?;
+                Some((b - a).normalized()).filter(|v| v.is_finite())
+            });
+            draw_flip_icon(painter, c, across.unwrap_or(Vec2::Y), state, &look);
+            if state == GripState::Hover {
+                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
             }
             continue;
         }
@@ -3739,11 +4388,12 @@ pub fn interact(
         pill(
             painter,
             at + Vec2::new(0.0, -34.0),
-            name.as_deref().unwrap_or(k.name()),
+            crate::i18n::t(name.as_deref().unwrap_or(k.name())),
             &look,
             1.0,
         );
-        if edit {
+        // a wall end says how to drag it alone, in Edit mode or not
+        if edit || matches!(k, HandleKind::WallEnd { .. }) {
             let tip = if fixed {
                 "Drag: move corner · This sketch's arcs or constraints keep its corners: no adding or removing"
             } else {
@@ -3752,7 +4402,7 @@ pub fn interact(
             note(
                 painter,
                 p + Vec2::new(0.0, 22.0),
-                tip,
+                crate::i18n::t(tip),
                 Color32::from_gray(40),
             );
         }
@@ -3783,6 +4433,20 @@ pub fn interact(
                     | HandleKind::LayerEdge { .. }
                     | HandleKind::LayerHeight { .. }),
                 ) => MenuOn::Layer(k),
+                Some(HandleKind::MeshVertex(i)) => MenuOn::MeshPoint(i as u32),
+                Some(HandleKind::MeshEdge(a, b)) => {
+                    let ends = mesh_ends.as_ref().and_then(|(base, m)| {
+                        let s = |i: u32| {
+                            (input.project)(*base + m.to_model(m.mesh.vertices[i as usize]))
+                        };
+                        s(a).zip(s(b))
+                    });
+                    let t = ends.map_or(0.5, |(pa, pb)| {
+                        let ab = pb - pa;
+                        ((p - pa).dot(ab) / ab.length_sq().max(1e-6)).clamp(0.05, 0.95)
+                    });
+                    MenuOn::MeshEdge(a, b, f64::from(t))
+                }
                 Some(HandleKind::Vertex { ring, i }) => {
                     if !grips.picked(ring, i) {
                         grips.pick(ring, i, false);
@@ -3816,6 +4480,7 @@ pub fn interact(
                 pane: response.id,
                 at: p,
                 on,
+                look: input.view.map(|_| input.look),
             });
             return true;
         }
@@ -3847,7 +4512,7 @@ pub fn interact(
                     }
                 }
                 // a mass's vertices in the box, whichever grips show
-                if let Some(ElementKind::FreeMesh(m)) = element.as_ref().map(|e| &e.kind) {
+                if let Some(m) = element.as_ref().and_then(Element::mesh) {
                     let base = m.origin + DVec3::Z * elevation(doc.model(), m.level);
                     for (i, v) in m.mesh.vertices.iter().enumerate() {
                         if (input.project)(base + m.to_model(*v)).is_some_and(|c| rect.contains(c))
@@ -4054,6 +4719,12 @@ pub fn interact(
                 joined.clear();
             }
             let name = originals.first().map_or(String::new(), |e| e.name.clone());
+            let unjoin = match kind {
+                Some(k @ HandleKind::WallEnd { .. }) if !free && originals.len() > 1 => {
+                    Some(format!("{} {name} free", k.verb()))
+                }
+                _ => None,
+            };
             let label = match kind {
                 Some(k) if free => format!("{} {name} free", k.verb()),
                 Some(k) => k.label(&name),
@@ -4066,14 +4737,30 @@ pub fn interact(
                 crate::actlog::mm(crate::snaps::current_step()),
                 kind,
             ));
+            // an outline's corner, edge or hole is only previewed while it
+            // is dragged, made at the release: nothing else is redrawn or
+            // recounted until then (George 2026-12-04)
+            let deferred = matches!(
+                kind,
+                Some(
+                    HandleKind::Vertex { .. }
+                        | HandleKind::AddVertex { .. }
+                        | HandleKind::Edge { .. }
+                        | HandleKind::Ring { .. }
+                )
+            ) && crate::modal::can_preview(doc.model(), &originals);
             *drag = Some(Drag {
                 kind,
                 constraint,
-                edit: LiveEdit::new(label, originals).free(free),
+                edit: LiveEdit::new(label, originals)
+                    .free(free)
+                    .deferred(deferred),
                 joined,
+                unjoin,
                 grab,
                 press,
                 last: grab,
+                edges: vec![],
                 typed: None,
                 owner: response.id,
             });
@@ -4087,6 +4774,16 @@ pub fn interact(
     // another pane's drag: leave it to that pane
     if d.owner != response.id {
         return false;
+    }
+    // Ctrl or Alt pressed while a wall end drags its joined walls: from
+    // now on it goes alone, they go back (and stay) where they were
+    if d.unjoin.is_some() && ctx.input(|i| i.modifiers.command || i.modifiers.alt) {
+        let label = d.unjoin.take().unwrap_or_default();
+        d.edit.cancel(doc);
+        let first = d.edit.originals()[..1].to_vec();
+        d.edit = LiveEdit::new(label, first).free(true);
+        d.joined.clear();
+        crate::actlog::line(format!("drag free of joins: {}", d.edit.label()));
     }
     // Tab, or a digit, starts typing a length
     let typed_now = ctx.input_mut(|i| {
@@ -4126,7 +4823,30 @@ pub fn interact(
     }
     if response.drag_stopped() || !response.dragged() {
         let kind = d.kind;
+        // what was only previewed is made now, as one undo step
+        if let Err(e) = d.edit.settle(doc) {
+            *status = Some(format!("Can't go there: {e}"));
+        }
         let applied = d.edit.applied();
+        let mut stacked: Option<String> = None;
+        // a pipe's end let go onto another pipe or a stack: joined there
+        // (George 2026-12-11: "keď ho k niečomu dopnem, musí sa tiež
+        // vytvoriť spoj")
+        if let (true, Some(HandleKind::Member { i, .. })) = (applied, kind) {
+            if i < 2 {
+                if let Some(tx) = crate::pipesui::join_dropped_end(doc.model(), id, i == 0) {
+                    if let Err(e) = doc.commit(tx) {
+                        *status = Some(format!("Can't join there: {e}"));
+                    } else if let Some(note) =
+                        crate::stackjoin::settle_in(doc, id, crate::stackjoin::StackJoin::Own)
+                    {
+                        // a drain branch on a stack: its own fitting at the
+                        // maker's distance (George 2026-12-11)
+                        stacked = Some(note);
+                    }
+                }
+            }
+        }
         if applied {
             // the full summary in the status bar; by the grip, for a
             // second, only the value that changed
@@ -4159,6 +4879,9 @@ pub fn interact(
                 });
             }
         }
+        if stacked.is_some() {
+            *status = stacked;
+        }
         let press = d.press;
         crate::actlog::line(format!(
             "drag end: {} | applied {}",
@@ -4187,6 +4910,14 @@ pub fn interact(
     let Some(pos) = response.interact_pointer_pos() else {
         return true;
     };
+    if d.unjoin.is_some() && pos.distance(d.press) >= crate::modal::STILL {
+        note(
+            painter,
+            pos + Vec2::new(0.0, 22.0),
+            crate::i18n::t("Ctrl: only this wall, the joined walls stay"),
+            Color32::from_gray(40),
+        );
+    }
     // a click held a moment, or a shaky one, moves nothing
     if pos.distance(d.press) < crate::modal::STILL && !d.edit.applied() {
         return true;
@@ -4199,10 +4930,32 @@ pub fn interact(
             let (a, b) = walls::location_line(doc.model(), w);
             Some(if end { a } else { b }.extend(free.z))
         }
+        // a section line's end: from its other end, so it snaps level,
+        // plumb and square to walls
+        (Some(HandleKind::ViewEnd { end }), Some(ElementKind::View(v))) => match v.kind {
+            ViewKind::Section { start, end: e, .. } => {
+                Some(if end { start } else { e }.extend(free.z))
+            }
+            _ => None,
+        },
         (None, _) => Some(d.grab),
+        // with the drawing angle on, a line's point from its neighbour (the
+        // point before it, or a straight element's other end), so it goes
+        // only at the angle's multiples from there (George 2026-12-04)
+        (Some(k), Some(_)) if crate::snaps::current_angle() > 0.0 => d
+            .edit
+            .originals()
+            .first()
+            .and_then(|orig| grip_anchor(doc.model(), input, orig, k))
+            .map(|a| a.truncate().extend(free.z)),
         _ => None,
     };
-    let snapped = (input.snap)(pos, fixed);
+    // a whole element dragged goes anywhere: the drawing angle holds lines
+    let snapped = if d.kind.is_none() {
+        crate::snaps::angle_free(|| (input.snap)(pos, fixed))
+    } else {
+        (input.snap)(pos, fixed)
+    };
     let now = match (d.constraint, snapped) {
         (Constraint::Plane { point, normal }, Some((p, snap))) => {
             if snap.kind != SnapKind::Grid {
@@ -4279,11 +5032,734 @@ pub fn interact(
         crate::actlog::mm(crate::snaps::current_step()),
         painter.ctx().input(|i| i.unstable_dt) * 1000.0,
     ));
+    // a dragged corner or end not caught by a point holds first the way
+    // its own line runs, then level and plumb from its neighbours
+    // (George 2026-11-27)
+    let point_snap = snapped.as_ref().is_some_and(|(_, sn)| {
+        matches!(
+            sn.kind,
+            SnapKind::Endpoint
+                | SnapKind::Midpoint
+                | SnapKind::Center
+                | SnapKind::Intersection
+                | SnapKind::Quadrant
+        )
+    });
+    // a pipe's end gives way only to another pipe's end (its axis end):
+    // the corners and crossings of the linework round it would otherwise
+    // always catch it in a busy plan (George 2026-11-27)
+    let any_point = point_snap;
+    let point_snap = match (d.edit.originals().first().map(|e| &e.kind), &snapped) {
+        (Some(ElementKind::Pipe(p)), Some((_, sn))) if point_snap => {
+            let moved: Vec<ElementId> = d.edit.originals().iter().map(|e| e.id).collect();
+            sn.kind == SnapKind::Endpoint
+                && doc.model().iter().any(|x| match &x.kind {
+                    ElementKind::Pipe(o) if o.level == p.level && !moved.contains(&x.id) => {
+                        [o.start, o.end]
+                            .iter()
+                            .any(|q| q.truncate().distance(sn.p.truncate()) < 0.002)
+                    }
+                    _ => false,
+                })
+        }
+        _ => point_snap,
+    };
+    let (shift, alt) = painter
+        .ctx()
+        .input(|i| (i.modifiers.shift, i.modifiers.alt));
+    // an edge run over is taken at once, as while drawing: the grip then
+    // holds parallel or square to it (George 2026-12-21)
+    let under = match (d.kind, d.constraint) {
+        (Some(_), Constraint::Plane { .. }) if !shift => (input.edge)(pos),
+        _ => None,
+    };
+    if let Some(e) = under {
+        take_edge(&mut d.edges, e);
+    }
+    let mut follows = vec![];
+    let held = match (d.kind, d.edit.originals().first(), d.constraint) {
+        // Shift: only level or plumb from where it was grabbed, a point
+        // it caught brought onto that line
+        (Some(_), Some(_), Constraint::Plane { .. }) if shift && input.view.is_some() => {
+            Some(shift_hold(input, d.grab, now))
+        }
+        // (Alt: free of every line)
+        (Some(k), Some(orig), Constraint::Plane { point, normal }) if !point_snap && !alt => {
+            // from the pointer itself when a point it gave way to caught it
+            let from = if any_point { free } else { now };
+            let drag = EdgeDrag {
+                plane: (point, normal),
+                free,
+                edges: &d.edges,
+                under,
+            };
+            hold_lines(doc.model(), input, orig, k, from, &drag).map(|(h, src)| {
+                follows = src;
+                h
+            })
+        }
+        _ => None,
+    };
+    let was_held = held.is_some();
+    let now = match held {
+        Some((on, guides, what)) => {
+            let ink = Color32::from_rgb(60, 140, 220);
+            // the edges it runs parallel or square to
+            for (a, b) in follows {
+                if let (Some(a), Some(b)) = ((input.project)(a), (input.project)(b)) {
+                    painter.line_segment([a, b], Stroke::new(3.0, ink.gamma_multiply(0.45)));
+                }
+            }
+            for (a, b) in guides {
+                if let (Some(a), Some(b)) = ((input.project)(a), (input.project)(b)) {
+                    let v = (b - a).normalized();
+                    painter.add(egui::Shape::dashed_line(
+                        &[a - v * 2000.0, a + v * 2000.0],
+                        Stroke::new(1.0, ink),
+                        6.0,
+                        4.0,
+                    ));
+                }
+            }
+            // clear of the length: a corner's reads below it, an end's pill
+            // is right above it
+            if let Some(b) = (input.project)(on) {
+                let (off, align) = match d.kind {
+                    Some(HandleKind::Vertex { .. }) => {
+                        (Vec2::new(14.0, -14.0), egui::Align2::LEFT_BOTTOM)
+                    }
+                    _ => (Vec2::new(0.0, -50.0), egui::Align2::CENTER_BOTTOM),
+                };
+                painter.text(
+                    b + off,
+                    align,
+                    crate::i18n::t(what),
+                    egui::FontId::proportional(12.0),
+                    ink,
+                );
+            }
+            on
+        }
+        None => now,
+    };
+    // a section line's end not caught by a point: the line holds level,
+    // plumb, or along or square to a wall when it comes within a few
+    // pixels of one
+    let now = match (d.kind, fixed) {
+        (Some(HandleKind::ViewEnd { .. }), Some(f))
+            if !was_held
+                && snapped.as_ref().is_none_or(|(_, sn)| {
+                    !matches!(
+                        sn.kind,
+                        SnapKind::Endpoint
+                            | SnapKind::Midpoint
+                            | SnapKind::Center
+                            | SnapKind::Intersection
+                            | SnapKind::Quadrant
+                    )
+                }) =>
+        {
+            match align_line_end(doc.model(), input, f, now) {
+                Some((on, what)) => {
+                    if let (Some(a), Some(b)) = ((input.project)(f), (input.project)(on)) {
+                        let ink = Color32::from_rgb(60, 140, 220);
+                        let far = a + (b - a) * 1.5;
+                        painter.add(egui::Shape::dashed_line(
+                            &[a - (b - a) * 0.5, far],
+                            Stroke::new(1.0, ink),
+                            6.0,
+                            4.0,
+                        ));
+                        painter.text(
+                            b + Vec2::new(12.0, 12.0),
+                            egui::Align2::LEFT_TOP,
+                            crate::i18n::t(what),
+                            egui::FontId::proportional(12.0),
+                            ink,
+                        );
+                    }
+                    on
+                }
+                None => now,
+            }
+        }
+        _ => now,
+    };
     d.last = now;
     let grid = snapped.is_none_or(|(_, s)| s.kind == SnapKind::Grid);
     follow(doc, painter, d, input, now, grid, Some(pos), status);
     painter.ctx().request_repaint();
     true
+}
+
+/// Where a held grip goes, the guide lines (two points each) to draw, and
+/// what it holds to.
+type Held = (DVec3, Vec<(DVec3, DVec3)>, &'static str);
+
+/// What a drag knows of the edges round it, for [`edge_hold`].
+struct EdgeDrag<'a> {
+    /// The plane the grip goes on: a point of it and its normal.
+    plane: (DVec3, DVec3),
+    /// The point under the pointer, unsnapped.
+    free: DVec3,
+    /// The edges run over, newest last.
+    edges: &'a [(DVec3, DVec3)],
+    /// The edge under the pointer now.
+    under: Option<(DVec3, DVec3)>,
+}
+
+/// Keep edge `e` run over by a drag: the last few, one per direction.
+fn take_edge(edges: &mut Vec<(DVec3, DVec3)>, e: (DVec3, DVec3)) {
+    const MOST: usize = 3;
+    let Some(d) = (e.1 - e.0).try_normalize() else {
+        return;
+    };
+    edges.retain(|(a, b)| (*b - *a).normalize_or_zero().cross(d).length() > 1e-6);
+    edges.push(e);
+    if edges.len() > MOST {
+        edges.remove(0);
+    }
+}
+
+/// The grip held on a line through one of its neighbours (`anchors`)
+/// parallel or square to an edge run over, when the pointer is within
+/// 8 px of it: where that line meets the edge under the pointer, or
+/// another such line (or level or plumb) through the other neighbour, when
+/// that is near too. With the edges it follows.
+fn edge_hold(
+    input: &PaneInput,
+    anchors: &[DVec3],
+    drag: &EdgeDrag,
+) -> Option<(Held, Vec<(DVec3, DVec3)>)> {
+    const TOL: f32 = 8.0;
+    /// A line through anchor `a` along `d`, the edge it comes from.
+    struct Line {
+        off: f32,
+        foot: DVec3,
+        a: DVec3,
+        d: DVec3,
+        src: Option<(DVec3, DVec3)>,
+        what: &'static str,
+    }
+    let (point, n) = drag.plane;
+    let flat = |p: DVec3| p - n * (p - point).dot(n);
+    let free = flat(drag.free);
+    let at = (input.project)(free)?;
+    let line = |a: DVec3, d: DVec3, src, what| {
+        let foot = a + d * (free - a).dot(d);
+        let (sa, sf) = ((input.project)(a)?, (input.project)(foot)?);
+        let off = sf.distance(at);
+        // not at the neighbour itself, where any line goes through
+        (off < TOL && sa.distance(sf) >= 2.0 * TOL).then_some(Line {
+            off,
+            foot,
+            a,
+            d,
+            src,
+            what,
+        })
+    };
+    let level: Vec<DVec3> = if input.view.is_some() {
+        let (h, v) = pane_level_plumb(input);
+        vec![h, v]
+    } else {
+        vec![]
+    };
+    let mut lines: Vec<Line> = vec![];
+    for a in anchors.iter().map(|a| flat(*a)) {
+        for e in drag.edges {
+            let Some(along) = (flat(e.1) - flat(e.0)).try_normalize() else {
+                continue;
+            };
+            // level and plumb hold by themselves
+            if level.iter().any(|l| l.cross(along).length() < 1e-6) {
+                continue;
+            }
+            lines.extend(line(a, along, Some(*e), "Parallel"));
+            lines.extend(line(a, n.cross(along), Some(*e), "Perpendicular"));
+        }
+    }
+    let k = (0..lines.len()).min_by(|x, y| lines[*x].off.total_cmp(&lines[*y].off))?;
+    let first = lines.swap_remove(k);
+    let guide = |l: &Line| (l.a, l.a + l.d);
+    // where it meets the line through `p` along `d`, if near the pointer
+    let meets = |p: DVec3, d: DVec3| {
+        let den = first.d.cross(d).dot(n);
+        if den.abs() < 1e-6 {
+            return None;
+        }
+        let x = first.a + first.d * ((p - first.a).cross(d).dot(n) / den);
+        let near = (input.project)(x)?.distance(at) < 1.5 * TOL;
+        (near && x.distance(first.a) > 1e-3).then_some(x)
+    };
+    // onto the edge under the pointer
+    if let Some((p, q)) = drag.under.map(|(p, q)| (flat(p), flat(q))) {
+        if let Some(x) = (q - p).try_normalize().and_then(|d| meets(p, d)) {
+            let t = (x - p).dot(q - p) / (q - p).length_squared();
+            if (-1e-6..=1.0 + 1e-6).contains(&t) {
+                let src = first.src.into_iter().collect();
+                return Some(((x, vec![guide(&first)], first.what), src));
+            }
+        }
+    }
+    // a line through the other neighbour
+    for a in anchors.iter().map(|a| flat(*a)) {
+        for l in &level {
+            lines.extend(line(a, *l, None, ""));
+        }
+    }
+    lines.sort_by(|a, b| a.off.total_cmp(&b.off));
+    for l in lines.iter().filter(|l| l.a.distance(first.a) > 1e-6) {
+        if let Some(x) = meets(l.a, l.d) {
+            let src = first.src.into_iter().chain(l.src).collect();
+            return Some(((x, vec![guide(&first), guide(l)], first.what), src));
+        }
+    }
+    let src = first.src.into_iter().collect();
+    Some(((first.foot, vec![guide(&first)], first.what), src))
+}
+
+/// The lines a dragged grip holds to near the pointer (8 px on screen),
+/// with the guide lines to draw and what it holds to. First the grip's
+/// own line, as it ran before the drag: a line's or a polyline's end goes
+/// on along its segment, a wall's end along the wall, a section line's
+/// along the section. Only then level and plumb through its neighbours
+/// (in plans and sections), where two of those cross, that crossing; or,
+/// when nearer the pointer, parallel or square to an edge run over
+/// ([`edge_hold`]). With the edges it follows.
+fn hold_lines(
+    model: &Model,
+    input: &PaneInput,
+    orig: &Element,
+    kind: HandleKind,
+    now: DVec3,
+    drag: &EdgeDrag,
+) -> Option<(Held, Vec<(DVec3, DVec3)>)> {
+    const TOL: f32 = 8.0;
+    // (through, along): the grip's own lines, and the points level and
+    // plumb lines go through
+    let mut own: Vec<(DVec3, DVec3)> = vec![];
+    let mut anchors: Vec<DVec3> = vec![];
+    match (kind, &orig.kind) {
+        (HandleKind::Vertex { ring, i }, _) => {
+            let r = crate::editmode::rings(model, orig)
+                .into_iter()
+                .find(|r| r.ring == ring)?;
+            let n = r.corners.len();
+            if i >= n || n < 2 {
+                return None;
+            }
+            // an arc's or a curve's points have no straight line of their own
+            let straight = !matches!(
+                &orig.kind,
+                ElementKind::Detail(dt) if matches!(dt.kind, DetailKind::Arc(_) | DetailKind::Curve(_) | DetailKind::Circle(_))
+            );
+            let prev = if i > 0 {
+                Some(i - 1)
+            } else if r.closed {
+                Some(n - 1)
+            } else {
+                None
+            };
+            let next = if i + 1 < n {
+                Some(i + 1)
+            } else if r.closed {
+                Some(0)
+            } else {
+                None
+            };
+            for j in [prev, next].into_iter().flatten() {
+                if j == i {
+                    continue;
+                }
+                let a = r.corners[j];
+                anchors.push(a);
+                let v = r.corners[i] - a;
+                if straight && v.length() > 1e-9 {
+                    own.push((a, v.normalize()));
+                }
+            }
+        }
+        (HandleKind::WallEnd { end }, ElementKind::Wall(w)) => {
+            let (a, b) = walls::location_line(model, w);
+            let z = now.z;
+            let (from, to) = if end { (a, b) } else { (b, a) };
+            let v = to - from;
+            if v.length() > 1e-9 {
+                own.push((from.extend(z), v.normalize().extend(0.0)));
+            }
+            anchors.push(from.extend(z));
+        }
+        // a beam's, a grid line's or a strip footing's end: on along
+        // itself from its other end, then level and plumb from that end
+        // (George 2026-11-29)
+        (HandleKind::Member { i, .. }, ElementKind::Beam(b)) if i < 2 => {
+            let (from, to) = if i == 0 {
+                (b.end, b.start)
+            } else {
+                (b.start, b.end)
+            };
+            line_end(&mut own, &mut anchors, from, to, now.z);
+        }
+        (HandleKind::Member { i, .. }, ElementKind::Footing(f))
+            if i < 2
+                && matches!(f.kind, creabim_core::FootingKind::Strip)
+                && !f.host.is_some_and(|h| model.get(h).is_some()) =>
+        {
+            let (a, b) = f.line(model);
+            let (from, to) = if i == 0 { (b, a) } else { (a, b) };
+            line_end(&mut own, &mut anchors, from, to, now.z);
+        }
+        (HandleKind::GridEnd { end }, ElementKind::Grid(g)) => {
+            let (from, to) = if end {
+                (g.start, g.end)
+            } else {
+                (g.end, g.start)
+            };
+            line_end(&mut own, &mut anchors, from, to, now.z);
+        }
+        // a pipe's or duct's end: on along the pipe, and on along the
+        // pipes joined at that end (their other ends stay)
+        (HandleKind::Member { i, .. }, ElementKind::Pipe(p)) if i < 2 => {
+            let z = DVec3::Z * model.level(p.level).map_or(0.0, |l| l.elevation);
+            let (here, other) = if i == 0 {
+                (p.start, p.end)
+            } else {
+                (p.end, p.start)
+            };
+            let flat = |q: DVec3| q.truncate().extend(now.z);
+            let v = (here - other).truncate();
+            if v.length() > 1e-9 {
+                own.push((flat(other + z), v.normalize().extend(0.0)));
+                anchors.push(flat(other + z));
+            }
+            for x in model.iter() {
+                let ElementKind::Pipe(o) = &x.kind else {
+                    continue;
+                };
+                if x.id == orig.id || o.level != p.level {
+                    continue;
+                }
+                for (a, b) in [(o.start, o.end), (o.end, o.start)] {
+                    let w = (b - a).truncate();
+                    if a.distance(here) < 0.002 && w.length() > 1e-9 {
+                        own.push((flat(b + z), w.normalize().extend(0.0)));
+                        anchors.push(flat(b + z));
+                    }
+                }
+            }
+        }
+        (HandleKind::ViewEnd { end }, ElementKind::View(v)) => {
+            if let ViewKind::Section { start, end: e, .. } = v.kind {
+                let (from, to) = if end { (start, e) } else { (e, start) };
+                let d = to - from;
+                if d.length() > 1e-9 {
+                    own.push((from.extend(now.z), d.normalize().extend(0.0)));
+                }
+            }
+        }
+        _ => return None,
+    }
+    let at = (input.project)(now)?;
+    // the foot of `now` on a line, and how far it is on screen
+    let foot = |p: DVec3, dir: DVec3| -> Option<(f32, DVec3)> {
+        let f = p + dir * (now - p).dot(dir);
+        // not at the anchor itself, where any line goes through
+        let (sa, sf) = ((input.project)(p)?, (input.project)(f)?);
+        if sa.distance(sf) < 2.0 * TOL {
+            return None;
+        }
+        Some((sf.distance(at), f))
+    };
+    let mut best: Option<(f32, DVec3, (DVec3, DVec3))> = None;
+    for (p, dir) in &own {
+        if let Some((dist, f)) = foot(*p, *dir) {
+            if dist < TOL && best.is_none_or(|b| dist < b.0) {
+                best = Some((dist, f, (*p, *p + *dir)));
+            }
+        }
+    }
+    if let Some((_, f, g)) = best {
+        return Some(((f, vec![g], "Along its own line"), vec![]));
+    }
+    // level and plumb on screen: in plans X and Y, in sections along the
+    // section and up; for a wall's end then square to the wall it is
+    // brought onto (George 2026-12-02)
+    if anchors.is_empty() {
+        return None;
+    }
+    let plain = if input.view.is_some() {
+        level_plumb(input, &anchors, &foot)
+            .or_else(|| square_to_wall(model, orig, kind, now, &foot))
+    } else {
+        None
+    };
+    // a member's end has its neighbour's true height only seen from above
+    let from_above = drag.plane.1.z.abs() > 0.99;
+    let edge = (from_above || matches!(kind, HandleKind::Vertex { .. }))
+        .then(|| edge_hold(input, &anchors, drag))
+        .flatten();
+    let far = |p: DVec3| -> Option<f32> {
+        Some((input.project)(p)?.distance((input.project)(drag.free)?))
+    };
+    match (plain, edge) {
+        (Some(p), Some(e)) if far(p.0) <= far(e.0 .0) => Some((p, vec![])),
+        (_, Some(e)) => Some(e),
+        (p, None) => p.map(|p| (p, vec![])),
+    }
+}
+
+/// The point a dragged grip's line runs from in a plan, for the drawing
+/// angle: a corner's neighbour before it (after it for the first corner
+/// of an open line), the other end of a beam, pipe, strip footing or grid
+/// line. None for what has no straight line through the grip.
+fn grip_anchor(
+    model: &Model,
+    input: &PaneInput,
+    orig: &Element,
+    kind: HandleKind,
+) -> Option<DVec3> {
+    // plans and the 3D view (on a level): a section's points are drawn
+    // in the section's own plane
+    if input.view.is_some() && input.look.z.abs() < 0.99 {
+        return None;
+    }
+    match (kind, &orig.kind) {
+        (HandleKind::Vertex { ring, i }, _) => {
+            // a circle's start or end turns about its centre
+            if let ElementKind::Detail(dt) = &orig.kind {
+                if matches!(dt.kind, DetailKind::Circle(_)) {
+                    let frame = creabim_core::DrawingFrame::of(model, dt.view)?;
+                    if i == 0 {
+                        return None;
+                    }
+                    return Some(frame.to_model(*dt.points.first()?));
+                }
+            }
+            if matches!(
+                &orig.kind,
+                ElementKind::Detail(dt) if matches!(dt.kind, DetailKind::Arc(_) | DetailKind::Curve(_))
+            ) {
+                return None;
+            }
+            let r = crate::editmode::rings(model, orig)
+                .into_iter()
+                .find(|r| r.ring == ring)?;
+            let n = r.corners.len();
+            if i >= n || n < 2 {
+                return None;
+            }
+            let j = if i > 0 {
+                i - 1
+            } else if r.closed {
+                n - 1
+            } else {
+                1
+            };
+            Some(r.corners[j])
+        }
+        (HandleKind::Member { i, .. }, ElementKind::Beam(b)) if i < 2 => {
+            Some(if i == 0 { b.end } else { b.start }.extend(0.0))
+        }
+        (HandleKind::Member { i, .. }, ElementKind::Footing(f))
+            if i < 2 && matches!(f.kind, creabim_core::FootingKind::Strip) =>
+        {
+            let (a, b) = f.line(model);
+            Some(if i == 0 { b } else { a }.extend(0.0))
+        }
+        (HandleKind::Member { i, .. }, ElementKind::Pipe(p)) if i < 2 => {
+            Some(if i == 0 { p.end } else { p.start })
+        }
+        (HandleKind::GridEnd { end }, ElementKind::Grid(g)) => {
+            Some(if end { g.start } else { g.end }.extend(0.0))
+        }
+        _ => None,
+    }
+}
+
+/// A wall's end held square to the wall it comes onto: the other wall
+/// nearest it whose centreline its end is within reach of (as walls join),
+/// and the line through the wall's other end across that wall.
+fn square_to_wall(
+    model: &Model,
+    orig: &Element,
+    kind: HandleKind,
+    now: DVec3,
+    foot: &dyn Fn(DVec3, DVec3) -> Option<(f32, DVec3)>,
+) -> Option<Held> {
+    const TOL: f32 = 8.0;
+    let (HandleKind::WallEnd { end }, ElementKind::Wall(w)) = (kind, &orig.kind) else {
+        return None;
+    };
+    if w.is_arc() {
+        return None;
+    }
+    let from = if end { w.start } else { w.end };
+    let here = now.truncate();
+    let mut best: Option<(f64, DVec2)> = None;
+    for e in model.iter() {
+        let ElementKind::Wall(o) = &e.kind else {
+            continue;
+        };
+        if e.id == orig.id || o.level != w.level || o.is_arc() || o.length() < 1e-6 {
+            continue;
+        }
+        let d = o.direction();
+        // not one it runs along
+        if d.perp_dot((here - from).normalize_or_zero()).abs() < 0.05 {
+            continue;
+        }
+        let t = (here - o.start).dot(d).clamp(0.0, o.length());
+        let off = (o.start + d * t).distance(here);
+        let reach = o.thickness / 2.0 + w.thickness.max(o.thickness);
+        if off <= reach && best.is_none_or(|b| off < b.0) {
+            best = Some((off, d.perp()));
+        }
+    }
+    let (_, n) = best?;
+    let (n, a) = (n.extend(0.0), from.extend(now.z));
+    let (dist, f) = foot(a, n)?;
+    (dist < TOL).then_some((f, vec![(a, a + n)], "Square to the wall"))
+}
+
+/// Level and plumb through the grip's neighbours (`anchors`), where two of
+/// those cross, that crossing.
+fn level_plumb(
+    input: &PaneInput,
+    anchors: &[DVec3],
+    foot: &dyn Fn(DVec3, DVec3) -> Option<(f32, DVec3)>,
+) -> Option<Held> {
+    const TOL: f32 = 8.0;
+    let (h, v) = pane_level_plumb(input);
+    let mut hs: Vec<(f32, DVec3, DVec3)> = vec![];
+    let mut vs: Vec<(f32, DVec3, DVec3)> = vec![];
+    for a in anchors {
+        if let Some((dist, f)) = foot(*a, h) {
+            if dist < TOL {
+                hs.push((dist, f, *a));
+            }
+        }
+        if let Some((dist, f)) = foot(*a, v) {
+            if dist < TOL {
+                vs.push((dist, f, *a));
+            }
+        }
+    }
+    let nearest = |l: &[(f32, DVec3, DVec3)]| l.iter().copied().min_by(|x, y| x.0.total_cmp(&y.0));
+    match (nearest(&hs), nearest(&vs)) {
+        // level from one neighbour and plumb from the other
+        (Some((_, _, ah)), Some((_, _, av))) if ah.distance(av) > 1e-9 => {
+            let p = ah + h * (av - ah).dot(h);
+            Some((p, vec![(ah, ah + h), (av, av + v)], "Level and plumb"))
+        }
+        (Some(x), Some(y)) => {
+            if x.0 <= y.0 {
+                Some((x.1, vec![(x.2, x.2 + h)], "Horizontal"))
+            } else {
+                Some((y.1, vec![(y.2, y.2 + v)], "Vertical"))
+            }
+        }
+        (Some(x), None) => Some((x.1, vec![(x.2, x.2 + h)], "Horizontal")),
+        (None, Some(y)) => Some((y.1, vec![(y.2, y.2 + v)], "Vertical")),
+        (None, None) => None,
+    }
+}
+
+/// A straight element's end dragged away from `from` (its other end,
+/// which stays) towards `to`: its own line and the anchor for level and
+/// plumb, at height `z`.
+fn line_end(
+    own: &mut Vec<(DVec3, DVec3)>,
+    anchors: &mut Vec<DVec3>,
+    from: DVec2,
+    to: DVec2,
+    z: f64,
+) {
+    let v = to - from;
+    if v.length() > 1e-9 {
+        own.push((from.extend(z), v.normalize().extend(0.0)));
+    }
+    anchors.push(from.extend(z));
+}
+
+/// The pane's level and plumb directions: X and Y in a plan, along the
+/// section and up in a section or an elevation.
+fn pane_level_plumb(input: &PaneInput) -> (DVec3, DVec3) {
+    if input.look.z.abs() > 0.99 {
+        (DVec3::X, DVec3::Y)
+    } else {
+        (DVec3::Z.cross(input.look).normalize_or_zero(), DVec3::Z)
+    }
+}
+
+/// With Shift held a dragged grip goes only level or plumb from where it
+/// was grabbed, whichever way the pointer has gone further (George
+/// 2026-11-29): `now` brought onto that line, with the guide to draw and
+/// what it holds to.
+fn shift_hold(input: &PaneInput, grab: DVec3, now: DVec3) -> Held {
+    let (h, v) = pane_level_plumb(input);
+    let d = now - grab;
+    let (dir, what) = if d.dot(h).abs() >= d.dot(v).abs() {
+        (h, "Horizontal")
+    } else {
+        (v, "Vertical")
+    };
+    (grab + dir * d.dot(dir), vec![(grab, grab + dir)], what)
+}
+
+/// The bearings (degrees, 0..180) a line can hold to: level, plumb, and
+/// along and square to every wall of the model.
+fn line_bearings(model: &Model) -> Vec<(f64, &'static str)> {
+    let mut out = vec![(0.0, "Horizontal"), (90.0, "Vertical")];
+    for e in model.iter() {
+        if let ElementKind::Wall(w) = &e.kind {
+            let d = w.end - w.start;
+            if d.length() < 1e-6 {
+                continue;
+            }
+            let a = d.y.atan2(d.x).to_degrees().rem_euclid(180.0);
+            out.push((a, "Parallel to a wall"));
+            out.push(((a + 90.0).rem_euclid(180.0), "Square to a wall"));
+        }
+    }
+    out
+}
+
+/// `now` turned about `from` onto the nearest bearing of
+/// [`line_bearings`] within 8 pixels on screen, with what it holds to.
+fn align_line_end(
+    model: &Model,
+    input: &PaneInput,
+    from: DVec3,
+    now: DVec3,
+) -> Option<(DVec3, &'static str)> {
+    let v = (now - from).truncate();
+    let len = v.length();
+    let (a, b) = ((input.project)(from)?, (input.project)(now)?);
+    let px = a.distance(b) as f64;
+    if len < 1e-6 || px < 20.0 {
+        return None;
+    }
+    let tol = (8.0 / px).atan().to_degrees();
+    let (t, what) = align_bearing(model, v.y.atan2(v.x).to_degrees(), tol)?;
+    let dir = DVec2::from_angle(t.to_radians());
+    let dir = if dir.dot(v) < 0.0 { -dir } else { dir };
+    Some((from + (dir * v.dot(dir)).extend(0.0), what))
+}
+
+/// The bearing among [`line_bearings`] nearest `deg` (mod 180), within
+/// `tol` degrees: level and plumb first when equally near.
+fn align_bearing(model: &Model, deg: f64, tol: f64) -> Option<(f64, &'static str)> {
+    let here = deg.rem_euclid(180.0);
+    let off = |t: f64| {
+        let d = (here - t).rem_euclid(180.0);
+        d.min(180.0 - d)
+    };
+    // level and plumb come first in the list, so they win a tie
+    line_bearings(model)
+        .into_iter()
+        .filter(|(t, _)| off(*t) <= tol)
+        .min_by(|x, y| off(x.0).total_cmp(&off(y.0)))
 }
 
 /// Distance marks (the Grid snap menu): faint marks every `every` metres
@@ -4372,7 +5848,7 @@ fn tap_grip(
     // a mass in Edit mode: a click picks the vertex, the edge or the face,
     // and it stays picked to act on, as in Blender (MU39)
     if edit {
-        if let Some(ElementKind::FreeMesh(m)) = doc.model().get(id).map(|e| &e.kind) {
+        if let Some(m) = doc.model().get(id).and_then(Element::mesh) {
             let vs: Option<Vec<u32>> = match kind {
                 HandleKind::MeshVertex(i) => Some(vec![i as u32]),
                 HandleKind::MeshEdge(a, b) => Some(vec![a, b]),
@@ -4420,6 +5896,14 @@ fn tap_grip(
             "Drag the ◇ to pull out a new corner, or right-click the edge › Add corner here."
                 .into(),
         ),
+        // the section looks the other way, its notes mirrored, one undo step
+        HandleKind::ViewFlip => {
+            let tx = creabim_core::transform::flip_view(doc.model(), id)?;
+            Some(match doc.commit(tx) {
+                Ok(_) => "The section looks the other way.".into(),
+                Err(e) => e.to_string(),
+            })
+        }
         _ => None,
     }
 }
@@ -4437,10 +5921,32 @@ fn follow(
     pointer: Option<Pos2>,
     status: &mut Option<String>,
 ) {
-    let model = doc.model().clone();
+    // borrowed, not cloned: a full project's copy every frame cost more
+    // than the drag itself
+    let model = doc.model();
+    let flat = input.view.map(|_| input.look);
+    let together = d
+        .kind
+        .zip(d.edit.originals().first())
+        .and_then(|(k, e)| Some((e, with_behind(e, k, flat)?)));
     let result = match d.kind {
+        Some(_) if together.is_some() => {
+            let step = crate::snaps::current_step();
+            let by = (now - d.grab).to_array().map(|v| round(v, step));
+            Ok(together
+                .iter()
+                .map(|(e, vs)| {
+                    let mut e = (*e).clone();
+                    if let Some(m) = e.mesh_mut() {
+                        let by = m.to_local(DVec3::from_array(by));
+                        m.mesh.translate_vertices(vs, by);
+                    }
+                    e
+                })
+                .collect())
+        }
         Some(k) => apply(
-            &model,
+            model,
             d.edit.originals(),
             &d.joined,
             k,
@@ -4463,7 +5969,7 @@ fn follow(
             d.edit.originals()[..1]
                 .iter()
                 .map(|e| {
-                    transform::transformed(&model, e, &Xform::Move(delta))
+                    transform::transformed(model, e, &Xform::Move(delta))
                         .ok_or_else(|| "this can't move that way".to_string())
                 })
                 .collect()
@@ -4494,7 +6000,7 @@ fn follow(
                 crate::actlog::mm(crate::snaps::current_step())
             ));
             if let Some(ElementKind::Shaft(s)) = changed.first().map(|e| &e.kind) {
-                let missed: Vec<String> = creabim_core::slab::shaft_misses(&model, s)
+                let missed: Vec<String> = creabim_core::slab::shaft_misses(model, s)
                     .into_iter()
                     .filter_map(|m| model.get(m).map(|e| e.name.clone()))
                     .collect();
@@ -4509,7 +6015,7 @@ fn follow(
                 note(
                     painter,
                     p,
-                    &live_lengths(&model, e, k, d.grab, now),
+                    &live_lengths(model, e, k, d.grab, now),
                     interaction_ink(),
                 );
             }
@@ -4546,7 +6052,7 @@ fn follow(
             if let (true, Some(k), Some(orig)) = (outline, d.kind, d.edit.originals().first()) {
                 let mut broken = orig.clone();
                 if crate::editmode::reshape_unchecked(
-                    &model,
+                    model,
                     &mut broken,
                     k,
                     d.grab,
@@ -4555,14 +6061,7 @@ fn follow(
                 )
                 .is_ok()
                 {
-                    draw_rings(
-                        &model,
-                        &broken,
-                        painter,
-                        input,
-                        &GripSel::default(),
-                        INVALID,
-                    );
+                    draw_rings(model, &broken, painter, input, &GripSel::default(), INVALID);
                 }
                 if let Some(p) = pointer {
                     note(painter, p, &format!("Not allowed: {e}"), INVALID);
@@ -4663,6 +6162,9 @@ fn typed_length(
     }
     let now = d.grab + dir * v;
     follow(doc, painter, d, input, now, false, None, status);
+    if let Err(e) = d.edit.settle(doc) {
+        *status = Some(format!("Can't go there: {e}"));
+    }
     if d.edit.applied() {
         *status = doc.undo_label().map(|l| format!("{l}. Ctrl+Z to undo."));
     }
@@ -5088,6 +6590,154 @@ mod tests {
             }) if (canopy - 5.0).abs() < 1e-9
         ));
         assert!(hs.iter().any(|h| h.kind == HandleKind::PlantHeight));
+    }
+
+    /// A section line turned by its grip, or drawn by its end, holds
+    /// level, plumb, and along or square to a wall when near one.
+    #[test]
+    fn a_section_line_holds_to_walls_level_and_plumb() {
+        use creabim_core::View;
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let lvl = doc
+            .model()
+            .iter()
+            .find(|e| matches!(e.kind, ElementKind::Level(_)))
+            .unwrap()
+            .id;
+        let dir = DVec2::from_angle(30f64.to_radians());
+        let w = Element::new(
+            "Wall",
+            ElementKind::Wall(creabim_core::Wall::new(
+                lvl,
+                DVec2::ZERO,
+                dir * 5.0,
+                0.3,
+                3.0,
+            )),
+        );
+        let s = Element::new(
+            "Section",
+            ElementKind::View(View::section(DVec2::ZERO, DVec2::new(8.0, 0.0), 3.0, true)),
+        );
+        let sid = s.id;
+        doc.commit(creabim_core::Transaction::new("setup").insert(w).insert(s))
+            .unwrap();
+        let m = doc.model().clone();
+        assert_eq!(
+            align_bearing(&m, 31.5, 2.0).unwrap().1,
+            "Parallel to a wall"
+        );
+        assert_eq!(align_bearing(&m, 119.0, 2.0).unwrap().1, "Square to a wall");
+        assert_eq!(align_bearing(&m, 181.0, 2.0).unwrap().1, "Horizontal");
+        assert!(align_bearing(&m, 50.0, 2.0).is_none());
+        // turned about 29°: it holds along the wall, at 30°
+        let out = drag_to(&m, sid, HandleKind::Rotate, |h| {
+            let c = DVec2::new(4.0, 0.0);
+            let r = h.at.truncate() - c;
+            (c + DVec2::from_angle(29f64.to_radians()).rotate(r)).extend(0.0)
+        });
+        let ElementKind::View(v) = &out.kind else {
+            panic!()
+        };
+        let a = creabim_core::transform::view_angle(v).unwrap();
+        assert!((a - 30.0).abs() < 1e-6, "{a}");
+    }
+
+    /// A section line has a flip icon beside it (a click looks the other
+    /// way) and a turn grip (a drag turns the line about its middle).
+    #[test]
+    fn a_section_line_flips_by_its_icon_and_turns_by_its_grip() {
+        use creabim_core::View;
+        let mut doc = Document::new();
+        let s = Element::new(
+            "Section",
+            ElementKind::View(View::section(DVec2::ZERO, DVec2::new(8.0, 0.0), 3.0, true)),
+        );
+        let sid = s.id;
+        doc.commit(creabim_core::Transaction::new("setup").insert(s))
+            .unwrap();
+        let m = doc.model().clone();
+        let hs = handles(&m, sid, None);
+        let flip = hs
+            .iter()
+            .find(|h| h.kind == HandleKind::ViewFlip)
+            .expect("a flip icon");
+        // behind the line (it looks to +y), by its middle
+        assert!(flip.at.y < 0.0 && (flip.at.x - 4.0).abs() < 1e-9);
+        let turn = hs
+            .iter()
+            .find(|h| h.kind == HandleKind::Rotate)
+            .expect("a turn grip");
+        assert!(turn.at.y > 0.0);
+        // a quarter turn about the middle (4, 0)
+        let out = drag_to(&m, sid, HandleKind::Rotate, |h| {
+            let r = h.at.truncate() - DVec2::new(4.0, 0.0);
+            (DVec2::new(4.0, 0.0) + r.perp()).extend(0.0)
+        });
+        let ElementKind::View(v) = &out.kind else {
+            panic!()
+        };
+        let ViewKind::Section { start, end, .. } = v.kind else {
+            panic!()
+        };
+        assert!(start.distance(DVec2::new(4.0, -4.0)) < 1e-6, "{start:?}");
+        assert!(end.distance(DVec2::new(4.0, 4.0)) < 1e-6, "{end:?}");
+        // a click on the icon: it looks the other way, one undo step
+        let mut grips = GripSel::default();
+        tap_grip(
+            &mut doc,
+            sid,
+            HandleKind::ViewFlip,
+            false,
+            false,
+            0.0,
+            Pos2::ZERO,
+            &mut grips,
+        );
+        let ElementKind::View(v) = &doc.model().get(sid).unwrap().kind else {
+            panic!()
+        };
+        assert!(matches!(v.kind, ViewKind::Section { start, .. } if start == DVec2::new(8.0, 0.0)));
+        assert_eq!(doc.undo_label(), Some("Flip section"));
+    }
+
+    /// A jogged section line has a grip at each step: dragging it moves
+    /// where the line steps and how far aside.
+    #[test]
+    fn a_section_lines_jog_is_dragged_by_its_grip() {
+        use creabim_core::{SectionJog, View};
+        let mut doc = Document::new();
+        let mut section = View::section(DVec2::ZERO, DVec2::new(8.0, 0.0), 3.0, true);
+        section.line.jogs.push(SectionJog {
+            at: 3.0,
+            offset: 1.0,
+        });
+        let s = Element::new("Section", ElementKind::View(section));
+        let sid = s.id;
+        doc.commit(creabim_core::Transaction::new("setup").insert(s))
+            .unwrap();
+        let m = doc.model().clone();
+        let hs = handles(&m, sid, None);
+        let h = *hs
+            .iter()
+            .find(|h| h.kind == HandleKind::ViewJog(0))
+            .expect("a grip at the jog");
+        assert!((h.at.truncate() - DVec2::new(3.0, 1.0)).length() < 1e-9);
+        let (orig, joined) = originals(&m, sid, h.kind);
+        let to = h.at + DVec3::new(1.5, 0.5, 0.0);
+        let out = apply(&m, &orig, &joined, h.kind, h.at, to, 0.0).unwrap();
+        let ElementKind::View(v) = &out[0].kind else {
+            panic!()
+        };
+        assert!((v.line.jogs[0].at - 4.5).abs() < 1e-9);
+        assert!((v.line.jogs[0].offset - 1.5).abs() < 1e-9);
+        // never past the line's ends
+        let far = h.at + DVec3::new(20.0, 0.0, 0.0);
+        let out = apply(&m, &orig, &joined, h.kind, h.at, far, 0.0).unwrap();
+        let ElementKind::View(v) = &out[0].kind else {
+            panic!()
+        };
+        assert!(v.line.jogs[0].at < 8.0);
     }
 
     #[test]
@@ -5567,6 +7217,98 @@ mod tests {
         apply(m, &orig, &joined, kind, h.at, to(&h), 0.05).unwrap()[0].clone()
     }
 
+    /// George: a built-in wardrobe drawn out by its end, its other end
+    /// staying and its sliding doors following its length.
+    #[test]
+    fn a_built_in_wardrobe_draws_out_by_its_end() {
+        let mut m = creabim_core::starter::starter_house();
+        let level = m.levels().next().unwrap().0.id;
+        let c = creabim_core::catalogue::starter("starter/built-in-wardrobe").unwrap();
+        let (tx, id) = creabim_core::objects::place(&m, &c, level, DVec2::new(30.0, 0.0), 90.0);
+        tx.apply(&mut m).unwrap();
+        let ends = |m: &Model, e: &Element| {
+            let ElementKind::Object(o) = &e.kind else {
+                unreachable!()
+            };
+            let (lo, hi) = creabim_core::objects::type_of(m, e).unwrap().bounds();
+            (
+                o.to_plan(DVec2::new(lo.x, 0.0)),
+                o.to_plan(DVec2::new(hi.x, 0.0)),
+            )
+        };
+        let (l0, r0) = ends(&m, m.get(id).unwrap());
+        assert!((l0.distance(r0) - 2.4).abs() < 1e-9);
+        // the right end out by 1.2 m along the wardrobe
+        let axis = (r0 - l0).normalize();
+        let out = drag_to(&m, id, HandleKind::ObjectEnd { right: true }, |h| {
+            h.at + (axis * 1.2).extend(0.0)
+        });
+        let (l1, r1) = ends(&m, &out);
+        assert!(l1.distance(l0) < 1e-6, "{l0} {l1}");
+        assert!((l1.distance(r1) - 3.6).abs() < 1e-6);
+        let t = creabim_core::objects::type_of(&m, &out).unwrap();
+        let doors = t.parts.iter().filter(|p| p.name == "Sliding door").count();
+        assert_eq!(doors, 4);
+        // its parts keep the type's materials
+        assert!(t.parts.iter().all(|p| p.material.is_some()));
+    }
+
+    /// George: a wardrobe drawn out stops on the nearest wall face,
+    /// the plaster's too, and is free off it.
+    #[test]
+    fn a_wardrobe_drawn_out_stops_on_the_plaster_face() {
+        let mut m = creabim_core::starter::starter_house();
+        let (wall, w) = m
+            .iter()
+            .find_map(|e| match &e.kind {
+                ElementKind::Wall(w) if w.assembly.is_some() && w.length() > 4.0 => {
+                    Some((e.id, w.clone()))
+                }
+                _ => None,
+            })
+            .unwrap();
+        let offs: Vec<f64> = (0..64)
+            .map_while(|k| walls::boundary_offset(&m, &w, k))
+            .collect();
+        assert!(offs.len() > 2, "a layered wall");
+        let n = w.direction().perp();
+        let face = offs.iter().cloned().fold(f64::MIN, f64::max);
+        let mid = (w.start + w.end) / 2.0;
+        // the wardrobe's x towards the wall, its right end 8 cm short
+        let turn = (-n).to_angle().to_degrees();
+        let c = creabim_core::catalogue::starter("starter/built-in-wardrobe").unwrap();
+        let at = mid + n * (face + 0.08 + 1.2);
+        let (tx, id) = creabim_core::objects::place(&m, &c, w.level, at, turn);
+        tx.apply(&mut m).unwrap();
+        let right_end = |m: &Model, e: &Element| {
+            let ElementKind::Object(o) = &e.kind else {
+                unreachable!()
+            };
+            let (_, hi) = creabim_core::objects::type_of(m, e).unwrap().bounds();
+            o.to_plan(DVec2::new(hi.x, 0.0))
+        };
+        let gap = |p: DVec2| (p - mid).dot(n) - face;
+        let e0 = m.get(id).unwrap().clone();
+        assert!(
+            (gap(right_end(&m, &e0)) - 0.08).abs() < 0.02,
+            "{}",
+            gap(right_end(&m, &e0))
+        );
+        let axis = -n;
+        // dragged 5 cm: 3 cm short of the face, it lands on it
+        let out = drag_to(&m, id, HandleKind::ObjectEnd { right: true }, |h| {
+            h.at + (axis * 0.05).extend(0.0)
+        });
+        let g = gap(right_end(&m, &out));
+        assert!(g.abs() < 1e-6, "{g}");
+        // far from any face: rounded as before
+        let out = drag_to(&m, id, HandleKind::ObjectEnd { right: true }, |h| {
+            h.at - (axis * 0.5).extend(0.0)
+        });
+        let _ = wall;
+        assert!(gap(right_end(&m, &out)) > 0.4);
+    }
+
     #[test]
     fn side_bars_sit_at_the_middle_of_their_side_not_on_a_corner() {
         // A4-8: a bar that pushes a side across sits between the element's
@@ -5894,6 +7636,7 @@ mod tests {
                 body_normal: DVec3::Z,
                 view: None,
                 face,
+                edge: &|_| None,
             };
             [2.47, 2.0]
                 .map(|z| super::on_face(&pane, Pos2::ZERO, point, dir, DVec3::new(0.0, 0.0, z)))
@@ -5904,5 +7647,129 @@ mod tests {
         assert!(far.is_none());
         // a face the path runs along: never
         assert_eq!(input(&upright), [None, None]);
+    }
+
+    /// A slab's corner dragged in a plan holds parallel and square to an
+    /// edge run over, seen from the corner before it and the one after.
+    #[test]
+    fn a_dragged_corner_holds_parallel_and_square_to_an_edge_run_over() {
+        let model = creabim_core::sample::sample_house();
+        let slab = model
+            .iter()
+            .find(|e| matches!(e.kind, ElementKind::Slab(_)))
+            .unwrap();
+        let ring = crate::editmode::rings(&model, slab).remove(0);
+        let (prev, here) = (ring.corners[0], ring.corners[1]);
+        // 100 px a metre, seen from above
+        let project = |p: DVec3| Some(Pos2::new(p.x as f32 * 100.0, -p.y as f32 * 100.0));
+        let none = |_: Pos2, _: ElementId| None;
+        let input = PaneInput {
+            ray: &|_| None,
+            project: &project,
+            look: -DVec3::Z,
+            snap: &|_, _| None,
+            grab_body: &none,
+            grab_snap: &none,
+            body_normal: DVec3::Z,
+            view: Some(ElementId::new()),
+            face: &|_| None,
+            edge: &|_| None,
+        };
+        // an edge at 20° somewhere else, at another height
+        let along = DVec3::new(20f64.to_radians().cos(), 20f64.to_radians().sin(), 0.0);
+        let edge = (
+            DVec3::new(50.0, 50.0, 1.0),
+            DVec3::new(50.0, 50.0, 1.0) + along * 3.0,
+        );
+        let kind = HandleKind::Vertex {
+            ring: ring.ring,
+            i: 1,
+        };
+        let hold = |free: DVec3, edges: &[(DVec3, DVec3)], under| {
+            let drag = super::EdgeDrag {
+                plane: (here, DVec3::Z),
+                free,
+                edges,
+                under,
+            };
+            super::hold_lines(&model, &input, slab, kind, free, &drag)
+        };
+        let square = DVec3::Z.cross(along);
+        for (d, what) in [(along, "Parallel"), (square, "Perpendicular")] {
+            // 5 px off the line: on it
+            let near = prev + d * 2.0 + DVec3::Z.cross(d) * 0.05;
+            let ((p, _, said), src) = hold(near, &[edge], None).unwrap();
+            assert_eq!(said, what);
+            assert!((p - prev).cross(d).length() < 1e-9, "{p}");
+            assert_eq!(src, vec![edge]);
+            // no edge run over, or 12 px off: free
+            assert!(hold(near, &[], None).is_none());
+            let far = prev + d * 2.0 + DVec3::Z.cross(d) * 0.12;
+            assert!(hold(far, &[edge], None).is_none());
+        }
+        // square to the edge and onto it, when the pointer is on it
+        let on = prev + square * 2.0;
+        let close = (on - along, on + along);
+        let ((p, ..), _) = hold(on + along * 0.05, &[close], Some(close)).unwrap();
+        assert!(p.distance(on) < 1e-9, "{p}");
+    }
+
+    /// In a section the held line stays in the section's plane; in 3D
+    /// there is no level and plumb, but parallel and square hold.
+    #[test]
+    fn a_grip_holds_to_an_edge_in_a_section_and_in_3d() {
+        let none = |_: Pos2, _: ElementId| None;
+        // a section looking along Y: X across, Z up
+        let section = |p: DVec3| Some(Pos2::new(p.x as f32 * 100.0, -p.z as f32 * 100.0));
+        let above = |p: DVec3| Some(Pos2::new(p.x as f32 * 100.0, -p.y as f32 * 100.0));
+        type Project<'a> = &'a dyn Fn(DVec3) -> Option<Pos2>;
+        let cases: [(Project, DVec3, Option<ElementId>); 2] = [
+            (&section, DVec3::Y, Some(ElementId::new())),
+            (&above, -DVec3::Z, None),
+        ];
+        for (project, look, view) in cases {
+            let input = PaneInput {
+                ray: &|_| None,
+                project,
+                look,
+                snap: &|_, _| None,
+                grab_body: &none,
+                grab_snap: &none,
+                body_normal: look,
+                view,
+                face: &|_| None,
+                edge: &|_| None,
+            };
+            let up = if look == DVec3::Y { DVec3::Z } else { DVec3::Y };
+            let along = (DVec3::X * 2.0 + up).normalize();
+            let square = look.cross(along);
+            // off the plane the grip goes on: brought onto it
+            let edge = (look * 3.0, look * 3.0 + along);
+            let anchor = DVec3::X * 4.0;
+            for (d, what) in [(along, "Parallel"), (square, "Perpendicular")] {
+                let free = anchor + d * 2.0 + look.cross(d) * 0.05;
+                let drag = super::EdgeDrag {
+                    plane: (anchor, look),
+                    free,
+                    edges: &[edge],
+                    under: None,
+                };
+                let ((p, _, said), _) = super::edge_hold(&input, &[anchor], &drag).unwrap();
+                assert_eq!(said, what);
+                assert!(p.distance(anchor + d * 2.0) < 1e-6, "{p}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_drag_keeps_the_last_edges_one_a_direction() {
+        let mut edges = vec![];
+        let e = |d: DVec3| (DVec3::ZERO, d);
+        for d in [DVec3::X, DVec3::Y, DVec3::X * 2.0, DVec3::ONE, DVec3::Z] {
+            super::take_edge(&mut edges, e(d));
+        }
+        assert_eq!(edges, [DVec3::X * 2.0, DVec3::ONE, DVec3::Z].map(e));
+        super::take_edge(&mut edges, e(DVec3::ZERO));
+        assert_eq!(edges.len(), 3);
     }
 }

@@ -29,7 +29,7 @@ A **sweep** carries a section profile along a path.
 3. Set the profile's sizes in the tool options.
 4. Click a wall to run the profile along it. A coping goes along the wall's top and a plinth along its base. Or click the points of a path anywhere, then click the last point again to finish.
 
-A sweep placed on a wall **follows the wall**. When the wall moves, gets longer or changes height, the sweep goes with it. When the wall is deleted, the sweep goes too. In *Properties* you can switch between the wall's top and base, lift the sweep off that edge, and run it past either end of the wall.
+A sweep placed on a wall **follows the wall**. When the wall moves, gets longer or changes height, the sweep goes with it. When the wall is deleted, the sweep goes too. In *Properties* you can switch between the wall's top and base, lift the sweep off that edge, and run it past either end of the wall. *Detach element* gives it a [path of its own](edit#detach).
 
 **Steps as one element**: pick *Steps* and click two points. The path runs along the nosings, and the flight climbs to the left of the direction you clicked. Use *Mirror profile* in *Properties* to make it climb the other way.
 
@@ -38,6 +38,20 @@ A sweep placed on a wall **follows the wall**. When the wall moves, gets longer 
 A sweep made with a library profile has a **Profile** section in *Properties*: change its profile, open it with **Edit in a view**, **Update** it after the profile changed, or **Save as new**. An open profile (a wire) is thickened when swept. While you click a path, the sweep's section shows as you go.
 
 Any sketch (on any plane, open or closed), slab or extrusion can become a profile: **Make a profile** in its *Properties*.
+
+## Chimneys
+
+The **Chimney** tool places a Schiedel chimney at a click: pick the system (KERASTAR, ABSOLUT, UNI SMART, UNI ADVANCED PLUS, STABIL) and the type in the bar, with its base, height and the turn of its block. A type is one or two flues, with or without the ventilation shaft.
+
+Its outline and flue are the maker's sizes, as printed in Schiedel Slovensko's data sheets; Properties shows them with their source and changes the system or flue in place. A chimney through a roof takes its flashing and keeps timber 50 mm off as any extrusion does, and the take-off lists it under Chimneys by its running metres and weight.
+
+The sheets give each block's outer size and its shaft, not where the flues and the shaft lie in it: each flue sits in the middle of a square cell as wide as the block at its end, the shaft in the middle of what is left.
+
+### Outlet height
+
+Properties also asks for the **Fuel** and the **Heat input, kW** (menovitý tepelný príkon) of the appliances connected, and shows under them how high the outlet (the chimney's top) stands against what it must reach. **Architecture › Check chimney heights** lists every chimney the same way.
+
+The heights are those of vyhláška MŽP SR 248/2023 Z. z., príloha č. 9: at least 4 m above the terrain for gas, 6 m for solid and liquid fuels (bod 4 a)); over a roof sloping more than 20° at least 0,6 m above where the roof meets the chimney highest for a heat input under 0,3 MW, 1 m or 3 m above the ridge for more (bod 5.2.2); on a flat roof or one of 20° or less 0,5 m more from 0,3 MW (bod 5.2.3), measured from the roof or its parapet (bod 5.2.4). For a heat input under 0,3 MW on a flat roof the decree sends to STN EN 15287-1; until we have its annex D, Schiedel's figures for it are used: 1,0 m above the roof or its parapet, and 1,0 m above a part of the building on the roof standing nearer than 1,5 × its height. A heat input left at 0 is judged as under 0,3 MW, and said so. The values are in table chimney_outlet (Manage › Norm tables).
 
 ## Voids
 

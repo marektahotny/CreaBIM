@@ -22,6 +22,38 @@ fn main() {
     println!("cargo:rerun-if-changed=../../.git/refs/heads");
     println!("cargo:rerun-if-changed=assets/logo/creabim.ico");
     exe_icon();
+    revit_addin();
+}
+
+/// CreaBIM's add-in for Revit (tools/revit-addin), built by CI for the
+/// Revit versions it names and taken into the program, so Manage ›
+/// Element library can install it (and an update of the program brings
+/// its new version). `CREABIM_REVIT_ADDIN` is the folder with one
+/// sub-folder a version (`R2027/CreaBim.RevitExport.dll`); unset (a
+/// local build), the program has none.
+fn revit_addin() {
+    println!("cargo:rerun-if-env-changed=CREABIM_REVIT_ADDIN");
+    let out = std::path::PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets OUT_DIR"));
+    let mut items = vec![];
+    if let Some(dir) = std::env::var_os("CREABIM_REVIT_ADDIN") {
+        let dir = std::path::PathBuf::from(dir);
+        for year in 2020..=2040u32 {
+            let dll = dir.join(format!("R{year}")).join("CreaBim.RevitExport.dll");
+            if dll.is_file() {
+                println!("cargo:rerun-if-changed={}", dll.display());
+                let to = out.join(format!("revit-addin-{year}.dll"));
+                std::fs::copy(&dll, &to).expect("copy the Revit add-in");
+                items.push(format!(
+                    "({year}, include_bytes!(concat!(env!(\"OUT_DIR\"), \"/revit-addin-{year}.dll\")) as &[u8])"
+                ));
+            }
+        }
+    }
+    let code = format!(
+        "/// The add-in for Revit of each Revit version it was built for.\npub const BUILT: &[(u32, &[u8])] = &[{}];\n",
+        items.join(", ")
+    );
+    std::fs::write(out.join("revit_addin.rs"), code).expect("write revit_addin.rs");
 }
 
 #[cfg(windows)]

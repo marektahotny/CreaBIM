@@ -60,6 +60,10 @@ fn elevation(model: &Model, level: Option<ElementId>) -> f64 {
 
 /// Every outline of `e` Edit mode works on.
 pub fn rings(model: &Model, e: &Element) -> Vec<RingInfo> {
+    // a free form's outline is its body's
+    if e.free.is_some() {
+        return vec![];
+    }
     let flat = |ring, pts: &[DVec2], z: f64| RingInfo {
         ring,
         corners: pts.iter().map(|p| p.extend(z)).collect(),
@@ -86,16 +90,65 @@ pub fn rings(model: &Model, e: &Element) -> Vec<RingInfo> {
         }
         ElementKind::Roof(r) => {
             let z = r.base(model);
-            let mut out = vec![flat(Ring::Outline, &r.boundary, z)];
+            // one of its own planes has their corners as grips instead
+            let mut out = match r.planes {
+                Some(_) => vec![],
+                None => vec![flat(Ring::Outline, &r.boundary, z)],
+            };
             out.extend(holes(&r.holes, z));
             out
         }
+        // a detached dormer: its opening in the main roof
+        ElementKind::Dormer(d) if d.own.is_some() => vec![RingInfo {
+            ring: Ring::Outline,
+            corners: creabim_core::dormer::own_corners(model, d),
+            closed: true,
+            normal: DVec3::Z,
+            reshapes: true,
+        }],
         ElementKind::Railing(r) if r.stair.is_none() => {
             let z = elevation(model, Some(r.level));
             vec![RingInfo {
                 ring: Ring::Outline,
                 corners: r.path.iter().map(|p| *p + DVec3::Z * z).collect(),
                 closed: false,
+                normal: DVec3::Z,
+                reshapes: true,
+            }]
+        }
+        ElementKind::Fence(f) => {
+            let grips = f.grips(model);
+            vec![RingInfo {
+                ring: Ring::Outline,
+                corners: grips[..f.points.len()].iter().map(|g| g.at).collect(),
+                closed: f.closed,
+                normal: DVec3::Z,
+                reshapes: true,
+            }]
+        }
+        ElementKind::RetainingWall(w) => {
+            // where its own grips are: at the crown
+            let grips = w.grips(model);
+            vec![RingInfo {
+                ring: Ring::Outline,
+                corners: grips[..w.points.len()].iter().map(|g| g.0.at).collect(),
+                closed: w.closed,
+                normal: DVec3::Z,
+                reshapes: true,
+            }]
+        }
+        // a detached soffit: its line at the eave, at its underside
+        ElementKind::Soffit(s) if s.own.is_some() => {
+            let Some(p) = s.place(model) else {
+                return vec![];
+            };
+            vec![RingInfo {
+                ring: Ring::Outline,
+                corners: p.trace[..s.points()]
+                    .iter()
+                    .map(|q| q.extend(p.bottom))
+                    .collect(),
+                closed: p.closed,
                 normal: DVec3::Z,
                 reshapes: true,
             }]
@@ -163,6 +216,17 @@ pub fn rings(model: &Model, e: &Element) -> Vec<RingInfo> {
                 SiteForm::Terrain { boundary, top, .. } => {
                     vec![flat(Ring::Outline, boundary, z + top)]
                 }
+                // a road's grips are its axis's points: its outline
+                // follows (creabim_core::road::settle)
+                SiteForm::Area {
+                    road: Some(r), top, ..
+                } => vec![RingInfo {
+                    ring: Ring::Outline,
+                    corners: r.axis.iter().map(|p| p.extend(z + top)).collect(),
+                    closed: false,
+                    normal: DVec3::Z,
+                    reshapes: true,
+                }],
                 SiteForm::Area {
                     boundary,
                     holes: h,
@@ -184,12 +248,22 @@ pub fn rings(model: &Model, e: &Element) -> Vec<RingInfo> {
             let Some(frame) = creabim_core::DrawingFrame::of(model, d.view) else {
                 return vec![];
             };
+            // a circle's grips: its centre, its start and its end (a whole
+            // circle's end is its start, one grip)
+            let mut corners = d.model_points(frame);
+            let circle = matches!(
+                d.kind,
+                creabim_core::DetailKind::Circle(_) | creabim_core::DetailKind::Point(_)
+            );
+            if d.is_whole_circle() {
+                corners.truncate(2);
+            }
             vec![RingInfo {
                 ring: Ring::Outline,
-                corners: d.model_points(frame),
+                corners,
                 closed: d.kind.is_area(),
                 normal: frame.normal(),
-                reshapes: !matches!(d.kind, creabim_core::DetailKind::BreakLine),
+                reshapes: !circle && !matches!(d.kind, creabim_core::DetailKind::BreakLine),
             }]
         }
         ElementKind::Sketch(sk) if sk.circle.is_none() => {
@@ -329,6 +403,7 @@ pub fn ring_mut(kind: &mut ElementKind, ring: Ring) -> Option<&mut Vec<DVec2>> {
         (ElementKind::Shaft(s), Ring::Outline) => Some(&mut s.boundary),
         (ElementKind::Roof(r), Ring::Outline) => Some(&mut r.boundary),
         (ElementKind::Roof(r), Ring::Hole(k)) => r.holes.get_mut(k),
+        (ElementKind::Dormer(d), Ring::Outline) => d.own.as_mut(),
         (ElementKind::Sketch(sk), Ring::Outline) => Some(&mut sk.points),
         (ElementKind::Detail(d), Ring::Outline) => Some(&mut d.points),
         (ElementKind::Part(p), ring) => match (&mut p.form, ring) {
@@ -337,6 +412,7 @@ pub fn ring_mut(kind: &mut ElementKind, ring: Ring) -> Option<&mut Vec<DVec2>> {
             _ => None,
         },
         (ElementKind::Site(s), ring) => match (&mut s.form, ring) {
+            (SiteForm::Area { road: Some(r), .. }, Ring::Outline) => Some(&mut r.axis),
             (SiteForm::Terrain { boundary, .. }, Ring::Outline)
             | (SiteForm::Area { boundary, .. }, Ring::Outline)
             | (SiteForm::Earthwork { boundary, .. }, Ring::Outline) => Some(boundary),
@@ -368,6 +444,18 @@ fn set_corner(e: &mut Element, ring: Ring, i: usize, p: DVec2) -> Result<(), Str
         *c = p.extend(c.z);
         return Ok(());
     }
+    if let ElementKind::RetainingWall(w) = &mut e.kind {
+        *w.points.get_mut(i).ok_or("that corner is gone")? = p;
+        return Ok(());
+    }
+    if let ElementKind::Fence(f) = &mut e.kind {
+        *f.points.get_mut(i).ok_or("that corner is gone")? = p;
+        return Ok(());
+    }
+    if let ElementKind::Soffit(s) = &mut e.kind {
+        s.set_point(i, p);
+        return Ok(());
+    }
     if let ElementKind::Part(part) = &e.kind {
         if let Some(pl) = sweep_plane(part) {
             // a path on a face stays on that face
@@ -380,6 +468,14 @@ fn set_corner(e: &mut Element, ring: Ring, i: usize, p: DVec2) -> Result<(), Str
         let c = path.get_mut(i).ok_or("that corner is gone")?;
         *c = p.extend(c.z);
         return Ok(());
+    }
+    // a circle's centre takes it along; its start or end turns it and
+    // sets its radius
+    if let (ElementKind::Detail(d), Ring::Outline) = (&mut e.kind, ring) {
+        if matches!(d.kind, creabim_core::DetailKind::Circle(_)) {
+            d.move_circle_point(i, p);
+            return Ok(());
+        }
     }
     let pts = ring_mut(&mut e.kind, ring).ok_or("that outline is gone")?;
     *pts.get_mut(i).ok_or("that corner is gone")? = p;
@@ -454,6 +550,11 @@ fn insert(e: &mut Element, ring: Ring, i: usize, p: DVec2) {
             if r.edge > i {
                 r.edge += 1;
             }
+            // both halves of a split edge keep its slope
+            if i < r.slopes.len() {
+                let s = r.slopes[i];
+                r.slopes.insert(i + 1, s);
+            }
         }
         (ElementKind::Sketch(sk), Ring::Outline) => {
             sk.points.insert(i + 1, p);
@@ -461,6 +562,9 @@ fn insert(e: &mut Element, ring: Ring, i: usize, p: DVec2) {
                 sk.kinds.insert(i + 1, Default::default());
             }
         }
+        (ElementKind::Soffit(s), Ring::Outline) => s.insert_point(i, p),
+        (ElementKind::RetainingWall(w), Ring::Outline) => w.insert_point(i, p),
+        (ElementKind::Fence(f), Ring::Outline) => f.insert_point(i, p),
         (ElementKind::Railing(r), Ring::Outline) => {
             let n = r.path.len();
             let z = match (r.path.get(i), r.path.get((i + 1).min(n.saturating_sub(1)))) {
@@ -502,6 +606,9 @@ fn remove(e: &mut Element, ring: Ring, i: usize) {
         (ElementKind::Slab(s), Ring::Outline) => s.remove_corner(i),
         (ElementKind::Roof(r), Ring::Outline) => {
             r.boundary.remove(i);
+            if i < r.slopes.len() {
+                r.slopes.remove(i);
+            }
             if r.edge >= i && r.edge > 0 {
                 r.edge -= 1;
             }
@@ -515,6 +622,9 @@ fn remove(e: &mut Element, ring: Ring, i: usize) {
             let count = sk.segment_count();
             sk.kinds.truncate(count);
         }
+        (ElementKind::Soffit(s), Ring::Outline) => s.remove_point(i),
+        (ElementKind::RetainingWall(w), Ring::Outline) => w.remove_point(i),
+        (ElementKind::Fence(f), Ring::Outline) => f.remove_point(i),
         (ElementKind::Railing(r), Ring::Outline) => {
             if i < r.path.len() {
                 r.path.remove(i);
@@ -575,7 +685,8 @@ fn merge_if_on_neighbour(model: &Model, e: &mut Element, ring: Ring, i: usize) -
         return false;
     };
     let n = info.corners.len();
-    if n <= info.fewest() || i >= n {
+    // a circle's points are not corners to merge
+    if n <= info.fewest() || i >= n || !info.reshapes {
         return false;
     }
     let c = info.corners[i];
@@ -716,9 +827,15 @@ fn shape_problem(e: &Element, disc: bool) -> Option<String> {
         }
         ElementKind::Roof(r) => (r.boundary.clone(), true, r.holes.clone()),
         ElementKind::Shaft(s) => (s.boundary.clone(), true, vec![]),
+        ElementKind::Dormer(d) => (d.own.clone()?, true, vec![]),
+        ElementKind::Soffit(s) if s.own.is_some() => {
+            (s.trace[..s.points()].to_vec(), s.is_closed(), vec![])
+        }
         ElementKind::Railing(r) if r.stair.is_none() => {
             (r.path.iter().map(|p| p.truncate()).collect(), false, vec![])
         }
+        ElementKind::RetainingWall(w) => (w.points.clone(), w.closed, vec![]),
+        ElementKind::Fence(f) => (f.points.clone(), f.closed, vec![]),
         ElementKind::Sketch(sk) if sk.circle.is_none() => (sk.points.clone(), sk.closed, vec![]),
         ElementKind::Detail(d) if d.kind.is_area() => (d.points.clone(), true, vec![]),
         ElementKind::Part(p) => match &p.form {
@@ -737,6 +854,7 @@ fn shape_problem(e: &Element, disc: bool) -> Option<String> {
             SiteForm::Terrain { boundary, .. } | SiteForm::Earthwork { boundary, .. } => {
                 (boundary.clone(), true, vec![])
             }
+            SiteForm::Area { road: Some(r), .. } => (r.axis.clone(), false, vec![]),
             SiteForm::Area {
                 boundary, holes, ..
             } => (boundary.clone(), true, holes.clone()),
@@ -955,7 +1073,11 @@ pub fn panel_hint(kind: &ElementKind) -> &'static str {
         ElementKind::Detail(_) => {
             "Click a point and press Delete to remove it; drag points to move them, a ◇ to add one. In this view only."
         }
-        ElementKind::Sketch(_) | ElementKind::Railing(_) => {
+        ElementKind::Sketch(_)
+        | ElementKind::Railing(_)
+        | ElementKind::RetainingWall(_)
+        | ElementKind::Fence(_)
+        | ElementKind::Soffit(_) => {
             "Click a corner and press Delete to remove it; drag corners to move them, a ◇ to add one. Right-click for more."
         }
         ElementKind::Wall(w) if w.assembly.is_some() => {
@@ -1586,5 +1708,56 @@ mod tests {
             let id = by(doc.model(), name);
             assert!(rings(doc.model(), doc.model().get(id).unwrap()).is_empty());
         }
+    }
+
+    #[test]
+    fn a_detached_dormers_opening_is_reshaped_by_its_corners() {
+        use creabim_core::dormer::{Dormer, DormerKind};
+        let mut doc = creabim_core::Document::from_model(creabim_core::sample::typed_house());
+        let level = first(doc.model(), |k| matches!(k, ElementKind::Level(_)));
+        let square = [DVec2::ZERO, DVec2::X, DVec2::ONE, DVec2::Y].map(|p| p * 8.0);
+        let r = creabim_core::Roof::new(level, square.to_vec(), creabim_core::RoofShape::Gable);
+        let e = Element::new("Strecha", ElementKind::Roof(r));
+        let roof = e.id;
+        doc.commit(creabim_core::Transaction::new("r").insert(e))
+            .unwrap();
+        let hole = vec![DVec2::ZERO, DVec2::X, DVec2::ONE];
+        let mut d = Dormer {
+            level,
+            roof,
+            kind: DormerKind::Gable,
+            at: DVec2::new(4.0, 1.5),
+            width: 2.0,
+            eave: 2.0,
+            pitch: 40.0,
+            overhang: 0.3,
+            rise: 0.0,
+            side_pitch: 0.0,
+            valley_mm: 0.0,
+            junction_mm: 0.0,
+            parts: Default::default(),
+            own: Some(hole.clone()),
+        };
+        let e = Element::new("Vikier", ElementKind::Dormer(d.clone()));
+        let id = e.id;
+        doc.commit(creabim_core::Transaction::new("d").insert(e))
+            .unwrap();
+        let e = doc.model().get(id).unwrap();
+        let at = |e: &Element| -> Vec<DVec2> {
+            rings(doc.model(), e)[0]
+                .corners
+                .iter()
+                .map(|p| p.truncate())
+                .collect()
+        };
+        assert_eq!(at(e), hole);
+        let mut moved = e.clone();
+        ring_mut(&mut moved.kind, Ring::Outline).unwrap()[2] = DVec2::new(1.5, 2.0);
+        assert_eq!(at(&moved)[2], DVec2::new(1.5, 2.0));
+        assert!(shape_problem(&moved, false).is_none());
+        // following its roof, its shape is its sizes'
+        d.own = None;
+        let e = Element::new("Vikier", ElementKind::Dormer(d));
+        assert!(rings(doc.model(), &e).is_empty());
     }
 }

@@ -112,6 +112,15 @@ pub fn push_face(
     s: f64,
 ) -> Option<Vec<Element>> {
     let first = elements.first()?;
+    if first.free.is_some() {
+        // only its own body: what is cut in it stays where it is
+        let mut e = first.clone();
+        let done = push_face(model, &[first.as_mass()?], face, s)?;
+        e.set_mesh(done.first()?.mesh()?.clone());
+        let mut out = elements.to_vec();
+        out[0] = e;
+        return Some(out);
+    }
     let mut out = elements.to_vec();
     let n = face.normal.normalize_or_zero();
     let look = facing(n);
@@ -257,6 +266,9 @@ pub fn push_face(
                 r.thickness += s;
                 r.base_offset -= s / n.z.abs();
             } else {
+                if r.planes.is_some() {
+                    return None;
+                }
                 // an eave or a gable end: that edge of the outline moves
                 let want = n.truncate().normalize_or_zero();
                 let i = roof_edge(&r.boundary, want, face.point.truncate())?;
@@ -265,6 +277,11 @@ pub fn push_face(
                 r.boundary[k] += want * s;
             }
         }
+        // drawn steps are edited by their corners
+        ElementKind::Stair(st) if st.drawn.is_some() => match look {
+            Facing::Top => st.height = Some(st.rise(model) + s),
+            _ => return None,
+        },
         ElementKind::Stair(st) => {
             let rise = st.rise(model);
             let lay = st.layout(rise);
@@ -279,6 +296,20 @@ pub fn push_face(
                 Facing::Bottom => {
                     st.base_offset -= s;
                     st.height = Some(rise + s);
+                }
+                // a ramp's ends: longer, its slope follows
+                Facing::Side(flat) if st.ramp.is_some() && flat.dot(f.dir).abs() > 0.9 => {
+                    let foot = flat.dot(f.dir) < 0.0 && (at - f.start).dot(f.dir) < 0.01;
+                    let top =
+                        flat.dot(last.dir) > 0.9 && (at - last.end(st.tread)).dot(last.dir) > -0.01;
+                    let turns = st.ramp_plan.is_some_and(|p| p.shape.turns());
+                    if turns || !(foot || top) {
+                        return None;
+                    }
+                    if foot {
+                        st.start -= f.dir * s;
+                    }
+                    st.ramp_stretch(rise, s);
                 }
                 Facing::Side(flat)
                     if flat.dot(-f.dir) > 0.9 && (at - f.start).dot(f.dir) < st.tread / 2.0 =>
@@ -297,7 +328,11 @@ pub fn push_face(
                     // a side of the first flight: wider, the other side stays
                     let side = flat.dot(f.dir.perp()).signum();
                     st.width += s;
-                    if st.landing.is_none() {
+                    let turns = match st.ramp {
+                        Some(_) => st.ramp_plan.is_some_and(|p| p.shape.turns()),
+                        None => st.landing.is_some(),
+                    };
+                    if !turns {
                         st.start += f.dir.perp() * side * s / 2.0;
                     }
                 }

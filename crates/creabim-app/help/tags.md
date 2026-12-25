@@ -1,16 +1,24 @@
 # Tags
 
-A **tag** is a label that reads from the element it points at: a door's [mark](marks) (D01), a window's (W01), a wall's material and thickness, a roof's thickness and pitch, a column's profile, a beam's size, a piece of furniture's or a fixture's type mark (E01 for a socket type, L01 for a light). Change the element, and its tag changes.
+A **tag** is a label that reads from the element it points at: a door's [mark](marks) (D01), a window's (O-01), a wall's material and thickness, a roof's thickness and pitch, a column's profile, a beam's size, a piece of furniture's or a fixture's type mark (E01 for a socket type, L01 for a light). Change the element, and its tag changes.
 
 ## Tagging
 
 1. Pick the **Tag** tool.
-2. Click a door, window, wall, slab, roof, column, beam, stair, railing, piece of furniture or fixture.
+2. Click any element: a door, a wall, a roof, a beam, a chimney, a footing, a pipe, a valve, a gutter, a paved area, a piece of furniture...
 3. Click where its tag goes.
 
 With nothing selected, `T` picks the Tag tool.
 
 **Tag all** (*Annotate* tab, `Shift+T`) tags every door, window, fixture and room in the view in front that has no tag yet. **Tag openings** in a view's header tags the doors and windows alone, and **Tag fixtures** every socket, switch, light, drain, radiator and other services fixture on its level; tag furniture and sanitary ware one by one.
+
+## What a tag describes
+
+**Shows** in the tool options picks what new tags describe: the element's ID (its mark), name, type or product, material, build-up, size, flue, thickness, width, height, length, area, volume, weight, slope, storey, top and bottom edge, a pipe's axis, system and insulation, the U-value, the fire resistance. Pick one or more; the tag writes a line for each, the ID first. An element without one of them leaves it out.
+
+A placed tag's *Properties* list what its element has, each with its value: tick what the tag shows, and move a line up with its arrow. An element with no ID yet gets one there in **Element ID**, the same mark as in the element's own *Properties*. Nothing ticked, the tag reads the element's usual text. **Show the same on similar tags** gives every tag of the same kind of element in the view the same lines.
+
+The values are read from the model, so they change with it. Areas and volumes come from the element's own sizes; where these do not give the exact figure (a wall under a sloped roof), the tag does not offer them.
 
 ## Material tags
 
