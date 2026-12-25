@@ -118,6 +118,7 @@ pub mod starter;
 pub mod steeltables;
 pub mod structural;
 pub mod styles;
+pub mod tagfield;
 pub mod takeoff;
 pub mod thermal;
 pub mod titleblock;

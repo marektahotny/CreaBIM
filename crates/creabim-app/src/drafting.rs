@@ -9,6 +9,7 @@
 
 use super::*;
 use crate::ui_model::Item;
+use creabim_core::tagfield::TagField;
 use creabim_core::titleblock::{Corner, SheetTemplate, TitleItem, BUILT_IN_FIELDS};
 use creabim_core::{DimAxis, StyleUse, TextStyle};
 use creabim_geom::plan::PlanItem;
@@ -161,7 +162,7 @@ impl CreaBimApp {
                 opt(
                     "tag.reads:0".into(),
                     "Mark",
-                    !self.plan.anno.tag_material,
+                    !self.plan.anno.tag_material && self.plan.anno.tag_fields.is_empty(),
                     "The tag reads the element's mark, or its size",
                 ),
                 opt(
@@ -171,6 +172,19 @@ impl CreaBimApp {
                     "A material tag: the element's material, or its layers one line each, outside to inside. It follows the model",
                 ),
             ]));
+            let picked = &self.plan.anno.tag_fields;
+            out.push(json!({
+                "kind": "menu", "key": "tagfields", "label": "Shows",
+                "value": match picked.as_slice() {
+                    [] => crate::i18n::tr("tag\u{4}Usual"),
+                    [one] => crate::i18n::tr(one.label()),
+                    [one, rest @ ..] => {
+                        format!("{} +{}", crate::i18n::tr(one.label()), rest.len())
+                    }
+                },
+                "icon": "tag",
+                "hint": "What new tags describe: one or more of the element's parameters, a line each. An element without one of them leaves it out",
+            }));
         }
         let style_menu = match tool {
             Tool::Dimension
@@ -281,6 +295,20 @@ impl CreaBimApp {
             "dimstyle" => style_items(StyleUse::Dimensions, self.plan.anno.dim_style),
             "notestyle" => style_items(StyleUse::Notes, self.plan.anno.note_style),
             "tagstyle" => style_items(StyleUse::Tags, self.plan.anno.tag_style),
+            "tagfields" => {
+                let picked = &self.plan.anno.tag_fields;
+                let mut items = vec![Item::new("tag.field:usual", "The element's usual text")
+                    .checked(picked.is_empty() && !self.plan.anno.tag_material)];
+                items.push(Item::Separator);
+                for (i, f) in TagField::ALL.iter().enumerate() {
+                    items.push(
+                        Item::new(format!("tag.field:{i}"), f.label())
+                            .checked(picked.contains(f))
+                            .keep_open(),
+                    );
+                }
+                items
+            }
             "guides" => {
                 // (their angles are set with the drawing angle, in the
                 // status bar: every angle setting in one place)
@@ -320,7 +348,19 @@ impl CreaBimApp {
                     _ => None,
                 };
             }
-            "tag.reads" => self.plan.anno.tag_material = index == Some(1),
+            "tag.reads" => {
+                self.plan.anno.tag_material = index == Some(1);
+                self.plan.anno.tag_fields.clear();
+            }
+            "tag.field" => {
+                self.plan.anno.tag_material = false;
+                let picked = &mut self.plan.anno.tag_fields;
+                match index.and_then(|i| TagField::ALL.get(i)) {
+                    Some(f) if picked.contains(f) => picked.retain(|x| x != f),
+                    Some(f) => picked.push(*f),
+                    None => picked.clear(),
+                }
+            }
             "edge.rows" => self.plan.anno.edge_rows = index.unwrap_or(0).min(2),
             "edge.from" => self.plan.anno.edge_bpv = index == Some(1),
             "edge.leader" => self.plan.anno.edge_no_leader = !self.plan.anno.edge_no_leader,

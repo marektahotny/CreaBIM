@@ -11001,6 +11001,8 @@ crate::props::row(ui, "File names", |ui| {
         };
         let mut redraw = false;
         let mut new_style = false;
+        // the tags like this one are to show what it shows
+        let mut same_tags = false;
         let mut add_valve: Option<&'static str> = None;
         let mut stack_join: Option<crate::stackjoin::StackJoin> = None;
         let mut edit_joinery = false;
@@ -13307,7 +13309,9 @@ crate::props::row(ui, "File names", |ui| {
                         .get(t.host)
                         .map(|e| e.name.clone())
                         .unwrap_or_default();
-                    ui.label(crate::i18n::tr(&format!("Tags {host}")));
+                    ui.label(
+                        crate::i18n::t("Tags {host}").replace("{host}", &crate::i18n::tr(&host)),
+                    );
                     if crate::props::switch(ui, &mut t.back, "Text background")
                         .on_hover_text(crate::i18n::t("Its texts cover what is drawn under them"))
                         .changed()
@@ -13369,6 +13373,11 @@ crate::props::row(ui, "File names", |ui| {
                             label = l;
                         }
                     } else {
+                        let (l, same) = crate::annotate::tag_shows_ui(ui, self.doc.model(), t);
+                        if let Some(l) = l {
+                            label = l;
+                        }
+                        same_tags = same;
                         if let Some(l) = crate::annotate::leader_ui(
                             ui,
                             &mut t.leader_end,
@@ -14097,6 +14106,12 @@ crate::props::row(ui, "File names", |ui| {
                 Err(e) => self.status = format!("Couldn't do that: {e}"),
             }
             return;
+        }
+        if same_tags {
+            self.status = match selectsimilar::same_shows(&mut self.doc, id) {
+                Ok(n) => format!("Changed {n} similar tags."),
+                Err(e) => format!("Couldn't do that: {e}"),
+            };
         }
         if new_style {
             match crate::annotate::new_text_style(&mut self.doc) {

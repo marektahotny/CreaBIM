@@ -183,7 +183,7 @@ pub fn settings_key(s: &PlanState) -> String {
         a.dim_style,
         a.note_style,
         a.tag_style,
-        a.tag_material,
+        (a.tag_material, &a.tag_fields),
         a.slope_fmt,
         a.slope_value,
     );
@@ -393,6 +393,7 @@ pub fn pick_up(state: &mut PlanState, model: &Model, id: ElementId) -> Result<St
         ElementKind::Tag(t) => {
             s.anno.tag_style = t.style;
             s.anno.tag_material = t.material;
+            s.anno.tag_fields = t.shows.clone();
         }
         ElementKind::Note(n) => s.anno.note_style = n.style,
         ElementKind::Sketch(k) => match (&k.net, k.mark, &k.surface) {

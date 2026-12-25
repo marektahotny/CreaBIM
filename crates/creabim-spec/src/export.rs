@@ -539,7 +539,8 @@ pub fn export(model: &Model) -> Exported {
                 })
             }
             ElementKind::Tag(t) => {
-                lost_notes += usize::from(t.style.is_some() || !t.fields.is_empty());
+                lost_notes +=
+                    usize::from(t.style.is_some() || !t.fields.is_empty() || !t.shows.is_empty());
                 spec.tags.push(f::Tag {
                     view: ids.get(t.view).unwrap_or_default(),
                     element: ids.get(t.host).unwrap_or_default(),

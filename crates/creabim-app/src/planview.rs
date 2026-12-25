@@ -337,7 +337,7 @@ impl Tool {
             Tool::Section => "Click two points for the section line. It looks to the left of the direction you draw.",
             Tool::Elevation => "Click two points for the elevation line, outside the building. It looks to the left of the direction you draw.",
             Tool::Dimension => "Click two points to measure, then click where the dimension line goes. Points snap to wall corners, door and window edges and levels, and stay attached to them.",
-            Tool::Tag => "Click a door, window, wall, slab, roof, column, beam, stair, railing, room or ceiling, then click where its tag goes.",
+            Tool::Tag => "Click any element (a door, wall, roof, chimney, pipe...), then click where its tag goes. Shows in the options picks what it describes.",
             Tool::Angle => "Click two lines (wall faces, edges) for the angle between them, or click the corner and a point on each arm. Then click where the arc goes.",
             Tool::Slope => "Click a sloping line (a roof, a ramp, terrain, a pipe in a section) or two points on it, then the side the arrow goes. In a plan, click a pipe: its own fall is read and kept up to date; elsewhere click two points the way it falls, its slope is typed in the top bar.",
             Tool::Line => "Click the start and the end of a line; it is drawn in this view only, in the pen and line type picked in the top bar. Snaps to ends, middles and edges; Shift keeps it square; type a length and Enter.",
@@ -558,6 +558,9 @@ pub struct PlanState {
     dim: Vec<(HostPoint, DVec2)>,
     /// Element picked for a tag, waiting for the tag's position.
     tag_host: Option<ElementId>,
+    /// Where on it the Tag tool was clicked: a long one's leader (a
+    /// pipe's, a gutter's) points there.
+    tag_at: DVec2,
     /// Tag or dimension being dragged: where the drag began and its offset then.
     /// With a stretch's number when it is that stretch's text of a
     /// dimension that is dragged, not its line.
@@ -903,6 +906,7 @@ impl Default for PlanState {
             drag: None,
             dim: vec![],
             tag_host: None,
+            tag_at: DVec2::ZERO,
             anno_drag: None,
             fitting_drag: false,
             finish_pick: None,
@@ -3554,10 +3558,12 @@ fn show_pane(
         if let Some(v) = &view_def {
             if let Some(proj) = annotate::Projector::of(doc.model(), v) {
                 if let Some(c) = annotate::centre(doc.model(), host) {
-                    let (text, round) = annotate::tag_text(doc.model(), host);
+                    let c = proj.project(c);
+                    let t = new_tag(doc.model(), view, host, c, xf.to_world(h), state);
+                    let (text, round) = annotate::tag_reads(doc.model(), &t);
                     let item = PlanItem::Tag {
                         id: host,
-                        anchor: proj.project(c),
+                        anchor: c + t.end.unwrap_or(DVec2::ZERO),
                         at: xf.to_world(h),
                         elbow: None,
                         text,
@@ -9517,11 +9523,12 @@ fn tag_tool(
             let taggable = picked.filter(|id| is_taggable(doc.model(), *id));
             if picked.is_some() && taggable.is_none() {
                 state.status = Some(
-                    "That can't take a tag: pick a door, window, wall, slab, roof, column, beam, stair, railing, furniture or a fixture."
+                    "That can't take a tag: pick an element of the building, not an annotation or a grid line."
                         .into(),
                 );
             }
             state.tag_host = taggable;
+            state.tag_at = raw;
             Ok(())
         }
         Some(host) => {
@@ -9531,8 +9538,7 @@ fn tag_tool(
             ) else {
                 return Ok(());
             };
-            let mut t = Tag::new(view, host, raw - proj.project(c));
-            t.material = state.anno.tag_material;
+            let t = new_tag(doc.model(), view, host, proj.project(c), raw, state);
             let e = state.anno.styled(Element::new(
                 if t.material { "Material tag" } else { "Tag" },
                 ElementKind::Tag(t),
@@ -9543,10 +9549,51 @@ fn tag_tool(
     }
 }
 
-/// Can the Tag tool tag element `id`? Building elements can; views,
-/// annotation and the like can't.
+/// The tag the Tag tool puts on `host`, whose centre is at `centre` in
+/// the drawing, at `at`: showing what its options pick of what the host
+/// has, its leader to where a long host was clicked.
+fn new_tag(
+    model: &creabim_core::Model,
+    view: ElementId,
+    host: ElementId,
+    centre: DVec2,
+    at: DVec2,
+    state: &PlanState,
+) -> Tag {
+    let mut t = Tag::new(view, host, at - centre);
+    t.material = state.anno.tag_material;
+    if !t.material && !state.anno.tag_fields.is_empty() {
+        let has = creabim_geom::tagfields::available(model, host);
+        t.shows = state
+            .anno
+            .tag_fields
+            .iter()
+            .copied()
+            .filter(|f| has.iter().any(|(h, _)| h == f))
+            .collect();
+    }
+    let kind = model.get(host).map(|e| &e.kind);
+    if matches!(
+        kind,
+        Some(
+            ElementKind::Pipe(_)
+                | ElementKind::Flashing(_)
+                | ElementKind::Soffit(_)
+                | ElementKind::RetainingWall(_)
+                | ElementKind::Site(_)
+        )
+    ) || matches!(kind, Some(ElementKind::Footing(f)) if f.kind == creabim_core::FootingKind::Strip)
+    {
+        t.end = Some(state.tag_at - centre);
+        t.placed = true;
+    }
+    t
+}
+
+/// Can the Tag tool tag element `id`? Everything built can (George
+/// 2026-12-25); views, annotation and the like can't, nor a void.
 pub fn is_taggable(model: &creabim_core::Model, id: ElementId) -> bool {
-    matches!(
+    (matches!(
         model.get(id).map(|e| &e.kind),
         Some(
             ElementKind::Opening(_)
@@ -9561,8 +9608,21 @@ pub fn is_taggable(model: &creabim_core::Model, id: ElementId) -> bool {
                 | ElementKind::Object(_)
                 | ElementKind::Room(_)
                 | ElementKind::Ceiling(_)
+                | ElementKind::Footing(_)
+                | ElementKind::Site(_)
+                | ElementKind::Pipe(_)
+                | ElementKind::Valve(_)
+                | ElementKind::Flashing(_)
+                | ElementKind::Soffit(_)
+                | ElementKind::RoofWindow(_)
+                | ElementKind::Dormer(_)
+                | ElementKind::Lift(_)
+                | ElementKind::Escalator(_)
+                | ElementKind::RetainingWall(_)
+                | ElementKind::Shaft(_)
         )
-    ) && annotate::centre(model, id).is_some()
+    ) || matches!(model.get(id).map(|e| &e.kind), Some(ElementKind::Part(p)) if !p.void))
+        && annotate::centre(model, id).is_some()
 }
 
 /// Tag every services fixture (electrical, lighting, plumbing, heating and
@@ -11237,6 +11297,25 @@ pub fn hit_all(items: &[PlanItem], p: DVec2, tol: f64, mm: f64) -> Vec<ElementId
     for it in items.iter().rev() {
         match it {
             PlanItem::Tag { id, at, .. } if p.distance(*at) < (3.0 * mm).max(tol) => found(*id),
+            // anywhere in the box of one with several lines
+            PlanItem::Tag {
+                id,
+                at,
+                text,
+                round: false,
+                look,
+                ..
+            } if text.contains('\n') => {
+                let g = annotate::tag_geometry(*at, *at, None, text, false, look, mm);
+                let half = g
+                    .outline
+                    .iter()
+                    .chain(g.texts.iter().map(|t| &t.0))
+                    .fold(DVec2::ZERO, |h, q| h.max((*q - *at).abs()));
+                if (p - *at).abs().cmple(half).all() {
+                    found(*id);
+                }
+            }
             PlanItem::Annotation { id, item } if item.hit(p, tol, mm) => found(*id),
             PlanItem::Dimension {
                 id, a, b, offset, ..

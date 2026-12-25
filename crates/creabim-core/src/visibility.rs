@@ -501,14 +501,7 @@ impl ViewHidden {
                 ElementKind::Opening(o) => out.contains(&o.host),
                 // a penetration's label on a pipe stays: the architect's
                 // plan shows the penetration, not the pipe
-                ElementKind::Tag(t) => {
-                    out.contains(&t.host)
-                        && !(t.end.is_some()
-                            && matches!(
-                                model.get(t.host).map(|h| &h.kind),
-                                Some(ElementKind::Pipe(_))
-                            ))
-                }
+                ElementKind::Tag(t) => out.contains(&t.host) && !t.labels_penetration(model),
                 ElementKind::Cut(c) => out.contains(&c.target),
                 // a railing or profile detached from its stair or wall is
                 // left out where that is, as before it was detached,

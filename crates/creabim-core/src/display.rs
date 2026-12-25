@@ -436,7 +436,8 @@ fn decided_from(model: &Model, v: &View, e: &Element, depth: u8) -> (bool, Decid
     };
     if let Some(h) = host.filter(|_| depth < 4).and_then(|h| model.get(h)) {
         // (a penetration's label stays though its pipe goes)
-        if !matches!(h.kind, ElementKind::Pipe(_)) && !decided_from(model, v, h, depth + 1).0 {
+        let label = matches!(&e.kind, ElementKind::Tag(t) if t.labels_penetration(model));
+        if !label && !decided_from(model, v, h, depth + 1).0 {
             return (false, Decided::Host(h.id));
         }
     }
