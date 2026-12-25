@@ -173,6 +173,25 @@ pub fn mesh(model: &Model, f: &Fence) -> TriMesh {
     m
 }
 
+/// The whole of it but its gates, and each gate with where it stands.
+pub fn apart(model: &Model, f: &Fence) -> (TriMesh, Vec<(GatePlace, TriMesh)>) {
+    let body = |pieces: Vec<creabim_core::fence::FencePiece>| {
+        let mut m = TriMesh::default();
+        for p in &pieces {
+            add(&mut m, &p.shape);
+        }
+        m
+    };
+    let mut lay = f.layout(model);
+    let gates = std::mem::take(&mut lay.gates);
+    let still = body(f.pieces_of(&lay));
+    let gates = gates
+        .into_iter()
+        .map(|g| (g, body(f.pieces_of_gate(&lay, &g))))
+        .collect();
+    (still, gates)
+}
+
 /// The wires as an elevation draws them: one line each, and of those close
 /// together only one every 200 mm, so that a fence in 1:100 is no black
 /// patch.

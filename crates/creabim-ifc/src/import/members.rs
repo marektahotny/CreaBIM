@@ -79,6 +79,11 @@ impl Importer<'_> {
             }
         };
         self.done.insert(id);
+        // its gates, doors of their own in the file, are in its definition
+        if matches!(kind, ElementKind::Fence(_)) {
+            let gates = self.parent.iter().filter(|(_, p)| **p == id);
+            self.done.extend(gates.map(|(gate, _)| *gate));
+        }
         let fallback = match &kind {
             ElementKind::Column(_) => "Column",
             ElementKind::Beam(_) => "Beam",

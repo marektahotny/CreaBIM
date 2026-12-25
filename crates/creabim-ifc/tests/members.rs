@@ -382,7 +382,35 @@ fn a_fence_goes_out_and_comes_back() {
         })
         .count();
     assert_eq!(written, KINDS.len());
+    // each gate a door of its own, in the data standard's class of a gate
+    let gates: Vec<&str> = text
+        .lines()
+        .filter(|l| l.contains("IFCDOOR(") && l.contains(".GATE.,.SLIDING_TO_"))
+        .collect();
+    assert_eq!(gates.len(), KINDS.len());
+    let class = text
+        .lines()
+        .find(|l| l.contains("IFCCLASSIFICATIONREFERENCE(") && l.contains("'QQF001'"))
+        .and_then(|l| l.split('=').next())
+        .unwrap()
+        .trim();
+    let members = text
+        .lines()
+        .find(|l| {
+            l.contains("IFCRELASSOCIATESCLASSIFICATION(") && l.ends_with(&format!("{class});"))
+        })
+        .unwrap();
+    for g in gates {
+        let id = g.split('=').next().unwrap().trim();
+        assert!(members.contains(id), "{id} {members}");
+    }
+    let doors = |m: &creabim_core::Model| {
+        m.iter()
+            .filter(|e| matches!(e.kind, ElementKind::Opening(_) | ElementKind::FreeMesh(_)))
+            .count()
+    };
     let back = creabim_ifc::import_ifc(&text).unwrap().model;
+    assert_eq!(doors(&back), doors(&m), "a gate came back twice");
     let kinds: Vec<_> = back
         .iter()
         .filter(|e| matches!(e.kind, ElementKind::Fence(_)))

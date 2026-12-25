@@ -308,6 +308,12 @@ impl CreaBimApp {
                     ui.end_row();
                 }
             });
+        // a fence's gates have a class of their own
+        if let ElementKind::Fence(f) = &kind {
+            for g in dss::fence_gates(self.doc.model(), &cx.phases, f) {
+                gate_rows(ui, id, &g, all);
+            }
+        }
         if let Some((name, value)) = edit {
             let mut data = cx.data.clone();
             data.of_mut(id).set_value(&name, &value);
@@ -663,6 +669,44 @@ fn prop_label(ui: &mut egui::Ui, name: egui::RichText, w: f32) -> egui::Response
         },
     )
     .inner
+}
+
+/// A gate of the fence shown, with its class and what is known of it.
+fn gate_rows(ui: &mut egui::Ui, id: ElementId, g: &dss::FencedGate, all: bool) {
+    let mut name = g.name.to_string();
+    if let Some(c) = name.get(0..1) {
+        name = c.to_uppercase() + &name[1..];
+    }
+    ui.add_space(6.0);
+    ui.label(egui::RichText::new(name).strong());
+    let (entity, kind) = g.class.ifc_entity();
+    ui.label(
+        egui::RichText::new(format!(
+            "{} · IFC: {entity}{}",
+            g.class.title(),
+            kind.map_or(String::new(), |k| format!(" / {k}"))
+        ))
+        .weak(),
+    );
+    let (label_w, _) = columns(ui);
+    egui::Grid::new(("dss.gate", id, g.gate))
+        .num_columns(2)
+        .striped(true)
+        .min_col_width(0.0)
+        .show(ui, |ui| {
+            for p in &g.props {
+                if !all && !p.required && p.value.is_none() {
+                    continue;
+                }
+                prop_label(ui, egui::RichText::new(p.prop.name), label_w);
+                ui.label(
+                    p.value
+                        .as_ref()
+                        .map_or(String::new(), |v| v.0.shown(p.prop)),
+                );
+                ui.end_row();
+            }
+        });
 }
 
 fn values_grid(
