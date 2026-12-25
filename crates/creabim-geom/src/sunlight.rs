@@ -589,7 +589,7 @@ pub fn check(model: &Model, scene: &[SceneItem], rules: &Rules, setup: &Setup) -
                 .collect();
             let lit: Vec<&(Light, WindowSun)> = windows.iter().filter(|w| w.1.counts()).collect();
             let spans = union(lit.iter().flat_map(|w| w.1.spans.clone()).collect());
-            let openings = lit.iter().map(|w| w.1.area).sum::<f64>();
+            let openings = lit.iter().map(|w| w.1.area).fold(0.0, |a, b| a + b);
             let need = area * rules.opening_share;
             let sunlit = hours(&spans) >= setup.need(rules) - STEP / 2.0 && openings >= need - 1e-6;
             let depth = rules.depth * room::height(model, r);

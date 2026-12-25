@@ -14380,5 +14380,6 @@
   "facing W": "Z",
   "facing NW": "SZ",
   "Faces toward": "Orientace",
-  "New building": "Nová"
+  "New building": "Nová",
+  "not sunlit: no sun gets in": "neprosluněná: slunce se nedostane dovnitř"
 }

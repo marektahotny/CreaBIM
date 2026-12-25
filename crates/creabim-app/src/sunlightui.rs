@@ -71,7 +71,7 @@ impl CreaBimApp {
             let s = sunlight::check(model, &scene, &rules, &st);
             let set = sunlight::results(&s, &st);
             let written = results::is_written(model, &set);
-            Some((rules, s, set, written))
+            Some((rules, s, set, written, creabim_core::marks::marks(model)))
         });
         let name = |id| model.get(id).map_or_else(String::new, |e| e.name.clone());
         let room_name = |id| match model.get(id).map(|e| (&e.name, &e.kind)) {
@@ -91,7 +91,7 @@ impl CreaBimApp {
             .default_size(crate::app::shell::at_least(Vec2::new(860.0, 600.0)))
             .constrain_to(area)
             .show(ctx, |ui| {
-                let Some((rules, s, _, written)) = &*memo else {
+                let Some((rules, s, _, written, marks)) = &*memo else {
                     ui.label(t("The table of STN 73 4301 for sunlight is not read yet: read the folder of your tables in Manage › Norm tables."));
                     return;
                 };
@@ -133,6 +133,8 @@ impl CreaBimApp {
                             } else {
                                 row.weak(if r.windows.is_empty() {
                                     t("no window")
+                                } else if r.spans.is_empty() {
+                                    t("not sunlit: no sun gets in")
                                 } else if hours(&r.spans) < st.need(rules) - 1e-2 {
                                     t("not sunlit: too short")
                                 } else {
@@ -158,7 +160,7 @@ impl CreaBimApp {
                         sheet::show(ui, "sunlight.windows.rows", &cols, rows.len(), |row, i| {
                             let (room, w) = &rows[i];
                             row.cell(|ui| {
-                                if ui.link(window_name(model, w.id)).clicked() {
+                                if ui.link(marks.get(&w.id).cloned().unwrap_or_else(|| name(w.id))).clicked() {
                                     show = Some(w.id);
                                 }
                             });
@@ -194,16 +196,6 @@ impl CreaBimApp {
         }
         self.sunlight = if open { Some(st) } else { None };
     }
-}
-
-/// A window by its mark, else by its name.
-fn window_name(model: &creabim_core::Model, id: creabim_core::ElementId) -> String {
-    model
-        .get(id)
-        .map_or_else(String::new, |e| match creabim_core::marks::manual(e) {
-            Some(m) if !m.is_empty() => m.to_string(),
-            _ => e.name.clone(),
-        })
 }
 
 /// What is judged: the building, the case, the day.
