@@ -145,6 +145,10 @@ fn groups() -> Vec<(&'static str, Vec<&'static str>)> {
             staircheck::TABLES.to_vec(),
         ),
         (
+            "Sunlight (STN 73 4301)",
+            creabim_geom::sunlight::TABLES.to_vec(),
+        ),
+        (
             "Elevators (STN EN 81-20)",
             creabim_core::liftcheck::TABLES.to_vec(),
         ),

@@ -124,6 +124,7 @@ pub mod statics;
 pub mod steelreport;
 pub mod structural;
 pub mod summary;
+pub mod sunlight;
 pub mod sunshade;
 pub mod takeoff;
 pub mod tegradetail;

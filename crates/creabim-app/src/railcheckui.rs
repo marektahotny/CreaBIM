@@ -124,6 +124,10 @@ impl CreaBimApp {
                 mm(min),
                 mm(max)
             ),
+            Fault::LevelBars => {
+                t("level bars may not fill a railing in a dwelling house (STN 73 4301, 5.4.9)")
+                    .to_string()
+            }
             Fault::LowZone { zone } => format!(
                 "{} {} mm {}",
                 t("up to"),

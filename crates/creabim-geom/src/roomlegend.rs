@@ -250,7 +250,7 @@ pub fn finishes(model: &Model, e: &Element, r: &Room) -> Finishes {
 pub struct Undersides(pub(crate) Vec<[glam::DVec3; 3]>);
 
 /// The clear height under which a room's floor is not counted, m (STN
-/// 73 4301 7.2.4, 10.1).
+/// 73 4301 8.3.4).
 pub const LEAST_COUNTED_HEIGHT: f64 = 1.3;
 
 impl Undersides {
@@ -633,7 +633,7 @@ mod tests {
     }
 
     /// Under a sloping roof the floor where the clear height is under
-    /// 1.3 m is not counted (STN 73 4301 7.2.4, 10.1).
+    /// 1.3 m is not counted (STN 73 4301 8.3.4).
     #[test]
     fn an_attic_counts_only_what_is_over_1_3_m_high() {
         use glam::DVec3;

@@ -1647,7 +1647,9 @@ pub fn storey_number(model: &Model, level: ElementId) -> i64 {
         .filter(|(e, l)| {
             e.id != level
                 && if below {
-                    l.elevation < crate::levels::UNDERGROUND && l.elevation > here.elevation + 1e-6
+                    l.elevation < -1e-6
+                        && l.elevation > here.elevation + 1e-6
+                        && crate::levels::underground(model, e.id)
                 } else {
                     l.elevation >= -1e-6 && l.elevation < here.elevation - 1e-6
                 }
@@ -1662,7 +1664,7 @@ pub fn storey_number(model: &Model, level: ElementId) -> i64 {
 
 /// A storey's designation in its name: "1. NP" 1, "2.NP" 2, "1. PP" -1,
 /// "Storey 2" 2, "Basement 1" -1 (also Czech "1. PP", "2. NP").
-fn storey_designation(name: &str) -> Option<i64> {
+pub(crate) fn storey_designation(name: &str) -> Option<i64> {
     let t = name.trim().to_lowercase();
     let digits = |s: &str| -> Option<i64> {
         let d: String = s

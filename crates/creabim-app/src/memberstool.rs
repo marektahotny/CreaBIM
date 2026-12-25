@@ -1187,7 +1187,7 @@ pub fn new_stair(
     set.stair_build.shape(&mut s, n);
     // to the norm from the start, when its tables are loaded
     let tables = creabim_core::room::project_tables(model);
-    if let Some(rules) = creabim_core::staircheck::StairRules::for_stair(&tables, &s) {
+    if let Some(rules) = creabim_core::staircheck::StairRules::for_stair(model, &tables, &s) {
         let rise = s.rise(model);
         rules.apply(&mut s, rise);
         // a straight flight as long as it was drawn, in as many risers as
@@ -3096,29 +3096,39 @@ fn stair_build_fields(ui: &mut egui::Ui, s: &mut Stair) -> &'static str {
 /// walking line and the winders as the norm wants. Without the tables, a
 /// line saying where to load them. True when the stair was changed.
 fn stair_norm_rows(ui: &mut egui::Ui, model: &Model, s: &mut Stair, rise: f64) -> bool {
-    use creabim_core::staircheck::{self, StairFault as F, StairRules};
+    use creabim_core::staircheck::{self, Building, StairFault as F, StairRules};
     let t = crate::i18n::t;
     let mut changed = false;
+    let mut building = Building::of(s);
     if crate::props::choice(
         ui,
         "Building",
-        &mut s.flats,
+        &mut building,
         &[
             (
-                false,
+                Building::House,
                 "Family house",
-                "A family house, or a stair inside a flat (STN 73 4301, 6.2.3)",
+                "The stair of a family house (STN 73 4301, 7.3.2)",
             ),
             (
-                true,
+                Building::Flats,
                 "Block of flats",
-                "The main stair of a block of flats (STN 73 4301, 5.2.5, 5.2.6)",
+                "The main stair of a block of flats (STN 73 4301, 6.3.10, 6.3.11)",
+            ),
+            (
+                Building::InFlat,
+                "In a flat",
+                "A stair inside a flat of a block of flats: it may be steeper where its rise is low or it leads to a basement (STN 73 4301, 6.3.11)",
             ),
         ],
     ) {
+        s.flats = building == Building::Flats;
+        s.in_flat = building == Building::InFlat;
         changed = true;
     }
-    if s.flats && crate::props::switch(ui, &mut s.lift, "The building has a lift").changed() {
+    if building != Building::House
+        && crate::props::switch(ui, &mut s.lift, "The building has a lift").changed()
+    {
         changed = true;
     }
     if crate::props::switch(ui, &mut s.to_norm, "Keep to the norm")
@@ -3133,7 +3143,7 @@ fn stair_norm_rows(ui: &mut egui::Ui, model: &Model, s: &mut Stair, rise: f64) -
         changed = true;
     }
     let tables = creabim_core::room::project_tables(model);
-    let Some(rules) = StairRules::for_stair(&tables, s) else {
+    let Some(rules) = StairRules::for_stair(model, &tables, s) else {
         ui.label(
             egui::RichText::new(t(
                 "To check the stair against STN 73 4130, read its tables in Manage › Norm tables.",
@@ -3154,10 +3164,10 @@ fn stair_norm_rows(ui: &mut egui::Ui, model: &Model, s: &mut Stair, rise: f64) -
         found.extend(rules.check_height(angle, h1, v));
     }
     if found.is_empty() {
-        let text = if s.flats {
-            "Meets STN 73 4130 and STN 73 4301 (block of flats)."
-        } else {
-            "Meets STN 73 4130 and STN 73 4301 (family house)."
+        let text = match building {
+            Building::Flats => "Meets STN 73 4130 and STN 73 4301 (block of flats).",
+            Building::InFlat => "Meets STN 73 4130 and STN 73 4301 (inside a flat).",
+            Building::House => "Meets STN 73 4130 and STN 73 4301 (family house).",
         };
         ui.label(egui::RichText::new(t(text)).color(egui::Color32::from_rgb(30, 130, 60)));
     }

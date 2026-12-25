@@ -22,8 +22,8 @@ pub struct Chapter {
 /// The figures the report takes from the model.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Figures {
-    /// Storeys above and below ground (a storey's floor more than 0.8 m
-    /// under the project's zero is below).
+    /// Storeys above and below ground (below: more than half of its outer
+    /// walls' area under the original ground, STN 73 4301:2021, 5.1.9).
     pub above: usize,
     pub below: usize,
     /// What the walls of the first storey above ground enclose, the
@@ -89,7 +89,7 @@ pub fn ground_at_building(model: &Model) -> Option<(f64, f64)> {
     let ground = levels::sorted(model)
         .into_iter()
         .filter(|(id, ..)| walls.iter().any(|w| w.level == *id))
-        .find(|(.., l)| l.elevation >= -0.8)
+        .find(|(id, ..)| !levels::underground(model, *id))
         .map(|l| l.0);
     let at: Vec<glam::DVec2> = match ground {
         Some(ground) => walls
@@ -157,7 +157,7 @@ pub fn figures(model: &Model) -> Figures {
         })
         .collect();
     for (id, name, l) in &storeys {
-        if l.elevation < -0.8 {
+        if levels::underground(model, *id) {
             f.below += 1;
         } else {
             f.above += 1;

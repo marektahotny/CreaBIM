@@ -26,7 +26,10 @@ pub const WALK: &str = "stair_walk";
 /// with their least (`min`), mm.
 pub const HEADROOM: &str = "stair_headroom";
 /// The kind of building: least width (`width_min`, mm), steepest slope
-/// (`angle_max`, `angle_max_lift`, degrees).
+/// (`angle_max`, `angle_max_lift`, degrees), by `key`: `house`, `flats`,
+/// `in_flat`. A stair inside a flat keeps the slope of its own row up to
+/// the rise `rise_upto`, mm, and down to a basement; higher than that, the
+/// slope of `flats`.
 pub const BUILDING: &str = "stair_building";
 /// The tables the check reads.
 pub const TABLES: [&str; 5] = [CLASSES, STEPS, WALK, HEADROOM, BUILDING];
@@ -34,17 +37,29 @@ pub const TABLES: [&str; 5] = [CLASSES, STEPS, WALK, HEADROOM, BUILDING];
 /// The kind of building the stair is in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Building {
-    /// A family house, or inside a flat.
+    /// A family house.
     #[default]
     House,
+    /// Inside a flat of a block of flats.
+    InFlat,
     /// A block of flats: its main stair.
     Flats,
 }
 
 impl Building {
+    /// The kind of building `s` is set to stand in.
+    pub fn of(s: &Stair) -> Building {
+        match (s.flats, s.in_flat) {
+            (true, _) => Building::Flats,
+            (_, true) => Building::InFlat,
+            _ => Building::House,
+        }
+    }
+
     fn key(self) -> &'static str {
         match self {
             Building::House => "house",
+            Building::InFlat => "in_flat",
             Building::Flats => "flats",
         }
     }
@@ -88,13 +103,19 @@ fn mm(t: &ParamTable, key: &str, col: &str) -> Option<f64> {
 
 impl StairRules {
     /// The figures for `s`, by the kind of building it is in.
-    pub fn for_stair(tables: &[ParamTable], s: &Stair) -> Option<StairRules> {
-        let b = if s.flats {
-            Building::Flats
-        } else {
-            Building::House
-        };
-        Self::read(tables, b, s.lift)
+    pub fn for_stair(model: &crate::Model, tables: &[ParamTable], s: &Stair) -> Option<StairRules> {
+        let b = Building::of(s);
+        let mut rules = Self::read(tables, b, s.lift)?;
+        if b == Building::InFlat {
+            let t = tables.iter().find(|t| t.id == BUILDING);
+            let low = t.and_then(|t| mm(t, b.key(), "rise_upto"));
+            // it stands in the basement it leads down to
+            let basement = || crate::levels::underground(model, s.level);
+            if low.is_some_and(|low| s.rise(model) >= low - 1e-6) && !basement() {
+                rules.angle_max = Self::read(tables, Building::Flats, s.lift)?.angle_max;
+            }
+        }
+        Some(rules)
     }
 
     /// The figures for a stair in `building`; none without the step
@@ -136,7 +157,7 @@ impl StairRules {
             .unwrap_or_default();
         let b = find(BUILDING);
         let k = building.key();
-        let house = building == Building::House;
+        let house = building != Building::Flats;
         let risers = |key: &str| number(st.cell(key, "value")).map(|v| v.round() as u32);
         Some(StairRules {
             classes,
@@ -297,7 +318,7 @@ pub fn keep_to_norm(model: &crate::Model, s: &mut Stair, how: Fit) -> bool {
         return false;
     }
     let tables = crate::room::project_tables(model);
-    let Some(rules) = StairRules::for_stair(&tables, s) else {
+    let Some(rules) = StairRules::for_stair(model, &tables, s) else {
         return false;
     };
     let rise = s.rise(model);
@@ -372,7 +393,7 @@ impl StairRules {
         if let (Some((a, b, min)), Some(have)) = (self.headroom, h1) {
             let full = a + b / cos;
             // a house or a flat may bring it down as far as the least
-            let need = if self.building == Building::House {
+            let need = if self.building != Building::Flats {
                 full.min(min)
             } else {
                 full
@@ -526,6 +547,46 @@ mod tests {
         // under 700 + 1400 · cos 30° = 1912
         let f = house.check_height(30.0, None, Some(2.0));
         assert!(matches!(f[0], StairFault::Clear { .. }), "{f:?}");
+    }
+
+    #[test]
+    fn a_stair_inside_a_flat_may_be_steep_while_it_is_low_or_leads_to_a_basement() {
+        let mut t = parse(FILE);
+        t.retain(|t| t.id != BUILDING);
+        t.extend(parse(
+            "#table stair_building\n#norm X\n#edition 1\n#columns key\twidth_min\tangle_max\tangle_max_lift\trise_upto\ttext\n\
+             house\t950\t\t\t\t\nflats\t1150\t31\t34\t\t\nin_flat\t\t42\t42\t3100\t\n",
+        ));
+        let mut m = crate::Model::new();
+        let level = |name: &str, elevation| {
+            crate::Element::new(
+                name,
+                crate::ElementKind::Level(crate::Level {
+                    elevation,
+                    height: 3.0,
+                }),
+            )
+        };
+        let (down, up) = (level("1. PP", -3.5), level("1. NP", 0.0));
+        let (dn, u) = (down.id, up.id);
+        crate::Transaction::new("t")
+            .insert(down)
+            .insert(up)
+            .apply(&mut m)
+            .unwrap();
+        let mut s = Stair::new(u, DVec2::ZERO, 0.0);
+        s.in_flat = true;
+        s.height = Some(2.9);
+        let most = |s: &Stair| StairRules::for_stair(&m, &t, s).unwrap().angle_max;
+        assert_eq!(most(&s), Some(42.0));
+        s.height = Some(3.4);
+        assert_eq!(most(&s), Some(31.0));
+        s.lift = true;
+        assert_eq!(most(&s), Some(34.0));
+        s.level = dn;
+        assert_eq!(most(&s), Some(42.0));
+        s.in_flat = false;
+        assert_eq!(most(&s), None);
     }
 
     #[test]
