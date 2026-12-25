@@ -394,7 +394,7 @@ impl CreaBimApp {
                         }
                     }
                     ui.weak(t("Valve noise: the sound power the extract valve radiates into the room at the flow it gets, fully open (+10 mm), from the maker's calculator; a valve throttled more is louder. – where the maker gives nothing for that flow."));
-                    ui.weak(t("The working point is where the fan's curve (maker's chart) meets the ducts' loss: Spiro friction (k 0.15 mm), bends, the valve and the outlet as the makers give them. Need: the room type's extract flow, or the flow typed on the valve. STN 73 4301 čl. 4.2.2.8 recommends forced extraction for bathrooms and WCs."));
+                    ui.weak(t("The working point is where the fan's curve (maker's chart) meets the ducts' loss: Spiro friction (k 0.15 mm), bends, the valve and the outlet as the makers give them. Need: the room type's extract flow, or the flow typed on the valve. STN 73 4301 čl. 5.3.13: bathrooms and WCs with no direct airing must be extracted by force."));
                     ui.separator();
                     ui.label(egui::RichText::new(t("Bill")).strong());
                     if priced_bill(ui, "vzt.extract.bill", bill, &mut prices, &own) {

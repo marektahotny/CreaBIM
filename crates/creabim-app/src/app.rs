@@ -179,6 +179,8 @@ mod revitaddin;
 mod riserui;
 #[path = "roofcheckui.rs"]
 mod roofcheckui;
+#[path = "roomsizeui.rs"]
+mod roomsizeui;
 #[path = "routecheckui.rs"]
 mod routecheckui;
 #[path = "selectsimilar.rs"]
@@ -201,6 +203,8 @@ mod steelframeui;
 mod stormfireui;
 #[path = "stylesui.rs"]
 mod stylesui;
+#[path = "sunlightui.rs"]
+mod sunlightui;
 #[path = "sunui.rs"]
 mod sunui;
 #[path = "terrainimport.rs"]
@@ -548,6 +552,10 @@ pub struct CreaBimApp {
     rail_check: Option<railcheckui::RailCheck>,
     /// The chimney height check window is open.
     chimney_check: bool,
+    /// The sunlight check's settings, while its window is open.
+    sunlight: Option<creabim_geom::sunlight::Setup>,
+    /// The room size check's settings, while its window is open.
+    room_size: Option<creabim_geom::roomsize::Setup>,
     /// The list of elements edited by hand is open.
     detached_list: bool,
     fire_check: Option<firecheckui::FireCheck>,
@@ -911,6 +919,8 @@ impl CreaBimApp {
             route_check: None,
             rail_check: None,
             chimney_check: false,
+            sunlight: None,
+            room_size: None,
             detached_list: false,
             fire_check: None,
             memo: memo::Memo::default(),
@@ -16487,6 +16497,8 @@ impl eframe::App for CreaBimApp {
             route_check_window,
             rail_check_window,
             chimney_check_window,
+            sunlight_window,
+            room_size_window,
             detached_window,
             fire_check_window,
             norm_tables_window,

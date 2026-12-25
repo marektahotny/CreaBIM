@@ -1269,10 +1269,13 @@ pub struct Stair {
     /// it; the winders are spread until they are this wide.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub narrow: Option<f64>,
-    /// The main stair of a block of flats (else a family house or inside
-    /// a flat), for the norms' widths, slopes and headroom.
+    /// The main stair of a block of flats (else a family house, or inside
+    /// a flat with `in_flat`), for the norms' widths, slopes and headroom.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub flats: bool,
+    /// Inside a flat of a block of flats, not its main stair.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_flat: bool,
     /// The block of flats has a lift (STN 73 4301 lets its stair be
     /// steeper).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1651,6 +1654,7 @@ impl Stair {
             walk: None,
             narrow: None,
             flats: false,
+            in_flat: false,
             lift: false,
             to_norm: true,
             drawn: None,

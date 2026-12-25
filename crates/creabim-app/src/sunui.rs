@@ -42,17 +42,19 @@ impl CreaBimApp {
         }
     }
 
-    fn true_north(&self) -> f64 {
+    /// The north the sun goes by: the geographic one, with the meridian
+    /// convergence where the project is placed in S-JTSK.
+    fn sun_north(&self) -> f64 {
         self.doc
             .model()
             .project_info()
-            .map_or(0.0, |(_, p)| p.true_north)
+            .map_or(0.0, |(_, p)| p.sun_north())
     }
 
     /// The direction toward the 3D view's sun, model axes.
     pub(super) fn sun_toward_3d(&self) -> [f32; 3] {
         let (place, _) = self.sun_place();
-        self.shell.settings.sun.direction(place, self.true_north())
+        self.shell.settings.sun.direction(place, self.sun_north())
     }
 
     /// The light the 3D view draws this frame with.
@@ -60,7 +62,7 @@ impl CreaBimApp {
         let s = &self.shell.settings.sun;
         let (place, _) = self.sun_place();
         let (_, altitude) = s.position(place);
-        let mut sun = s.direction(place, self.true_north());
+        let mut sun = s.direction(place, self.sun_north());
         // below the horizon: a sun grazing it, everything in shadow
         let night = altitude <= 0.0;
         if night {
@@ -106,7 +108,12 @@ impl CreaBimApp {
         }
         let t = crate::i18n::tr;
         let (place, own_place) = self.sun_place();
-        let true_north = self.true_north();
+        let true_north = self.sun_north();
+        let convergence = self
+            .doc
+            .model()
+            .project_info()
+            .map_or(0.0, |(_, p)| p.convergence());
         let gpu = self.gpu.clone();
         let mut s = self.shell.settings.sun;
         // the place the sun stands over: the project's own, typed here too
@@ -255,6 +262,18 @@ impl CreaBimApp {
                         .small()
                         .weak(),
                     );
+                    if convergence.abs() > 1e-9 {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} {}°",
+                                t("Meridian convergence of S-JTSK counted in:"),
+                                crate::i18n::num(convergence, 1)
+                            ))
+                            .small()
+                            .weak(),
+                        )
+                        .on_hover_text(t("The sun goes by the geographic north, which turns clockwise from the upright lines of the S-JTSK grid (STN 73 4301, B.1)"));
+                    }
                 }
                 ui.separator();
                 egui::Grid::new("shadow.grid")

@@ -530,6 +530,32 @@ pub fn pad_to_markdown(
 }
 
 impl ProjectInfo {
+    /// The meridian convergence in S-JTSK at the site, degrees: how far
+    /// the geographic north turns clockwise from the grid's upright lines,
+    /// `C = 18,626 − 0,75 · λ` (STN 73 4301:2021, B.1). Zero for a
+    /// project not placed in S-JTSK: its north is typed by hand.
+    pub fn convergence(&self) -> f64 {
+        let Some([east, north]) = self.sjtsk else {
+            return 0.0;
+        };
+        // the grid's middle meridian is 24°50' E, a degree of latitude
+        // 111,2 km; the grid's zero lies at 59,75° N
+        let lat = 59.75 + north / 111_200.0;
+        let from_grid = 24.8333 + east / (111_320.0 * lat.to_radians().cos());
+        let lon = match self.longitude {
+            Some(l) if (l - from_grid).abs() < 0.5 => l,
+            _ => from_grid,
+        };
+        18.626 - 0.75 * lon
+    }
+
+    /// How far the geographic north, the one the sun goes by, turns from
+    /// the drawings' up, degrees anticlockwise: [`Self::true_north`] is
+    /// the S-JTSK grid's north where the project is placed in S-JTSK.
+    pub fn sun_north(&self) -> f64 {
+        self.true_north - self.convergence()
+    }
+
     /// Whether the sides' separation distances are the designer's typed
     /// ones rather than the fire safety calculation's.
     pub fn fire_distances_by_hand(&self) -> bool {
@@ -908,5 +934,28 @@ impl EticsBarriers {
     }
     pub fn width(&self) -> f64 {
         self.width.unwrap_or(0.2)
+    }
+}
+
+#[cfg(test)]
+mod convergence_tests {
+    use super::ProjectInfo;
+
+    #[test]
+    fn the_suns_north_turns_clockwise_from_the_sjtsk_grid() {
+        let mut p = ProjectInfo {
+            true_north: 10.0,
+            ..ProjectInfo::default()
+        };
+        assert_eq!(p.sun_north(), 10.0, "typed by hand, no S-JTSK");
+        // Bratislava, 17,11° E: 5,8°; Košice, 21,26° E: 2,7°
+        p.sjtsk = Some([-573_000.0, -1_280_000.0]);
+        assert!((p.convergence() - 5.8).abs() < 0.1, "{}", p.convergence());
+        assert!((p.sun_north() - 4.2).abs() < 0.1);
+        p.longitude = Some(17.1077);
+        assert!((p.convergence() - 5.795).abs() < 0.001);
+        p.longitude = None;
+        p.sjtsk = Some([-262_000.0, -1_239_000.0]);
+        assert!((p.convergence() - 2.7).abs() < 0.15, "{}", p.convergence());
     }
 }

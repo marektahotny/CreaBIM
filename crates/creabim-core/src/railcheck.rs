@@ -36,24 +36,33 @@ pub const TABLES: [&str; 4] = [DEPTH, HEIGHT, GAPS, HANDRAIL];
 /// Who comes onto the floor (3.2.1 b)).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Access {
-    /// Free access of adults, and single children under their eye: houses,
-    /// flats, shops (3.2.1 b) 2)).
+    /// Family houses and blocks of flats: as lodgings, and no level bars
+    /// at all (STN 73 4301:2021, 5.4.9).
     #[default]
-    Adults,
-    /// Blocks of flats and lodgings (4.4.6): as adults, but low down only
-    /// a solid or an upright infill.
+    Dwellings,
+    /// Lodgings (4.4.6): as adults, but low down only a solid or an
+    /// upright infill.
     Housing,
+    /// Free access of adults, and single children under their eye: shops,
+    /// offices (3.2.1 b) 2)).
+    Adults,
     /// Children under 12 in numbers: schools, nurseries (3.2.1 b) 3)).
     Children,
 }
 
 impl Access {
-    pub const ALL: [Access; 3] = [Access::Adults, Access::Housing, Access::Children];
+    pub const ALL: [Access; 4] = [
+        Access::Dwellings,
+        Access::Housing,
+        Access::Adults,
+        Access::Children,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
-            Access::Adults => "Free access of adults (family houses, shops)",
-            Access::Housing => "Blocks of flats and lodgings (4.4.6)",
+            Access::Dwellings => "Family houses and blocks of flats (STN 73 4301, 5.4.9)",
+            Access::Housing => "Lodgings (4.4.6)",
+            Access::Adults => "Free access of adults (shops, offices)",
             Access::Children => "Places for children (4.4.5)",
         }
     }
@@ -61,7 +70,7 @@ impl Access {
     /// Its row of tab. 1 and of the gaps.
     fn depth_key(self) -> &'static str {
         match self {
-            Access::Adults | Access::Housing => "3",
+            Access::Adults | Access::Housing | Access::Dwellings => "3",
             Access::Children => "4",
         }
     }
@@ -69,7 +78,7 @@ impl Access {
     fn gaps_key(self) -> &'static str {
         match self {
             Access::Adults => "adults",
-            Access::Housing => "housing",
+            Access::Housing | Access::Dwellings => "housing",
             Access::Children => "children",
         }
     }
@@ -86,6 +95,8 @@ pub struct Rules {
     pub horizontal: f64,
     pub bottom: f64,
     pub low_zone: f64,
+    /// No level bars in the infill at any height.
+    pub no_level_bars: bool,
     /// The widest plan gap between the floor's edge and a railing fixed
     /// in front of it; none when the table has no such column.
     pub offset: Option<f64>,
@@ -123,6 +134,7 @@ impl Rules {
             horizontal: mm(g, k, "horizontal")?,
             bottom: mm(g, k, "bottom")?,
             low_zone: mm(g, k, "low_zone").unwrap_or(0.0),
+            no_level_bars: access == Access::Dwellings,
             offset: mm(g, k, "offset"),
             handrail: find(HANDRAIL).and_then(|t| {
                 let k = match access {
@@ -176,6 +188,8 @@ pub enum Fault {
     Bottom { have: f64, max: f64 },
     /// Level bars where up to `zone` only solid or upright infill may be.
     LowZone { zone: f64 },
+    /// Level bars where none may be.
+    LevelBars,
     /// Fixed from the side further out from the floor's edge than allowed.
     Offset { have: f64, max: f64 },
     /// A handrail closer to the wall than allowed.
@@ -346,7 +360,10 @@ fn judge_railing(model: &Model, id: ElementId, r: &Railing, rules: &Rules) -> Fi
         r.infill.map(|f| f.kind),
         None | Some(InfillKind::Horizontal)
     );
-    if rules.low_zone > 0.0 && level_bars {
+    let horizontal = r.infill.is_some_and(|f| f.kind == InfillKind::Horizontal);
+    if rules.no_level_bars && horizontal {
+        faults.push(Fault::LevelBars);
+    } else if rules.low_zone > 0.0 && level_bars {
         faults.push(Fault::LowZone {
             zone: rules.low_zone,
         });
@@ -562,6 +579,28 @@ mod tests {
         // in a block of flats level bars may not be low
         let flats = Rules::read(&tables(), Access::Housing).unwrap();
         assert!(check(&m, &flats)[0].faults.is_empty());
+        // level bars close enough for a shop have no place in a house
+        let before = m.get(rid).unwrap().clone();
+        let mut after = before.clone();
+        if let ElementKind::Railing(r) = &mut after.kind {
+            r.infill = Some(Infill {
+                kind: InfillKind::Horizontal,
+                gap: 0.1,
+                ..Infill::default()
+            });
+        }
+        Transaction::new("h")
+            .replace(before, after)
+            .apply(&mut m)
+            .unwrap();
+        let faults = |a| {
+            check(&m, &Rules::read(&tables(), a).unwrap())[0]
+                .faults
+                .clone()
+        };
+        assert!(faults(Access::Adults).is_empty());
+        assert_eq!(faults(Access::Dwellings), vec![Fault::LevelBars]);
+        assert_eq!(faults(Access::Housing), vec![Fault::LowZone { zone: 0.55 }]);
     }
 
     #[test]

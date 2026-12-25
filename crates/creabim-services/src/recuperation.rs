@@ -563,7 +563,7 @@ pub struct Opts {
     /// The room unit's model and how high it sits, m.
     pub room_unit: usize,
     pub room_unit_at: f64,
-    /// The persons living in the house (STN 73 4301 čl. 4.2.2.2: at
+    /// The persons living in the house (STN 73 4301 čl. 5.3.6: at
     /// least 15 m³/h of fresh air a person present).
     pub persons: u32,
     /// A central unit for the rooms not marked for room units; off: room
@@ -756,7 +756,7 @@ pub struct Design {
     pub rooms: Vec<RoomAir>,
     pub need_supply: f64,
     pub need_extract: f64,
-    /// The dwelling's least fresh air by STN 73 4301 čl. 4.2.2.2, m³/h:
+    /// The dwelling's least fresh air by STN 73 4301 čl. 5.3.6, m³/h:
     /// the larger of 0.5 air changes an hour of the ventilated rooms'
     /// volume and 15 m³/h a person.
     pub need_norm: f64,
@@ -1726,7 +1726,7 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
             .sum()
     };
     let mut q = base(Role::Supply).max(base(Role::Extract));
-    // STN 73 4301 čl. 4.2.2.2 (budovy na bývanie, rodinné domy too):
+    // STN 73 4301 čl. 5.3.6 (budovy na bývanie, rodinné domy too):
     // the dwelling ventilated at an average 0.5 air changes an hour, and
     // at the same time at least 15 m³/h of fresh air a person present
     if residential {
@@ -1741,7 +1741,7 @@ pub fn design(model: &Model, ho: &heatloss::Opts, o: &Opts) -> Design {
         if q > 0.0 && q + 1e-9 < d.need_norm {
             let raised = ceil_to(d.need_norm - 1e-9, 5.0);
             d.warnings.push(format!(
-                "Prietok zvýšený z {q:.0} na {raised:.0} m³/h: STN 73 4301 čl. 4.2.2.2 požaduje 0,5 1/h z objemu {:.0} m³ ({:.0} m³/h) a najmenej 15 m³/h na osobu ({} os. = {} m³/h).",
+                "Prietok zvýšený z {q:.0} na {raised:.0} m³/h: STN 73 4301 čl. 5.3.6 požaduje 0,5 1/h z objemu {:.0} m³ ({:.0} m³/h) a najmenej 15 m³/h na osobu ({} os. = {} m³/h).",
                 d.volume,
                 0.5 * d.volume,
                 o.persons,
@@ -4312,7 +4312,7 @@ mod tests {
 
     #[test]
     fn fresh_air_is_at_least_stn_73_4301s() {
-        // čl. 4.2.2.2: 0.5 air changes an hour, and 15 m³/h a person
+        // čl. 5.3.6: 0.5 air changes an hour, and 15 m³/h a person
         let model = creabim_core::starter::starter_house();
         let d = design(&model, &heatloss::Opts::default(), &Opts::default());
         assert!(d.volume > 0.0);
@@ -4331,7 +4331,7 @@ mod tests {
             .map(|r| r.design)
             .sum();
         assert!((s - d.flow).abs() < 1e-6);
-        assert!(d.warnings.iter().any(|w| w.contains("4.2.2.2")));
+        assert!(d.warnings.iter().any(|w| w.contains("5.3.6")));
     }
 
     #[test]

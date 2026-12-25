@@ -851,6 +851,8 @@ impl CreaBimApp {
                     || self.route_check_action(head, arg)
                     || self.rail_check_action(head, arg)
                     || self.chimney_check_action(head, arg)
+                    || self.sunlight_action(head, arg)
+                    || self.room_size_action(head, arg)
                     || self.fire_check_action(head, arg)
                     || self.norm_tables_action(head, arg)
                     || self.library_action(head, arg)

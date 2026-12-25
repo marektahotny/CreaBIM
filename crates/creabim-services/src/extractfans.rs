@@ -5,8 +5,8 @@
 //! its ducts, bends, valve and outlet take, the point the fan really
 //! runs at, and the undercut of the door the air comes in by.
 //!
-//! STN 73 4301:2005 čl. 4.2.2.8 recommends forced extraction for rooms
-//! with a WC and bathrooms; it gives no flow, so the room's own need is
+//! STN 73 4301:2021 čl. 5.3.13 wants forced extraction for rooms with a
+//! WC and bathrooms that have no direct airing; it gives no flow, so the room's own need is
 //! taken (its type's, [`creabim_core::roomtype`], or the flow typed on
 //! the valve).
 
