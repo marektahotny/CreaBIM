@@ -367,8 +367,12 @@ fn product_of(key: Option<&str>, base: FixtureSpec) -> Option<FixtureSpec> {
 /// A placed fixture's description, as the plan has it.
 pub fn placed_spec(model: &Model, e: &Element, family: &str) -> FixtureSpec {
     let plan = drawn(model, e);
-    let base = spec_of(family, Some(&plan));
+    let mut base = spec_of(family, Some(&plan));
     let key = creabim_core::objects::type_of(model, e).and_then(|t| t.catalogue.as_deref());
+    // a bath or shower: the size it really is
+    if let Some(v) = key.and_then(creabim_core::catalogue::Sanitary::of_key) {
+        base.size = format!("{}×{} mm", v.width, v.depth);
+    }
     if let Some(spec) = product_of(key, base.clone()) {
         return spec;
     }

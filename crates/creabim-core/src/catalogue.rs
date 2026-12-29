@@ -517,11 +517,14 @@ fn bathtub_sized(w: u32, d: u32) -> CatalogueObject {
     );
     tap(&mut b, v2(w / 2.0 - 0.06, -d / 2.0 + 0.005), h, 0.12);
     let (wm, dm) = ((w * 1000.0).round(), (d * 1000.0).round());
-    let key = if (wm, dm) == (1700.0, 750.0) {
-        "bathtub".to_string()
-    } else {
-        format!("bathtub-{wm:.0}x{dm:.0}")
-    };
+    let key = Sanitary {
+        shower: false,
+        width: wm as u32,
+        depth: dm as u32,
+        shape: ShowerShape::Square,
+        mirrored: false,
+    }
+    .key();
     b.finish(
         &key,
         &format!("Bath {wm:.0} × {dm:.0}"),
@@ -533,69 +536,336 @@ fn bathtub_sized(w: u32, d: u32) -> CatalogueObject {
 }
 
 fn shower() -> CatalogueObject {
+    shower_sized(900, 900, ShowerShape::Square)
+}
+
+/// The shape of a shower at its open front corner, as they are sold
+/// (George 2026-12-29).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShowerShape {
+    #[default]
+    Square,
+    /// Five-sided: the corner cut at 45°, the door across it.
+    Chamfered,
+    /// A quarter round corner with a curved door.
+    Rounded,
+}
+
+impl ShowerShape {
+    pub const ALL: [ShowerShape; 3] = [Self::Square, Self::Chamfered, Self::Rounded];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Square => "Rectangular",
+            Self::Chamfered => "Chamfered corner",
+            Self::Rounded => "Rounded corner",
+        }
+    }
+
+    /// What its key and name add.
+    fn suffix(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Square => ("", ""),
+            Self::Chamfered => ("-chamfer", ", chamfered"),
+            Self::Rounded => ("-round", ", rounded"),
+        }
+    }
+
+    /// The narrowest and shallowest it is made, mm.
+    pub fn min_size(self) -> u32 {
+        match self {
+            Self::Square => SHOWER_MIN,
+            _ => 700,
+        }
+    }
+
+    /// The tray's outline `w` × `d` m, anticlockwise from the back left,
+    /// and where in it the corner starts and ends.
+    fn outline(self, w: f64, d: f64) -> (Vec<DVec2>, usize, usize) {
+        let hw = w / 2.0;
+        let mut p = vec![v2(-hw, 0.0), v2(-hw, -d)];
+        match self {
+            Self::Square => p.push(v2(hw, -d)),
+            Self::Chamfered => {
+                p.push(v2(hw - CHAMFER, -d));
+                p.push(v2(hw, -d + CHAMFER));
+            }
+            Self::Rounded => {
+                let c = v2(hw - CORNER_R, -d + CORNER_R);
+                let n = 12;
+                for i in 0..=n {
+                    let a = -FRAC_PI_2 + FRAC_PI_2 * i as f64 / n as f64;
+                    p.push(c + DVec2::from_angle(a) * CORNER_R);
+                }
+            }
+        }
+        let end = p.len() - 1;
+        p.push(v2(hw, 0.0));
+        (p, 2, end)
+    }
+}
+
+/// The five-sided shower's cut off each side of the corner, m: a 900 one
+/// has 400 mm straight sides and a 707 mm front (Mira Flight Safe
+/// pentagon 900 × 900).
+pub const CHAMFER: f64 = 0.5;
+/// The quarter round shower's radius, m: R550 (RAVAK, the usual one).
+pub const CORNER_R: f64 = 0.55;
+
+/// A convex outline drawn `t` m inwards, point for point.
+fn inset(p: &[DVec2], t: f64) -> Vec<DVec2> {
+    let n = p.len();
+    (0..n)
+        .map(|i| {
+            let a = (p[i] - p[(i + n - 1) % n]).normalize();
+            let b = (p[(i + 1) % n] - p[i]).normalize();
+            let (na, nb) = (a.perp(), b.perp());
+            p[i] + (na + nb) * (t / (1.0 + na.dot(nb)))
+        })
+        .collect()
+}
+
+/// A pane of glass standing along `line`, 8 mm thick inwards, curved or
+/// straight: faced segment by segment (a curved one is not convex, so its
+/// top cannot be one face).
+fn pane(b: &mut Build, name: &str, line: &[DVec2]) {
+    let n = line.len();
+    let mut mesh = EditMesh {
+        vertices: vec![],
+        faces: vec![],
+    };
+    // at each point: outer and inner, at the bottom and at the top
+    for i in 0..n {
+        let dir = (line[(i + 1).min(n - 1)] - line[i.saturating_sub(1)]).normalize();
+        let (o, k) = (line[i], line[i] + dir.perp() * 0.008);
+        for z in [0.05, 2.0] {
+            mesh.vertices.push(v3(o.x, o.y, z));
+            mesh.vertices.push(v3(k.x, k.y, z));
+        }
+    }
+    for i in 0..n as u32 - 1 {
+        let (p, q) = (4 * i, 4 * i + 4);
+        mesh.faces.push(vec![p, q, q + 2, p + 2]);
+        mesh.faces.push(vec![q + 1, p + 1, p + 3, q + 3]);
+        mesh.faces.push(vec![p + 2, q + 2, q + 3, p + 3]);
+        mesh.faces.push(vec![p, p + 1, q + 1, q]);
+    }
+    let last = 4 * (n as u32 - 1);
+    mesh.faces.push(vec![0, 2, 3, 1]);
+    mesh.faces.push(vec![last, last + 1, last + 3, last + 2]);
+    // its own footprint in plan, not the hull of a curved one
+    let mut plan = line.to_vec();
+    plan.extend((0..n).rev().map(|i| {
+        let v = mesh.vertices[4 * i + 1];
+        v.truncate()
+    }));
+    b.outline(plan);
+    b.add(name, glass(), mesh, false);
+}
+
+/// A shower tray `w` × `d` mm with its screen: a fixed panel on the front
+/// and along the right side, the open corner between them (a door across
+/// it where the corner is cut or round), the head and mixer on the back
+/// wall near the closed corner.
+fn shower_sized(w: u32, d: u32, shape: ShowerShape) -> CatalogueObject {
     let mut b = Build::new();
-    let (s, k) = (0.9, 6);
-    let c = v2(0.0, -s / 2.0);
+    let (wm, dm) = (w, d);
+    let (w, d) = (w as f64 / 1000.0, d as f64 / 1000.0);
+    let (hw, c) = (w / 2.0, v2(0.0, -d / 2.0));
+    let (edge, from, to) = shape.outline(w, d);
     b.add(
         "Tray",
         acrylic(),
         stack(&[
-            (rrect(c, s, s, 0.01, k), 0.0),
-            (rrect(c, s, s, 0.01, k), 0.05),
-            (rrect(c, s - 0.06, s - 0.06, 0.03, k), 0.05),
-            (rrect(c, s - 0.12, s - 0.12, 0.03, k), 0.025),
+            (edge.clone(), 0.0),
+            (edge.clone(), 0.05),
+            (inset(&edge, 0.03), 0.05),
+            (inset(&edge, 0.06), 0.025),
         ]),
         true,
     );
-    b.outline(rrect(c, s - 0.06, s - 0.06, 0.03, k));
-    b.line(v2(-0.42, -0.03), v2(0.42, -0.87));
-    b.line(v2(0.42, -0.03), v2(-0.42, -0.87));
+    b.outline(inset(&edge, 0.03));
+    let corner = match shape {
+        ShowerShape::Square => v2(hw - 0.03, -d + 0.03),
+        _ => {
+            let k = inset(&edge, 0.03);
+            (k[(from + to) / 2] + k[(from + to).div_ceil(2)]) / 2.0
+        }
+    };
+    b.line(v2(-hw + 0.03, -0.03), corner);
+    b.line(v2(hw - 0.03, -0.03), v2(-hw + 0.03, -d + 0.03));
     b.add("Drain", chrome(), cylinder(c, 0.05, 0.025, 0.03), false);
-    // a fixed panel across half the front and one along the right side
-    b.add(
-        "Front panel",
-        glass(),
-        cuboid(v3(-0.445, -0.9, 0.05), v3(0.0, -0.892, 2.0)),
-        true,
-    );
-    b.add(
-        "Side panel",
-        glass(),
-        cuboid(v3(0.442, -0.9, 0.05), v3(0.45, -0.005, 2.0)),
-        true,
-    );
+    if shape == ShowerShape::Square {
+        pane(&mut b, "Front panel", &[v2(-hw + 0.005, -d), v2(0.0, -d)]);
+        pane(&mut b, "Side panel", &[v2(hw, -d), v2(hw, -0.005)]);
+    } else {
+        pane(&mut b, "Front panel", &[v2(-hw + 0.005, -d), edge[from]]);
+        pane(&mut b, "Door", &edge[from..=to]);
+        pane(&mut b, "Side panel", &[edge[to], v2(hw, -0.005)]);
+    }
+    let x = -hw + 0.15;
     b.add(
         "Riser",
         chrome(),
-        cylinder(v2(-0.3, -0.03), 0.012, 1.0, 2.0),
+        cylinder(v2(x, -0.03), 0.012, 1.0, 2.0),
         false,
     );
     b.add(
         "Arm",
         chrome(),
-        cuboid(v3(-0.31, -0.25, 1.98), v3(-0.29, -0.03, 2.0)),
+        cuboid(v3(x - 0.01, -0.25, 1.98), v3(x + 0.01, -0.03, 2.0)),
         false,
     );
     b.add(
         "Head",
         chrome(),
-        cylinder(v2(-0.3, -0.25), 0.1, 1.965, 1.98),
+        cylinder(v2(x, -0.25), 0.1, 1.965, 1.98),
         false,
     );
     b.add(
         "Mixer",
         chrome(),
-        soft_box(v3(-0.36, -0.06, 1.0), v3(-0.24, -0.01, 1.06), 0.02, 0.004),
+        soft_box(
+            v3(x - 0.06, -0.06, 1.0),
+            v3(x + 0.06, -0.01, 1.06),
+            0.02,
+            0.004,
+        ),
         false,
     );
+    let key = Sanitary {
+        shower: true,
+        width: wm,
+        depth: dm,
+        shape,
+        mirrored: false,
+    }
+    .key();
     b.finish(
-        "shower",
-        "Shower 900 × 900",
+        &key,
+        &format!("Shower {wm} × {dm}{}", shape.suffix().1),
         "Low tray with a glass screen, a fixed head and a mixer",
         ObjectCategory::Bathroom,
         ("IfcSanitaryTerminal", "SHOWER"),
         Mount::Wall,
     )
+}
+
+/// The widths and depths a shower is made in, mm: any of them each way,
+/// in steps of 100 (George 2026-12-29).
+pub const SHOWER_MIN: u32 = 600;
+pub const SHOWER_MAX: u32 = 2000;
+pub const SHOWER_STEP: u32 = 100;
+
+/// A bath or shower of the catalogue as its key says it: its size, mm,
+/// and whether it is the mirror image, its connections on the other side
+/// (George 2026-12-29).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sanitary {
+    pub shower: bool,
+    pub width: u32,
+    pub depth: u32,
+    /// A shower's open corner; a bath's is always square.
+    pub shape: ShowerShape,
+    pub mirrored: bool,
+}
+
+impl Sanitary {
+    /// The usual size of its kind, the one its plain key names.
+    fn usual(shower: bool) -> (u32, u32) {
+        if shower {
+            (900, 900)
+        } else {
+            (1700, 750)
+        }
+    }
+
+    /// Its key after `starter/`.
+    fn key(&self) -> String {
+        let mut key = String::from(if self.shower { "shower" } else { "bathtub" });
+        if (self.width, self.depth) != Self::usual(self.shower) {
+            key += &format!("-{}x{}", self.width, self.depth);
+        }
+        key += self.shape.suffix().0;
+        if self.mirrored {
+            key += "-mirrored";
+        }
+        key
+    }
+
+    /// The bath or shower of a catalogue key, with or without its
+    /// `starter/`; none for anything else.
+    pub fn of_key(key: &str) -> Option<Sanitary> {
+        let key = key.strip_prefix("starter/").unwrap_or(key);
+        let (key, mirrored) = match key.strip_suffix("-mirrored") {
+            Some(k) => (k, true),
+            None => (key, false),
+        };
+        let (key, shape) = if let Some(k) = key.strip_suffix("-chamfer") {
+            (k, ShowerShape::Chamfered)
+        } else if let Some(k) = key.strip_suffix("-round") {
+            (k, ShowerShape::Rounded)
+        } else {
+            (key, ShowerShape::Square)
+        };
+        let (shower, rest) = match key.strip_prefix("shower") {
+            Some(rest) => (true, rest),
+            None => (false, key.strip_prefix("bathtub")?),
+        };
+        let (width, depth) = if rest.is_empty() {
+            Self::usual(shower)
+        } else {
+            let (w, d) = rest.strip_prefix('-')?.split_once('x')?;
+            (w.parse().ok()?, d.parse().ok()?)
+        };
+        Some(Sanitary {
+            shower,
+            width,
+            depth,
+            shape,
+            mirrored,
+        })
+    }
+
+    /// The catalogue object of it.
+    pub fn object(&self) -> CatalogueObject {
+        let mut c = if self.shower {
+            shower_sized(self.width, self.depth, self.shape)
+        } else {
+            bathtub_sized(self.width, self.depth)
+        };
+        if self.mirrored {
+            mirror_x(&mut c.object);
+            c.key += "-mirrored";
+            c.object.catalogue = Some(c.key.clone());
+            c.name += ", mirrored";
+        }
+        c
+    }
+}
+
+/// Turn a shape over left to right: its parts and plan symbol, each face
+/// still looking out.
+fn mirror_x(t: &mut ObjectType) {
+    for p in &mut t.parts {
+        for v in &mut p.mesh.vertices {
+            v.x = -v.x;
+        }
+        for f in &mut p.mesh.faces {
+            f.reverse();
+        }
+    }
+    let flip = |p: &mut DVec2| p.x = -p.x;
+    for s in &mut t.symbol {
+        match s {
+            SymbolItem::Loop(pts) => pts.iter_mut().for_each(flip),
+            SymbolItem::Line(a, b) => {
+                flip(a);
+                flip(b);
+            }
+            _ => {}
+        }
+    }
 }
 
 // ---- kitchen ----
@@ -1658,6 +1928,8 @@ fn make_starters() -> Vec<CatalogueObject> {
         bathtub(),
         bathtub_sized(1800, 800),
         shower(),
+        shower_sized(900, 900, ShowerShape::Chamfered),
+        shower_sized(900, 900, ShowerShape::Rounded),
         sink_unit(),
         base_cabinet(),
         cooker_unit(),

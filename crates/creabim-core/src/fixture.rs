@@ -615,6 +615,35 @@ pub fn local_connectors(family: &str, len: Option<f64>) -> Vec<LocalConn> {
     vec![c(SV, 0.0, 0.02, 0.6, 15.0)]
 }
 
+/// A bath's or shower's connectors at its own size and hand: a shower's
+/// waste in the middle of its depth; a mirrored one's on the other side,
+/// the hot water still left of the cold as one faces it.
+fn fit_connectors(c: &mut [LocalConn], v: crate::catalogue::Sanitary) {
+    if v.shower {
+        for k in c.iter_mut().filter(|k| k.kind == ConnKind::K) {
+            k.at.y = v.depth as f64 / 2000.0;
+        }
+    } else {
+        // the bath's are set from the 1700 one's end
+        let more = (v.width as f64 - 1700.0) / 2000.0;
+        for k in c.iter_mut() {
+            k.at.x -= more;
+        }
+    }
+    if !v.mirrored {
+        return;
+    }
+    for k in c.iter_mut() {
+        k.at.x = -k.at.x;
+    }
+    let at = |c: &[LocalConn], kind| c.iter().position(|k| k.kind == kind);
+    if let (Some(hot), Some(cold)) = (at(c, ConnKind::TV), at(c, ConnKind::SV)) {
+        let x = c[hot].at.x;
+        c[hot].at.x = c[cold].at.x;
+        c[cold].at.x = x;
+    }
+}
+
 /// From PilonDesigner's local axes to an object's own.
 pub fn to_object_axes(p: DVec3) -> DVec3 {
     DVec3::new(-p.x, -p.y, p.z)
@@ -631,6 +660,7 @@ pub fn family_of_type(t: &ObjectType) -> Option<&'static str> {
         "bathtub" | "bath" => Some("Vaňa"),
         k if k.starts_with("bathtub-") => Some("Vaňa"),
         "shower" => Some("Sprcha"),
+        k if k.starts_with("shower-") => Some("Sprcha"),
         "sink-unit" | "sink-unit-1000" | "sink" => Some("Kuchynský drez"),
         "floor-drain" => Some("Podlahová vpusť"),
         "outside-tap" => Some("Výtokový ventil"),
@@ -844,7 +874,15 @@ pub fn connectors(model: &Model, e: &Element) -> Vec<Connector> {
     let floor = model.level(o.level).map_or(0.0, |l| l.elevation);
     let base = crate::objects::base_z_of(model, o, t) - floor;
     let top = base + t.bounds().1.z;
-    local_connectors(family, len)
+    let mut local = local_connectors(family, len);
+    if let Some(v) = t
+        .catalogue
+        .as_deref()
+        .and_then(crate::catalogue::Sanitary::of_key)
+    {
+        fit_connectors(&mut local, v);
+    }
+    local
         .into_iter()
         .map(|c| {
             let p = to_object_axes(c.at);
@@ -877,6 +915,101 @@ mod tests {
         assert_eq!((s.width, s.depth, s.bottom), (0.6, 0.46, 0.7));
         assert_eq!(slug("Kúpeľňový rebrík"), "kupelnovy-rebrik");
         assert_eq!(slug("Fan-coil kazetový (strop)"), "fan-coil-kazetovy-strop");
+    }
+
+    /// George: a bath mirrored has its water on the other side, at every
+    /// size; a shower takes any width and depth by 100 mm and three
+    /// shapes.
+    #[test]
+    fn baths_mirror_and_showers_take_any_size_and_shape() {
+        use crate::catalogue::{Sanitary, ShowerShape, BATH_SIZES};
+        let mut doc = crate::Document::from_model(crate::sample::sample_house());
+        let l = doc.model().levels().next().unwrap().0.id;
+        let at = |doc: &crate::Document, id, kind| {
+            let m = doc.model();
+            connectors(m, m.get(id).unwrap())
+                .into_iter()
+                .find(|c| c.kind == kind)
+                .unwrap()
+                .at
+        };
+        for (w, d) in BATH_SIZES {
+            let plain = Sanitary {
+                shower: false,
+                width: w,
+                depth: d,
+                shape: ShowerShape::Square,
+                mirrored: false,
+            };
+            let (tx, id) = crate::objects::place(doc.model(), &plain.object(), l, DVec2::ZERO, 0.0);
+            doc.commit(tx).unwrap();
+            let before = [ConnKind::SV, ConnKind::TV, ConnKind::K].map(|k| at(&doc, id, k));
+            let tx = crate::objects::set_sanitary(
+                doc.model(),
+                id,
+                Sanitary {
+                    mirrored: true,
+                    ..plain
+                },
+            )
+            .unwrap();
+            doc.commit(tx).unwrap();
+            let after = [ConnKind::SV, ConnKind::TV, ConnKind::K].map(|k| at(&doc, id, k));
+            // water at the other end, hot still left of cold as one faces it
+            assert!(before[0].x > 0.0 && after[0].x < 0.0, "{w}: {after:?}");
+            assert!((after[0].x + before[1].x).abs() < 1e-9);
+            assert!(after[1].x < after[0].x && before[1].x < before[0].x);
+            assert!((after[2].x + before[2].x).abs() < 1e-9);
+            // at its end of the bath, whatever its length
+            assert!((w as f64 / 2000.0 - before[0].x - 0.16).abs() < 1e-9);
+        }
+        let start = crate::catalogue::starter("starter/shower").unwrap();
+        let (tx, id) = crate::objects::place(doc.model(), &start, l, DVec2::ZERO, 0.0);
+        doc.commit(tx).unwrap();
+        // wider: the closed left end stays where it was
+        let wider = Sanitary {
+            width: 1200,
+            ..crate::objects::sanitary_of(doc.model(), doc.model().get(id).unwrap()).unwrap()
+        };
+        let tx = crate::objects::set_sanitary(doc.model(), id, wider).unwrap();
+        doc.commit(tx).unwrap();
+        let ElementKind::Object(o) = &doc.model().get(id).unwrap().kind else {
+            unreachable!()
+        };
+        assert!((o.position.x - 0.15).abs() < 1e-9, "{}", o.position);
+        for shape in ShowerShape::ALL {
+            for mirrored in [false, true] {
+                let to = Sanitary {
+                    shower: true,
+                    width: 1200,
+                    depth: 800,
+                    shape,
+                    mirrored,
+                };
+                if let Some(tx) = crate::objects::set_sanitary(doc.model(), id, to) {
+                    doc.commit(tx).unwrap();
+                }
+                let m = doc.model();
+                let e = m.get(id).unwrap();
+                assert_eq!(crate::objects::sanitary_of(m, e), Some(to));
+                assert_eq!(family_of(m, e), Some("Sprcha"));
+                let t = crate::objects::type_of(m, e).unwrap();
+                let (lo, hi) = t.bounds();
+                assert!((hi.x - lo.x - 1.2).abs() < 0.02, "{lo} {hi}");
+                assert!((hi.y - lo.y - 0.8).abs() < 0.02, "{lo} {hi}");
+                for p in &t.parts {
+                    let mut v = 0.0;
+                    for f in 0..p.mesh.faces.len() {
+                        for [a, b, c] in p.mesh.face_triangles(f) {
+                            let [a, b, c] = [a, b, c].map(|i| p.mesh.vertices[i as usize]);
+                            v += a.dot(b.cross(c)) / 6.0;
+                        }
+                    }
+                    assert!(v > 0.0, "{shape:?} {mirrored} {}: {v}", p.name);
+                }
+                assert!((at(&doc, id, ConnKind::K).y + 0.4).abs() < 1e-9);
+            }
+        }
     }
 
     #[test]

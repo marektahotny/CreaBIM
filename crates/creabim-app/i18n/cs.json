@@ -14609,5 +14609,20 @@
   "Cleans and disinfects bedpans: 650 × 450 × 2210, 4.6 kW at 400 V, water DN 15, drain DN 100": "Myje a dezinfikuje podložní mísy: 650 × 450 × 2210, 4,6 kW při 400 V, voda DN 15, odpad DN 100",
   "Cleans and disinfects bedpans: 900 × 600 × 900, 4.6 kW at 400 V, water DN 15, drain DN 100": "Myje a dezinfikuje podložní mísy: 900 × 600 × 900, 4,6 kW při 400 V, voda DN 15, odpad DN 100",
   "Stretcher of an emergency department, lying surface 660 × 1910: 768 mm wide with the rails down, 527 to 864 mm high, safe working load 318 kg": "Lehátko urgentního příjmu, ložná plocha 660 × 1910: se sklopenými postranicemi šířka 768 mm, výška 527 až 864 mm, bezpečné zatížení 318 kg",
-  "Stretcher of an emergency department, lying surface 760 × 1910: 775 mm wide with the rails down, 527 to 864 mm high, safe working load 318 kg": "Lehátko urgentního příjmu, ložná plocha 760 × 1910: se sklopenými postranicemi šířka 775 mm, výška 527 až 864 mm, bezpečné zatížení 318 kg"
+  "Stretcher of an emergency department, lying surface 760 × 1910: 775 mm wide with the rails down, 527 to 864 mm high, safe working load 318 kg": "Lehátko urgentního příjmu, ložná plocha 760 × 1910: se sklopenými postranicemi šířka 775 mm, výška 527 až 864 mm, bezpečné zatížení 318 kg",
+  "Chamfered corner": "Se zkosenou hranou",
+  "Rounded corner": "Se zaoblenou hranou",
+  "Mirrored": "Zrcadlově",
+  "The mirror image: its water and waste connections on the other side": "Zrcadlový obraz: přívody vody a odpad na opačné straně",
+  "Mirror object": "Zrcadlit objekt",
+  "Object shape": "Tvar objektu",
+  "Object size": "Velikost objektu",
+  "Bath {} × {}": "Vana {} × {}",
+  "Bath {} × {}, mirrored": "Vana {} × {}, zrcadlově",
+  "Shower {} × {}": "Sprcha {} × {}",
+  "Shower {} × {}, chamfered": "Sprcha {} × {}, zkosená",
+  "Shower {} × {}, rounded": "Sprcha {} × {}, zaoblená",
+  "Shower {} × {}, mirrored": "Sprcha {} × {}, zrcadlově",
+  "Shower {} × {}, chamfered, mirrored": "Sprcha {} × {}, zkosená, zrcadlově",
+  "Shower {} × {}, rounded, mirrored": "Sprcha {} × {}, zaoblená, zrcadlově"
 }
