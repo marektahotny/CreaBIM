@@ -1015,6 +1015,9 @@ pub(crate) fn object_class(class: &str, predefined: &str, key: &str) -> Option<&
         ("IfcDuctFitting", "JUNCTION") => "XZA001",
         ("IfcFlowMeter", "GASMETER") => "BFA006",
         ("IfcFlowMeter", "WATERMETER") => "BFA002",
+        // a scanner, a ventilator, a steriliser: the standard has no
+        // class for them (XZA003 is a device of medical gases)
+        ("IfcMedicalDevice", _) if key.contains("hosp-") => return None,
         ("IfcMedicalDevice", _) => "XZA003",
         _ => return by_ifc(class, predefined),
     })
@@ -2922,7 +2925,7 @@ mod tests {
     }
 
     /// Every catalogue item has a class of the standard, except those it
-    /// has none for: a washing machine, and the cars and people that only
+    /// has none for: a washing machine, hospital devices, and the cars and people that only
     /// give scale.
     #[test]
     fn every_catalogue_item_is_classified() {
@@ -2935,7 +2938,8 @@ mod tests {
                 || k.contains("person")
                 || k.contains("child")
                 || k.contains("pracka")
-                || t.ifc.predefined == "WASHINGMACHINE";
+                || t.ifc.predefined == "WASHINGMACHINE"
+                || (k.contains("hosp-") && t.ifc.class == "IfcMedicalDevice");
             match code {
                 Some(code) => assert!(
                     class(code).is_some(),
