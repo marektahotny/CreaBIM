@@ -227,30 +227,25 @@ impl CreaBimApp {
         let secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let Some(to) = crate::files::file_dialog()
-            .set_title(crate::i18n::tr("Save the problem report"))
-            .add_filter("Zip", &["zip"])
-            .set_file_name(format!("CreaBIM-report-{secs}.zip"))
-            .save_file()
-        else {
-            return;
-        };
-        let bytes = zip(&self.report_files(with_project));
-        self.status = match std::fs::write(&to, bytes) {
-            Ok(()) => {
-                let _ = crate::files::open_folder(&to);
-                format!(
-                    "Report saved: {}. Attach it to a GitHub issue or an email{}.",
-                    to.display(),
-                    if with_project {
-                        "; it holds your project"
-                    } else {
-                        ""
-                    }
-                )
-            }
-            Err(e) => format!("Couldn't save the report: {e}"),
-        };
+        let file = format!("CreaBIM-report-{secs}.zip");
+        self.save_to("Save the problem report", file, move |this, to| {
+            let bytes = zip(&this.report_files(with_project));
+            this.status = match std::fs::write(&to, bytes) {
+                Ok(()) => {
+                    let _ = crate::files::open_folder(std::path::Path::new(&to));
+                    format!(
+                        "Report saved: {}. Attach it to a GitHub issue or an email{}.",
+                        to,
+                        if with_project {
+                            "; it holds your project"
+                        } else {
+                            ""
+                        }
+                    )
+                }
+                Err(e) => format!("Couldn't save the report: {e}"),
+            };
+        });
     }
 
     /// The report's files: a summary, the activity log, the settings and,

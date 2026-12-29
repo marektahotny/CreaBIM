@@ -772,21 +772,19 @@ impl CreaBimApp {
                 let Some((_, n, t)) = self.master() else {
                     return true;
                 };
-                let Some(p) = crate::files::file_dialog()
-                    .set_title(crate::i18n::tr("Write the master out as SVG"))
-                    .add_filter("SVG drawing", &["svg"])
-                    .set_file_name(format!("{n}.svg"))
-                    .save_file()
-                else {
-                    return true;
-                };
-                self.status = match std::fs::write(&p, creabim_exchange::titleblock::to_svg(&t)) {
-                    Ok(()) => format!(
-                        "{n} written to {}. Change it anywhere, then bring it back in.",
-                        p.display()
-                    ),
-                    Err(e) => format!("Couldn't write {}: {e}", p.display()),
-                };
+                let svg = creabim_exchange::titleblock::to_svg(&t);
+                let file = format!("{n}.svg");
+                let n = n.to_string();
+                self.save_to("Write the master out as SVG", file, move |this, p| {
+                    this.status = match std::fs::write(&p, svg) {
+                        Ok(()) => {
+                            format!(
+                                "{n} written to {p}. Change it anywhere, then bring it back in."
+                            )
+                        }
+                        Err(e) => format!("Couldn't write {p}: {e}"),
+                    };
+                });
             }
             "master.picture" => self.add_master_picture(),
             "master.tool" => {

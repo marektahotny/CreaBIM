@@ -141,11 +141,10 @@ impl CreaBimApp {
             .unwrap_or_default();
         let bytes = creabim_geom::roofreport::pdf(&rc, &s, &tables, &project);
         let default = super::with_extension(&self.path, "posudenie-krovu.pdf");
-        let Some(out) = self.export_to(default) else {
-            return;
-        };
-        let r = std::fs::write(&out, bytes);
-        self.report(r, format!("{} {out}", t("Saved")));
+        self.export_to(default, move |this, out| {
+            let r = std::fs::write(&out, bytes);
+            this.report(r, format!("{} {out}", t("Saved")));
+        });
     }
 
     /// The window, while it is open.

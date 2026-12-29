@@ -40,11 +40,10 @@ impl CreaBimApp {
             .unwrap_or_default();
         let bytes = creabim_geom::masonryfirereport::pdf(self.doc.model(), &project);
         let default = super::with_extension(&self.path, "pozarna-odolnost-muriva.pdf");
-        let Some(out) = self.export_to(default) else {
-            return;
-        };
-        let res = std::fs::write(&out, bytes);
-        self.report(res, format!("{} {out}", t("Saved")));
+        self.export_to(default, move |this, out| {
+            let res = std::fs::write(&out, bytes);
+            this.report(res, format!("{} {out}", t("Saved")));
+        });
     }
 
     pub(super) fn fire_check_window(&mut self, ctx: &egui::Context) {

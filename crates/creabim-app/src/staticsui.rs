@@ -236,11 +236,10 @@ impl CreaBimApp {
             .unwrap_or_default();
         let bytes = creabim_geom::floorreport::pdf(&rows, &settings, &project);
         let default = super::with_extension(&self.path, "posudenie-tramoveho-stropu.pdf");
-        let Some(out) = self.export_to(default) else {
-            return;
-        };
-        let r = std::fs::write(&out, bytes);
-        self.report(r, format!("{} {out}", t("Saved")));
+        self.export_to(default, move |this, out| {
+            let r = std::fs::write(&out, bytes);
+            this.report(r, format!("{} {out}", t("Saved")));
+        });
     }
 
     /// A hanger on every timber beam's end that butts into another and

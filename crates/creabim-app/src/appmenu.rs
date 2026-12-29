@@ -35,16 +35,49 @@ pub(crate) struct Overwrite {
 }
 
 /// What a Replace goes on with.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum OverwriteThen {
     /// Save as… from the menu.
     SaveAs,
     /// Saving before closing (Save the changes).
     CloseSave,
+    /// Writing an export or another file.
+    Write(AfterSave),
+}
+
+type Write = Box<dyn FnOnce(&mut CreaBimApp, String)>;
+
+/// What is written once the path is settled; it runs once.
+#[derive(Clone)]
+pub(crate) struct AfterSave(std::rc::Rc<std::cell::RefCell<Option<Write>>>);
+
+impl AfterSave {
+    pub(crate) fn new(f: impl FnOnce(&mut CreaBimApp, String) + 'static) -> Self {
+        Self(std::rc::Rc::new(std::cell::RefCell::new(Some(Box::new(f)))))
+    }
+
+    pub(crate) fn run(&self, app: &mut CreaBimApp, path: String) {
+        let f = self.0.borrow_mut().take();
+        if let Some(f) = f {
+            f(app, path);
+        }
+    }
+}
+
+impl std::fmt::Debug for AfterSave {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AfterSave")
+    }
+}
+
+impl PartialEq for AfterSave {
+    fn eq(&self, other: &Self) -> bool {
+        std::rc::Rc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 /// Replace the file?: its heading, its line and the file's name.
-fn overwrite_texts(path: &str) -> (String, String, String) {
+fn overwrite_texts(path: &str, then: &OverwriteThen) -> (String, String, String) {
     let file = std::path::Path::new(path)
         .file_name()
         .and_then(|n| n.to_str())
@@ -52,7 +85,10 @@ fn overwrite_texts(path: &str) -> (String, String, String) {
         .to_string();
     (
         crate::i18n::tr("The file already exists. Replace it?"),
-        crate::i18n::tr("What is in it now is lost; the project is written there instead."),
+        crate::i18n::tr(match then {
+            OverwriteThen::Write(_) => "What is in it now is lost.",
+            _ => "What is in it now is lost; the project is written there instead.",
+        }),
         file,
     )
 }
@@ -319,6 +355,10 @@ impl CreaBimApp {
             }
             // back to Save the changes
             (OverwriteThen::CloseSave, false) => {}
+            (OverwriteThen::Write(then), true) => self.save_to_path(o.path, then),
+            (OverwriteThen::Write(_), false) => {
+                self.status = crate::i18n::tr("Nothing saved: the file there is kept.");
+            }
         }
         ctx.request_repaint();
     }
@@ -341,7 +381,7 @@ impl CreaBimApp {
             }
             return;
         }
-        let (title, line, file) = overwrite_texts(&o.path);
+        let (title, line, file) = overwrite_texts(&o.path, &o.then);
         let (mut yes, mut no) = (false, false);
         egui::Modal::new(egui::Id::new("overwrite-ask")).show(ctx, |ui| {
             ui.set_width(420.0);
@@ -366,7 +406,7 @@ impl CreaBimApp {
         let Some(o) = &self.overwrite else {
             return serde_json::Value::Null;
         };
-        let (title, line, file) = overwrite_texts(&o.path);
+        let (title, line, file) = overwrite_texts(&o.path, &o.then);
         let dir = std::path::Path::new(&o.path)
             .parent()
             .map(|d| d.display().to_string())
@@ -1255,14 +1295,13 @@ impl CreaBimApp {
         }
         self.ifc_dialog = open && !cancel && !go;
         if go {
-            let Some(out) = self.export_to(with_extension(&self.path, "ifc")) else {
-                return;
-            };
-            let mut opts =
-                creabim_ifc::ExportOptions::for_model(self.doc.model(), &stem(&self.path));
-            opts.body = body;
-            let r = std::fs::write(&out, creabim_ifc::export_ifc4(self.doc.model(), &opts));
-            self.report(r, format!("Exported {out}"));
+            self.export_to(with_extension(&self.path, "ifc"), move |this, out| {
+                let mut opts =
+                    creabim_ifc::ExportOptions::for_model(this.doc.model(), &stem(&this.path));
+                opts.body = body;
+                let r = std::fs::write(&out, creabim_ifc::export_ifc4(this.doc.model(), &opts));
+                this.report(r, format!("Exported {out}"));
+            });
         }
     }
 
