@@ -362,7 +362,8 @@ fn slide_note(
     s: &creabim_core::sliding::SlidingDoor,
 ) -> String {
     let (w, h) = (d.nom_width, d.nom_height);
-    let size = |(a, b): (f64, f64)| format!("{} × {} mm", mm_text(a), mm_text(b));
+    // no thousands' gap: a line would break in it
+    let size = |(a, b): (f64, f64)| format!("{:.0} × {:.0} mm", a * 1000.0, b * 1000.0);
     let mut out = vec![];
     if s.kind == SlideKind::Pocket {
         out.push(tr(creabim_core::joinery::DoorFrame::Lining.label()));
