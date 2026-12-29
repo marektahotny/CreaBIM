@@ -513,7 +513,7 @@ fn trade_fields(ui: &mut egui::Ui, o: &mut ObjectType) -> &'static str {
         use creabim_core::objects::ObjectCategory as C;
         matches!(
             o.category,
-            C::Hvac | C::Plumbing | C::Medical | C::Utility | C::Kitchen | C::Laundry
+            C::Hvac | C::Plumbing | C::Medical | C::Hospital | C::Utility | C::Kitchen | C::Laundry
         ) && !o.ifc.class.eq_ignore_ascii_case("IfcFurniture")
     };
     if family.is_none() && supply.is_none() && !device {
@@ -1178,9 +1178,9 @@ impl CreaBimApp {
                             c.object.ifc.class,
                             c.object.ifc.predefined,
                             if c.description.is_empty() {
-                                "Click to place it"
+                                crate::i18n::tr("Click to place it")
                             } else {
-                                &c.description
+                                crate::i18n::tr(&c.description)
                             }
                         )));
                         if r.clicked() {

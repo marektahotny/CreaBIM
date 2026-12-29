@@ -252,7 +252,12 @@ pub(super) fn kind_of(k: &IfcKind) -> (ObjectCategory, Mount) {
         }
         ("IfcSensor" | "IfcAlarm", _) => (C::Electrical, Mount::Ceiling),
         ("IfcLightFixture", _) => (C::Lighting, Mount::Ceiling),
-        ("IfcMedicalDevice", _) => (C::Medical, Mount::Wall),
+        // what makes or feeds medical gases, else a hospital device
+        (
+            "IfcMedicalDevice",
+            "AIRSTATION" | "FEEDAIRUNIT" | "OXYGENGENERATOR" | "OXYGENPLANT" | "VACUUMSTATION",
+        ) => (C::Medical, Mount::Wall),
+        ("IfcMedicalDevice", _) => (C::Hospital, Mount::Floor),
         ("IfcElectricAppliance", _) => (C::Kitchen, Mount::Floor),
         _ => (C::Other, Mount::Floor),
     }

@@ -18,6 +18,7 @@ mod entourage;
 pub mod fire;
 mod fixtures;
 pub mod heat;
+pub mod hospital;
 mod jika;
 pub mod living;
 pub mod medical;
@@ -1689,6 +1690,7 @@ fn make_starters() -> Vec<CatalogueObject> {
     .chain(jika::starters())
     .chain(medical::starters())
     .chain(valvebox::starters())
+    .chain(hospital::starters())
     .chain(ufhmanifold::starters())
     .chain(site::starters())
     .chain(soakaway::starters())

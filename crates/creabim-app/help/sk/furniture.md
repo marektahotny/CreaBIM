@@ -8,7 +8,8 @@ Na vyskúšanie otvorte [základný dom](starter-house) alebo *Súbor › Nový 
 
 Otvorte ho cez *Vytvoriť › Katalóg…*, nástrojom pohovky na paneli nástrojov alebo **+** pri skupine *Nábytok a zariaďovacie predmety* v prehliadači.
 
-- Hore vyberte kategóriu (Kúpeľňa, Kuchyňa, Obývanie, Stolovanie, Spálňa, Kancelária, Elektroinštalácia, Osvetlenie, Zdravotechnika, Vykurovanie a vetranie, Ostatné) alebo hľadajte podľa názvu.
+- Hore vyberte kategóriu (Kúpeľňa, Kuchyňa, Obývanie, Stolovanie, Spálňa, Kancelária, Elektroinštalácia, Osvetlenie, Zdravotechnika, Vykurovanie a vetranie, Nemocničné vybavenie, Ostatné) alebo hľadajte podľa názvu.
+- **Nemocničné vybavenie** (má aj vlastné tlačidlo na karte *Architektúra*) obsahuje postele, prevozné lôžka, CT, MR a RTG prístroje, vybavenie operačných sál, intenzívnej starostlivosti, novorodencov, dialýzy a sterilizácie. Celkové rozmery a príkony sú z podkladov výrobcov, tvar vnútri nich je schematický.
 - **Základné** sú objekty dodávané s CreaBIM.
 - **Vaše** sú objekty, ktoré ste importovali alebo uložili. Sú dostupné v každom projekte.
 - **V tomto projekte** sú vlastné typy objektov projektu vrátane tých načítaných zo súboru IFC.

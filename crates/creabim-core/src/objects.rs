@@ -55,6 +55,10 @@ pub enum ObjectCategory {
     /// Medical supply units: wall rails and ceiling bridges with their
     /// gas outlets.
     Medical,
+    /// Hospital equipment: beds, stretchers, imaging, theatre and
+    /// sterilisation devices. Not a trade's: every drawing shows it as
+    /// furniture, its connections belong to the trades they join.
+    Hospital,
     /// Cars, people and other figures that give a drawing its scale.
     Entourage,
     /// What stands on the plot where the networks come in: the water
@@ -68,7 +72,7 @@ pub enum ObjectCategory {
 }
 
 impl ObjectCategory {
-    pub const ALL: [ObjectCategory; 22] = [
+    pub const ALL: [ObjectCategory; 23] = [
         ObjectCategory::Bathroom,
         ObjectCategory::Kitchen,
         ObjectCategory::Living,
@@ -87,6 +91,7 @@ impl ObjectCategory {
         ObjectCategory::Plumbing,
         ObjectCategory::Hvac,
         ObjectCategory::Medical,
+        ObjectCategory::Hospital,
         ObjectCategory::Entourage,
         ObjectCategory::Site,
         ObjectCategory::Fire,
@@ -113,6 +118,7 @@ impl ObjectCategory {
             ObjectCategory::Plumbing => "Plumbing",
             ObjectCategory::Hvac => "Heating and ventilation",
             ObjectCategory::Medical => "Medical gases",
+            ObjectCategory::Hospital => "Hospital equipment",
             ObjectCategory::Entourage => "Entourage",
             ObjectCategory::Site => "Site and connections",
             ObjectCategory::Fire => "Fire protection",
@@ -146,6 +152,7 @@ impl ObjectCategory {
             ObjectCategory::Plumbing => "P",
             ObjectCategory::Hvac => "M",
             ObjectCategory::Medical => "G",
+            ObjectCategory::Hospital => "N",
             ObjectCategory::Site => "X",
             ObjectCategory::Fire => "PO",
             _ => "F",

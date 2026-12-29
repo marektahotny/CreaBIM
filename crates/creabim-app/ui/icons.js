@@ -407,6 +407,7 @@ window.ICONS = {
 "extract-fan": "<circle cx=\"12\" cy=\"15\" r=\"7\" /><path d=\"M12 15c-1-3 1-5 3-4M12 15c3 .5 3.5 3 2 4.5M12 15c-2 2-4.5 1.5-5-.5\" /><path d=\"M12 1v4.5M9.7 3.2 12 1l2.3 2.2\" />",
 "cooling": "<path d=\"M12 2v20M3.3 7l17.4 10M20.7 7 3.3 17\" /><path d=\"m9 3.5 3 2 3-2M9 20.5l3-2 3 2M3.5 11.3l3.4-.3-1.4-3.2M20.5 12.7l-3.4.3 1.4 3.2M5.5 16.2l1.4-3.2-3.4-.3M18.5 7.8l-1.4 3.2 3.4.3\" />",
 "valve-box": "<rect x=\"2\" y=\"2.5\" width=\"20\" height=\"19\" rx=\"1.5\" /><path d=\"M5.5 9v6l6.5-3zM18.5 9v6L12 12z\" /><path d=\"M12 12V6M10 6h4\" />",
+"hospital-bed": "<path d=\"M2 5v15M22 13v7M2 17h20\" /><path d=\"M2 13h20\" /><path d=\"M5 13V9.5L11 13\" /><path d=\"M17 3v6M14 6h6\" />",
 "medical-rail": "<rect x=\"1.5\" y=\"9\" width=\"21\" height=\"8\" rx=\"1\" /><circle cx=\"5.5\" cy=\"13\" r=\"1.6\" /><circle cx=\"10.5\" cy=\"13\" r=\"1.6\" /><path d=\"M15 11.5v3M18.5 11.5v3\" /><path d=\"M12 1.5v5M9.5 4h5\" />",
 "valve-auto": "<path d=\"M2 9v10l8-5zM18 9v10l-8-5z\" /><path d=\"M10 14V6M7.5 6h5\" /><path d=\"M20 1.5v5M17.5 4h5\" />",
 "fittings": "<path d=\"M2 6h20M2 11h7.5v11M14.5 22V11H22\" /><path d=\"M6 4v9M18 4v9M8 18h3M13 18h3\" />",

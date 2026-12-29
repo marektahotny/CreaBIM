@@ -143,6 +143,12 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
                 "sofa",
                 "Furniture and fixtures to place, and your own from Blender, FreeCAD or glTF",
             ),
+            act(
+                "catalogue.cat:hospital",
+                "Hospital equipment",
+                "hospital-bed",
+                "Hospital beds, stretchers, CT and MRI scanners, X-ray, operating theatre, intensive care, newborn, dialysis and sterilisation equipment in real makers' sizes, from the catalogue",
+            ),
             Sep,
             T(Tool::Mass),
             T(Tool::Extrusion),

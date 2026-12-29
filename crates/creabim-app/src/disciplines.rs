@@ -412,6 +412,7 @@ impl CreaBimApp {
                     "plumbing" => Some(ObjectCategory::Plumbing),
                     "hvac" => Some(ObjectCategory::Hvac),
                     "medical" => Some(ObjectCategory::Medical),
+                    "hospital" => Some(ObjectCategory::Hospital),
                     "electrical" => Some(ObjectCategory::Electrical),
                     "lighting" => Some(ObjectCategory::Lighting),
                     "site" => Some(ObjectCategory::Site),

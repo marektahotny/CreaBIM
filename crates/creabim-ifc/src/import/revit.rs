@@ -618,7 +618,7 @@ fn kind_for(f: &FamilyFile, t: &TypeFile) -> (IfcKind, ObjectCategory, Mount) {
         "OST_FireAlarmDevices" => (k("IfcAlarm", "USERDEFINED"), C::Electrical, Mount::Ceiling),
         "OST_MedicalEquipment" => (
             k("IfcMedicalDevice", "USERDEFINED"),
-            C::Medical,
+            C::Hospital,
             Mount::Floor,
         ),
         "OST_FoodServiceEquipment" => (
