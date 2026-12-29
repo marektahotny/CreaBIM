@@ -445,17 +445,17 @@ impl CreaBimApp {
             }
         }
         if save {
-            if let Some(path) = crate::files::file_dialog()
-                .set_title(crate::i18n::tr("Fire calculation parameters"))
-                .set_file_name("pbs-parametre.tsv")
-                .add_filter("TSV", &["tsv"])
-                .save_file()
-            {
-                self.status = match std::fs::write(&path, fireparams::write(&d.tables)) {
-                    Ok(()) => crate::i18n::tr(&format!("Saved {}", path.display())),
-                    Err(e) => crate::i18n::tr(&format!("The file could not be saved: {e}")),
-                };
-            }
+            let text = fireparams::write(&d.tables);
+            self.save_to(
+                "Fire calculation parameters",
+                "pbs-parametre.tsv".into(),
+                move |this, path| {
+                    this.status = match std::fs::write(&path, text) {
+                        Ok(()) => crate::i18n::tr(&format!("Saved {path}")),
+                        Err(e) => crate::i18n::tr(&format!("The file could not be saved: {e}")),
+                    };
+                },
+            );
         }
         if keep {
             match crate::files::app_tables_path() {

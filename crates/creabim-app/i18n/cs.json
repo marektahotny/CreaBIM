@@ -5644,6 +5644,8 @@
  "Save": "Uložit",
  "Save as a .creabim project file, with its undo history.": "Uloží jako projekt .creabim i s historií kroků zpět.",
  "Save as cancelled: the file there is kept.": "Uložení zrušeno: původní soubor zůstává.",
+ "What is in it now is lost.": "Jeho dosavadní obsah se ztratí.",
+ "Nothing saved: the file there is kept.": "Nic se neuložilo: původní soubor zůstává.",
  "Save as new": "Uložit jako nové",
  "Save as style": "Uložit jako styl",
  "Save as…": "Uložit jako…",

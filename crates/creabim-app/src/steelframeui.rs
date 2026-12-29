@@ -174,11 +174,10 @@ impl CreaBimApp {
             .unwrap_or_default();
         let bytes = creabim_geom::steelreport::pdf(&r, &s, &tables, &project);
         let default = super::with_extension(&self.path, "ocelova-konstrukcia.pdf");
-        let Some(out) = self.export_to(default) else {
-            return;
-        };
-        let res = std::fs::write(&out, bytes);
-        self.report(res, format!("{} {out}", t("Saved")));
+        self.export_to(default, move |this, out| {
+            let res = std::fs::write(&out, bytes);
+            this.report(res, format!("{} {out}", t("Saved")));
+        });
     }
 
     /// The window, while it is open.

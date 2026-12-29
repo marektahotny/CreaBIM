@@ -667,35 +667,19 @@ pub fn open_folder(dir: &Path) -> Result<(), String> {
         .map_err(|e| format!("couldn't open {}: {e}", dir.display()))
 }
 
-/// Ask where to save, starting from `current`.
-pub fn pick_save(current: &str, title: &str, ext: &str) -> Option<String> {
-    // a project not saved yet starts in the folder CreaBIM was started in
-    let abs = std::path::absolute(current).unwrap_or_else(|_| current.into());
-    pick_save_in(&abs, &crate::i18n::tr(title), ext)
-}
-
-#[cfg(windows)]
-fn pick_save_in(p: &Path, title: &str, ext: &str) -> Option<String> {
-    win_save::pick(p, title, ext, true)
-}
-
-/// Save as for the project: like [`pick_save`], but on Windows a file that
-/// is there already is not asked about here. [`ask_overwrite`] says when
-/// the app is to ask Replace it? in its own window (Windows' questions
-/// could fall behind the app window, where nothing reached them).
+/// Ask where to save, starting from `current`. On Windows a file that is
+/// there already is not asked about here: [`ask_overwrite`] says when the
+/// app is to ask Replace it? in its own window (Windows' questions could
+/// fall behind the app window, where nothing reached them).
 pub fn pick_save_path(current: &str, title: &str, ext: &str) -> Option<String> {
+    // a project not saved yet starts in the folder CreaBIM was started in
     let abs = std::path::absolute(current).unwrap_or_else(|_| current.into());
     pick_save_path_in(&abs, &crate::i18n::tr(title), ext)
 }
 
 #[cfg(windows)]
 fn pick_save_path_in(p: &Path, title: &str, ext: &str) -> Option<String> {
-    win_save::pick(p, title, ext, false)
-}
-
-#[cfg(not(windows))]
-fn pick_save_path_in(p: &Path, title: &str, ext: &str) -> Option<String> {
-    pick_save_in(p, title, ext)
+    win_save::pick(p, title, ext)
 }
 
 /// The app asks Replace it? itself for a file picked by
@@ -705,7 +689,7 @@ pub fn ask_overwrite(path: &str) -> bool {
 }
 
 #[cfg(not(windows))]
-fn pick_save_in(p: &Path, title: &str, ext: &str) -> Option<String> {
+fn pick_save_path_in(p: &Path, title: &str, ext: &str) -> Option<String> {
     let mut d = file_dialog()
         .set_title(title)
         .add_filter(ext.to_uppercase(), &[ext]);
@@ -721,9 +705,9 @@ fn pick_save_in(p: &Path, title: &str, ext: &str) -> Option<String> {
 /// Save as on Windows: the system's own picker (IFileSaveDialog), owned by
 /// the main window, but with its "replace the file?" question switched off
 /// (FOS_OVERWRITEPROMPT): that question opened behind the app window and
-/// held everything. CreaBIM asks itself, with a message box kept on top of
-/// every window. (GetSaveFileNameW kept the question on, whatever its
-/// flags said.)
+/// held everything, and so did a topmost message box. CreaBIM asks in its
+/// own window. (GetSaveFileNameW kept the question on, whatever its flags
+/// said.)
 #[cfg(windows)]
 mod win_save {
     use std::ffi::c_void;
@@ -739,10 +723,7 @@ mod win_save {
         FileSaveDialog, SHCreateItemFromParsingName, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR,
         FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, SIGDN, SIGDN_FILESYSPATH,
     };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        MessageBoxW, SetForegroundWindow, IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_SETFOREGROUND,
-        MB_TOPMOST, MB_YESNO,
-    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
 
     const IID_IFILESAVEDIALOG: GUID = GUID::from_u128(0x84bccd23_5fde_4cdb_aea4_af64b83d78ab);
     const IID_ISHELLITEM: GUID = GUID::from_u128(0x43826d1e_e718_42ee_bc55_a1e261c37bfe);
@@ -819,38 +800,19 @@ mod win_save {
         super::MAIN_WINDOW.load(std::sync::atomic::Ordering::Relaxed) as _
     }
 
-    pub fn pick(start: &Path, title: &str, ext: &str, confirm: bool) -> Option<String> {
-        let hwnd = owner();
-        let mut name: String = start
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("")
-            .to_string();
-        let dir = start
-            .parent()
-            .filter(|d| d.is_dir())
-            .map(|d| d.to_path_buf());
-        loop {
-            let picked = unsafe {
-                let init = CoInitializeEx(
-                    std::ptr::null(),
-                    (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
-                );
-                let picked = show(hwnd, dir.as_deref(), &name, title, ext);
-                if init >= 0 {
-                    CoUninitialize();
-                }
-                picked
-            }?;
-            if !confirm || !Path::new(&picked).exists() || replace(hwnd, &picked, title) {
-                return Some(picked);
+    pub fn pick(start: &Path, title: &str, ext: &str) -> Option<String> {
+        let name = start.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let dir = start.parent().filter(|d| d.is_dir());
+        unsafe {
+            let init = CoInitializeEx(
+                std::ptr::null(),
+                (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+            );
+            let picked = show(owner(), dir, name, title, ext);
+            if init >= 0 {
+                CoUninitialize();
             }
-            // not replaced: the picker again, on the name chosen
-            name = Path::new(&picked)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("")
-                .to_string();
+            picked
         }
     }
 
@@ -935,27 +897,6 @@ mod win_save {
             let path = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
             CoTaskMemFree(text.cast());
             Some(path)
-        }
-    }
-
-    fn replace(hwnd: HWND, path: &str, title: &str) -> bool {
-        let file = Path::new(path)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or(path);
-        let text = format!(
-            "{}\n\n{file}",
-            crate::i18n::tr("The file already exists. Replace it?")
-        );
-        let text = wide(&text);
-        let title = wide(title);
-        unsafe {
-            MessageBoxW(
-                hwnd,
-                text.as_ptr(),
-                title.as_ptr(),
-                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND | MB_TOPMOST,
-            ) == IDYES
         }
     }
 }
