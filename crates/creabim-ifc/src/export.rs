@@ -6,6 +6,7 @@ use crate::step::{list, point2, point3, real, string, Ref, StepWriter};
 
 mod dss;
 mod gates;
+mod prewall;
 mod results;
 mod ufh;
 use creabim_core::{Element, ElementId, ElementKind, Model, OpeningKind};
@@ -1403,7 +1404,9 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
                 materials: &material_refs,
                 styles: &material_styles,
             };
-            for (level, r) in object_type(&mut c, model, e, t, o, &looks, &storeys) {
+            for (level, r) in
+                object_type(&mut c, model, e, t, o, &looks, &storeys, &mut fence_gates)
+            {
                 contained.entry(Some(level)).or_default().push(r);
             }
             continue;
@@ -1525,6 +1528,7 @@ struct Looks<'a> {
 /// materials as a constituent set; then every object of the type, each
 /// mapping both maps where it stands. Returns the objects written, with
 /// their levels.
+#[allow(clippy::too_many_arguments)]
 fn object_type(
     c: &mut Ctx,
     model: &Model,
@@ -1533,72 +1537,11 @@ fn object_type(
     o: &creabim_core::ObjectType,
     looks: &Looks,
     storeys: &HashMap<ElementId, (Ref, Ref)>,
+    classed: &mut Vec<dss::Classed>,
 ) -> Vec<(ElementId, Ref)> {
     let kind = o.ifc.normalized();
-    // the parts, in the type's own axes
-    let mut items = vec![];
-    for p in &o.parts {
-        let coords: Vec<String> = p
-            .mesh
-            .vertices
-            .iter()
-            .map(|v| point3(v.x, v.y, v.z))
-            .collect();
-        let pts =
-            c.w.add("IFCCARTESIANPOINTLIST3D", format!("({})", coords.join(",")));
-        let mut tris = vec![];
-        for f in 0..p.mesh.faces.len() {
-            for [a, b, d] in p.mesh.face_triangles(f) {
-                tris.push(format!("({},{},{})", a + 1, b + 1, d + 1));
-            }
-        }
-        let fs = c.w.add(
-            "IFCTRIANGULATEDFACESET",
-            format!("{pts},$,.T.,({}),$", tris.join(",")),
-        );
-        if let Some(style) = p.material.and_then(|m| looks.styles.get(&m)) {
-            c.w.add("IFCSTYLEDITEM", format!("{fs},({style}),$"));
-        }
-        items.push(fs);
-    }
-    let body_rep = c.body_rep("Tessellation", &items);
-    let origin = c.placement3d(DVec3::ZERO, None, None);
-    let body_map =
-        c.w.add("IFCREPRESENTATIONMAP", format!("{origin},{body_rep}"));
-    // the plan symbol, as polylines on the floor
-    let mut curves = vec![];
-    for s in o.plan_symbol() {
-        let pts: Vec<DVec2> = match s {
-            creabim_core::objects::SymbolItem::Loop(mut p)
-            | creabim_core::objects::SymbolItem::Fill(mut p)
-            | creabim_core::objects::SymbolItem::Net { points: mut p, .. } => {
-                if let Some(first) = p.first().copied() {
-                    p.push(first);
-                }
-                p
-            }
-            creabim_core::objects::SymbolItem::Line(a, b) => vec![a, b],
-            creabim_core::objects::SymbolItem::Text { .. } => continue,
-        };
-        if pts.len() < 2 {
-            continue;
-        }
-        let refs: Vec<Ref> = pts
-            .iter()
-            .map(|p| c.w.add("IFCCARTESIANPOINT", point3(p.x, p.y, 0.0)))
-            .collect();
-        curves.push(c.w.add("IFCPOLYLINE", list(&refs)));
-    }
-    let foot_map = (!curves.is_empty()).then(|| {
-        let set = c.w.add("IFCGEOMETRICCURVESET", list(&curves));
-        let rep = c.w.add(
-            "IFCSHAPEREPRESENTATION",
-            format!("{},'FootPrint','GeometricCurveSet',({set})", c.footprint),
-        );
-        let origin = c.placement3d(DVec3::ZERO, None, None);
-        c.w.add("IFCREPRESENTATIONMAP", format!("{origin},{rep}"))
-    });
-    let maps: Vec<Ref> = std::iter::once(body_map).chain(foot_map).collect();
+    let phases = creabim_core::dss::project_phases(model);
+    let maps = object_maps(c, o, looks);
     let set = c.pset(TYPE_PSET, &type_props(t));
     let description = match t.description.trim() {
         "" => "$".to_string(),
@@ -1662,6 +1605,16 @@ fn object_type(
             ob.position.extend(z),
             Some(DVec3::new(co, s, 0.0)),
         );
+        // one drawn out to a size of its own has its own shape, not its
+        // type's; a WC's pre-wall is written apart ([`prewall::write`])
+        let prewall = creabim_core::dss::prewall(model, &phases, oe);
+        let own = creabim_core::objects::type_of(model, oe).unwrap_or(o);
+        let own_maps = if prewall.is_some() {
+            Some(object_maps(c, &creabim_core::prewall::without(own), looks))
+        } else {
+            ob.own.is_some().then(|| object_maps(c, own, looks))
+        };
+        let maps = own_maps.as_ref().unwrap_or(&maps);
         let mut reps = vec![];
         for (i, map) in maps.iter().enumerate() {
             let at = c.w.add("IFCCARTESIANPOINT", "(0.,0.,0.)");
@@ -1698,6 +1651,15 @@ fn object_type(
             ),
         );
         c.products.insert(oe.id, r);
+        if ob.own.is_some() {
+            if let Ok(json) = serde_json::to_string(&oe.kind) {
+                let props = [("OwnObject", Prop::Text(json))];
+                c.pset_on(&[r], crate::import::MEMBER_PSET, &props);
+            }
+        }
+        if let Some(p) = prewall {
+            classed.push(prewall::write(c, model, oe, (r, pl), looks, p));
+        }
         out.push((ob.level, r));
     }
     if !out.is_empty() {
@@ -1709,6 +1671,83 @@ fn object_type(
         );
     }
     out
+}
+
+/// A part's body, in the look of its material.
+fn face_set(
+    c: &mut Ctx,
+    mesh: &creabim_core::EditMesh,
+    material: Option<ElementId>,
+    looks: &Looks,
+) -> Ref {
+    let coords: Vec<String> = mesh
+        .vertices
+        .iter()
+        .map(|v| point3(v.x, v.y, v.z))
+        .collect();
+    let pts =
+        c.w.add("IFCCARTESIANPOINTLIST3D", format!("({})", coords.join(",")));
+    let mut tris = vec![];
+    for f in 0..mesh.faces.len() {
+        for [a, b, d] in mesh.face_triangles(f) {
+            tris.push(format!("({},{},{})", a + 1, b + 1, d + 1));
+        }
+    }
+    let fs = c.w.add(
+        "IFCTRIANGULATEDFACESET",
+        format!("{pts},$,.T.,({}),$", tris.join(",")),
+    );
+    if let Some(style) = material.and_then(|m| looks.styles.get(&m)) {
+        c.w.add("IFCSTYLEDITEM", format!("{fs},({style}),$"));
+    }
+    fs
+}
+
+/// The representation maps of an object's shape `o`: its parts, in its own
+/// axes, and its plan symbol.
+fn object_maps(c: &mut Ctx, o: &creabim_core::ObjectType, looks: &Looks) -> Vec<Ref> {
+    let mut items = vec![];
+    for p in &o.parts {
+        items.push(face_set(c, &p.mesh, p.material, looks));
+    }
+    let body_rep = c.body_rep("Tessellation", &items);
+    let origin = c.placement3d(DVec3::ZERO, None, None);
+    let body_map =
+        c.w.add("IFCREPRESENTATIONMAP", format!("{origin},{body_rep}"));
+    // the plan symbol, as polylines on the floor
+    let mut curves = vec![];
+    for s in o.plan_symbol() {
+        let pts: Vec<DVec2> = match s {
+            creabim_core::objects::SymbolItem::Loop(mut p)
+            | creabim_core::objects::SymbolItem::Fill(mut p)
+            | creabim_core::objects::SymbolItem::Net { points: mut p, .. } => {
+                if let Some(first) = p.first().copied() {
+                    p.push(first);
+                }
+                p
+            }
+            creabim_core::objects::SymbolItem::Line(a, b) => vec![a, b],
+            creabim_core::objects::SymbolItem::Text { .. } => continue,
+        };
+        if pts.len() < 2 {
+            continue;
+        }
+        let refs: Vec<Ref> = pts
+            .iter()
+            .map(|p| c.w.add("IFCCARTESIANPOINT", point3(p.x, p.y, 0.0)))
+            .collect();
+        curves.push(c.w.add("IFCPOLYLINE", list(&refs)));
+    }
+    let foot_map = (!curves.is_empty()).then(|| {
+        let set = c.w.add("IFCGEOMETRICCURVESET", list(&curves));
+        let rep = c.w.add(
+            "IFCSHAPEREPRESENTATION",
+            format!("{},'FootPrint','GeometricCurveSet',({set})", c.footprint),
+        );
+        let origin = c.placement3d(DVec3::ZERO, None, None);
+        c.w.add("IFCREPRESENTATIONMAP", format!("{origin},{rep}"))
+    });
+    std::iter::once(body_map).chain(foot_map).collect()
 }
 
 /// Whether element `e`'s layers are not all as its layer set puts them:

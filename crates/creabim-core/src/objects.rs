@@ -1042,6 +1042,10 @@ pub struct Object {
     /// otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub own: Option<Box<ObjectType>>,
+    /// A wall-hung WC's pre-wall, where not of the usual size: its shape
+    /// is then its own (see [`crate::prewall`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prewall: Option<crate::prewall::PreWall>,
     /// A manifold's main route of the underfloor heating's connecting
     /// pipes, drawn by hand along the corridor, in plan (George
     /// 2026-11-28): the loops' supplies and returns run along it.
@@ -1080,6 +1084,7 @@ impl Object {
             rotation,
             mark: None,
             own: None,
+            prewall: None,
             route: vec![],
             drawings: None,
             net: None,

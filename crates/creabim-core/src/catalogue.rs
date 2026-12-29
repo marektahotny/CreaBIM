@@ -16,10 +16,10 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 pub mod cesspit;
 mod entourage;
 pub mod fire;
-mod fixtures;
+pub(crate) mod fixtures;
 pub mod heat;
 pub mod hospital;
-mod jika;
+pub(crate) mod jika;
 pub mod living;
 pub mod medical;
 pub mod midea;
@@ -377,6 +377,107 @@ fn v3(x: f64, y: f64, z: f64) -> DVec3 {
 }
 fn v2(x: f64, y: f64) -> DVec2 {
     DVec2::new(x, y)
+}
+
+/// The boards of a WC's pre-wall `p`, its back on the wall: its face, its
+/// ends and its shelf, those not left open; hollow behind.
+fn pre_wall(b: &mut Build, p: &crate::prewall::PreWall) {
+    use crate::prewall::{PART, SHEATHING as T};
+    let board = || {
+        look(
+            "Plasterboard",
+            "plaster",
+            Hatch::Empty,
+            [236, 235, 230],
+            0.9,
+        )
+    };
+    let (x0, x1, y0, h) = (-p.left, p.right, -p.depth, p.height);
+    b.add(
+        PART,
+        board(),
+        cuboid(v3(x0, y0, 0.0), v3(x1, y0 + T, h)),
+        false,
+    );
+    let under = if p.open_top {
+        h
+    } else {
+        b.add(
+            PART,
+            board(),
+            cuboid(v3(x0, y0 + T, h - T), v3(x1, 0.0, h)),
+            false,
+        );
+        h - T
+    };
+    let (mut in0, mut in1) = (x0, x1);
+    if !p.open_left {
+        in0 += T;
+        b.add(
+            PART,
+            board(),
+            cuboid(v3(x0, y0 + T, 0.0), v3(in0, 0.0, under)),
+            false,
+        );
+        b.line(v2(in0, 0.0), v2(in0, y0 + T));
+    }
+    if !p.open_right {
+        in1 -= T;
+        b.add(
+            PART,
+            board(),
+            cuboid(v3(in1, y0 + T, 0.0), v3(x1, 0.0, under)),
+            false,
+        );
+        b.line(v2(in1, y0 + T), v2(in1, 0.0));
+    }
+    b.outline(vec![v2(x0, 0.0), v2(x0, y0), v2(x1, y0), v2(x1, 0.0)]);
+    b.line(v2(in0, y0 + T), v2(in1, y0 + T));
+}
+
+/// The concealed frame behind a pre-wall's face at `y0`: posts `half`
+/// each side of the middle, bars, the cistern and the waste bend.
+fn wc_frame(b: &mut Build, y0: f64, half: f64) {
+    let steel = metal("Steel, galvanised", [150, 156, 160], 0.5);
+    let fy = (y0 + 0.025, y0 + 0.122);
+    for x in [-half, half - 0.02] {
+        b.add(
+            "Frame post",
+            steel.clone(),
+            cuboid(v3(x, fy.0, 0.0), v3(x + 0.02, fy.1, 1.12)),
+            false,
+        );
+    }
+    for (z, t) in [(1.1, 0.02), (0.47, 0.02), (0.18, 0.02)] {
+        b.add(
+            "Frame bar",
+            steel.clone(),
+            cuboid(v3(-half, fy.0, z), v3(half, fy.0 + 0.03, z + t)),
+            false,
+        );
+    }
+    b.add(
+        "Cistern",
+        look(
+            "Plastic, cistern",
+            "plastic",
+            Hatch::Empty,
+            [70, 90, 140],
+            0.6,
+        ),
+        cuboid(v3(-0.18, y0 + 0.035, 0.6), v3(0.18, y0 + 0.115, 1.08)),
+        false,
+    );
+    b.add(
+        "Waste bend DN 90/110",
+        look("PE, black", "plastic", Hatch::Empty, [30, 30, 32], 0.6),
+        stack(&[
+            (squircle(v2(0.0, y0 + 0.085), 0.055, 0.055, 2.0, 20), 0.04),
+            (squircle(v2(0.0, y0 + 0.065), 0.055, 0.055, 2.0, 20), 0.2),
+            (squircle(v2(0.0, y0 + 0.025), 0.055, 0.055, 2.0, 20), 0.26),
+        ]),
+        false,
+    );
 }
 
 /// A pillar tap with a spout reaching forward to `reach`, standing at `at`.

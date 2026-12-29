@@ -11027,6 +11027,7 @@ crate::props::row(ui, "File names", |ui| {
         let mut object_type = false;
         let mut cesspit_ask: Option<cesspitui::CesspitAsk> = None;
         let mut sanitary_ask = None;
+        let mut prewall_ask = None;
         let mut shaft_drawing = false;
         let mut chamber_drawing = false;
         let mut manhole_cut = false;
@@ -13872,6 +13873,10 @@ crate::props::row(ui, "File names", |ui| {
                     if let Some(to) = objectsui::sanitary_fields(ui, self.doc.model(), &e) {
                         sanitary_ask = Some(to);
                     }
+                    // a wall-hung WC: its pre-wall
+                    if let Some(to) = objectsui::prewall_fields(ui, self.doc.model(), &e) {
+                        prewall_ask = Some(to);
+                    }
                     // a distribution board's enclosure (George 2026-12-17)
                     if let Some(l) = objectsui::board_fields(ui, self.doc.model(), &e, o) {
                         label = l;
@@ -14315,6 +14320,13 @@ crate::props::row(ui, "File names", |ui| {
                 }
                 Some(Err(why)) => self.status = crate::i18n::tr(&why),
                 None => {}
+            }
+        }
+        if let Some(to) = prewall_ask {
+            if let Some(tx) = creabim_core::prewall::set(self.doc.model(), id, to) {
+                if let Err(e) = self.doc.commit(tx) {
+                    self.status = format!("Couldn't do that: {e}");
+                }
             }
         }
         if let Some(to) = sanitary_ask {

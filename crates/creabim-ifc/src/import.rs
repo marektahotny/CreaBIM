@@ -434,6 +434,13 @@ impl<'a> Importer<'a> {
                     // its layers come from that element's layer set
                     && !(e.class == "IFCBUILDINGELEMENTPART"
                         && self.parent.get(id).is_some_and(|p| self.done.contains(p)))
+                    // a WC's pre-wall comes with its WC
+                    && !(e.class == "IFCCOVERING"
+                        && self.parent.get(id).is_some_and(|p| self.done.contains(p))
+                        && self
+                            .props(**id, MEMBER_PSET)
+                            .get("Kind")
+                            .is_some_and(|k| k.1.as_deref() == Some("PreWall")))
             })
             .map(|(id, _)| *id)
             .collect();

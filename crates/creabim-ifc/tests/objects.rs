@@ -178,3 +178,76 @@ fn lights_hang_from_the_ceiling_in_ifc_too() {
     };
     assert!(o.offset.abs() < 1e-9, "{}", o.offset);
 }
+
+/// A WC's pre-wall goes out as a covering of its own in the data
+/// standard's class of a lining, once, and comes back with its WC at its
+/// own size (George 2026-12-29).
+#[test]
+fn a_wcs_pre_wall_is_a_covering_and_comes_back_with_it() {
+    use creabim_core::prewall::{self, PreWall};
+    let mut m = furnished_house();
+    let level = m.levels().next().unwrap().0.id;
+    let to = PreWall {
+        left: 0.4,
+        right: 1.2,
+        depth: 0.3,
+        open_left: true,
+        ..PreWall::default()
+    };
+    let mut ids = vec![];
+    for (key, size) in [
+        ("starter/jika-wc-deep-modul", None),
+        (
+            "starter/pd-zavesne-wc-s-podomietkovou-nadrzkou-prewall",
+            Some(to),
+        ),
+    ] {
+        let c = creabim_core::catalogue::starter(key).unwrap();
+        let (tx, id) = objects::place(&m, &c, level, glam::DVec2::new(2.0, 2.0), 0.0);
+        tx.apply(&mut m).unwrap();
+        if size.is_some() {
+            prewall::set(&m, id, size).unwrap().apply(&mut m).unwrap();
+        }
+        ids.push(id);
+    }
+    let ifc = export_ifc4(&m, &ExportOptions::default());
+    let ours: Vec<&str> = ifc
+        .lines()
+        .filter(|l| l.contains("IFCCOVERING(") && l.contains("predstena"))
+        .collect();
+    assert_eq!(ours.len(), 2, "{ours:?}");
+    let class = ifc
+        .lines()
+        .find(|l| l.contains("IFCCLASSIFICATIONREFERENCE(") && l.contains("'NCB001'"))
+        .and_then(|l| l.split('=').next())
+        .unwrap()
+        .trim();
+    let members = ifc
+        .lines()
+        .find(|l| {
+            l.contains("IFCRELASSOCIATESCLASSIFICATION(") && l.ends_with(&format!("{class});"))
+        })
+        .unwrap();
+    for l in ours {
+        assert!(l.contains(".CLADDING."), "{l}");
+        let r = l.split('=').next().unwrap().trim();
+        assert!(members.contains(r), "{r} {members}");
+    }
+    let back = import_ifc(&ifc).unwrap().model;
+    let coverings = |m: &Model| {
+        m.iter()
+            .filter(|e| matches!(e.kind, ElementKind::FreeMesh(_) | ElementKind::Part(_)))
+            .count()
+    };
+    assert_eq!(coverings(&back), coverings(&m));
+    for id in ids {
+        let (e, was) = (back.get(id).unwrap(), m.get(id).unwrap());
+        assert_eq!(prewall::of(&back, e), prewall::of(&m, was));
+        let size = |m: &Model, e| objects::type_of(m, e).unwrap().bounds();
+        let ((a, b), (c, d)) = (size(&back, e), size(&m, was));
+        assert!((a - c).length() < 1e-3 && (b - d).length() < 1e-3);
+        assert!(prewall::parts(&back, e)
+            .iter()
+            .all(|p| p.material.is_some()));
+    }
+}

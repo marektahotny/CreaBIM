@@ -181,6 +181,10 @@ pub enum HandleKind {
     ObjectEnd {
         right: bool,
     },
+    /// A wall-hung WC's pre-wall: its face out from the wall, or its top.
+    PreWall {
+        top: bool,
+    },
     /// Slide a whole wall square to itself; the walls joined to it stretch.
     WallSlide,
     /// The middle of a curved wall: drag it to bend the wall more or less,
@@ -267,7 +271,9 @@ impl HandleKind {
             | HandleKind::AddVertex { .. }
             | HandleKind::Ring { .. } => "Reshape",
             HandleKind::Rotate => "Rotate",
-            HandleKind::ColumnSize { .. } | HandleKind::ObjectEnd { .. } => "Resize",
+            HandleKind::ColumnSize { .. }
+            | HandleKind::ObjectEnd { .. }
+            | HandleKind::PreWall { .. } => "Resize",
             HandleKind::WallSlide | HandleKind::OpeningSlide => "Slide",
             HandleKind::WallBend => "Bend",
             HandleKind::BeamWidth | HandleKind::DetailWidth => "Change width of",
@@ -344,6 +350,8 @@ impl HandleKind {
             HandleKind::ColumnSize { depth: false } => "Width",
             HandleKind::ColumnSize { depth: true } => "Depth",
             HandleKind::ObjectEnd { .. } => "Length",
+            HandleKind::PreWall { top: false } => "Depth",
+            HandleKind::PreWall { top: true } => "Height",
             HandleKind::WallSlide => "Wall: slide",
             HandleKind::WallBend => "Wall: bend",
             HandleKind::OpeningSlide => "Slide along the wall",
@@ -403,6 +411,8 @@ impl HandleKind {
             HandleKind::ColumnSize { depth: false } => "Drag: change the width",
             HandleKind::ColumnSize { depth: true } => "Drag: change the depth",
             HandleKind::ObjectEnd { .. } => "Drag: draw it out or in, its other end staying",
+            HandleKind::PreWall { top: false } => "Drag: make the pre-wall deeper; the pan moves with its face",
+            HandleKind::PreWall { top: true } => "Drag: make the pre-wall higher or lower",
             HandleKind::WallSlide => "Drag: slide the wall square to itself (joined walls follow)",
             HandleKind::WallBend => "Drag: bend the wall through this point; its ends stay (its radius is in Properties)",
             HandleKind::OpeningSlide => "Drag: slide it along the wall · Tab: type how far",
@@ -1216,6 +1226,32 @@ fn handles_of(model: &Model, e: &Element, face: Option<usize>) -> Vec<Handle> {
                     out.push(line(HandleKind::ObjectEnd { right }, at, axis));
                 }
             }
+            // a wall-hung WC's pre-wall: its ends, face and top (George
+            // 2026-12-29)
+            if let Some((_, Some(p))) = creabim_core::prewall::of(model, e) {
+                let axis = |d: DVec2| (o.to_plan(d) - o.to_plan(DVec2::ZERO)).extend(0.0);
+                for (right, x) in [(false, -p.left), (true, p.right)] {
+                    let at = o.to_plan(DVec2::new(x, -p.depth / 2.0)).extend(z);
+                    out.push(line(HandleKind::ObjectEnd { right }, at, axis(DVec2::X)));
+                }
+                // beside the pan, on the wider side
+                let x = if p.right >= p.left {
+                    (p.right + 0.2) / 2.0
+                } else {
+                    -(p.left + 0.2) / 2.0
+                };
+                let at = o.to_plan(DVec2::new(x, -p.depth));
+                out.push(line(
+                    HandleKind::PreWall { top: false },
+                    at.extend(z),
+                    axis(-DVec2::Y),
+                ));
+                out.push(line(
+                    HandleKind::PreWall { top: true },
+                    at.extend(z + p.height),
+                    DVec3::Z,
+                ));
+            }
             out
         }
         _ => creabim_core::members::grips(model, e)
@@ -1703,12 +1739,41 @@ const END_MAGNET: f64 = 0.15;
 /// within `tol`: a wall's layer faces (plaster and insulation too), a
 /// column's sides, another object's box on the same level.
 pub fn end_magnet(model: &Model, e: &Element, raw: f64, right: bool, tol: f64) -> Option<f64> {
-    let ElementKind::Object(o) = &e.kind else {
-        return None;
-    };
     let (lo, hi) = creabim_core::objects::type_of(model, e)?.bounds();
-    let (min, max) = creabim_core::objects::stretch_range(model, e)?;
+    let range = creabim_core::objects::stretch_range(model, e)?;
     let fixed = if right { lo.x } else { hi.x };
+    crossings(model, e, fixed, right, (lo.y, hi.y), range, true)
+        .into_iter()
+        .filter(|len| (len - raw).abs() <= tol)
+        .min_by(|a, b| (a - raw).abs().total_cmp(&(b - raw).abs()))
+}
+
+/// How far from the pan's middle the wall-hung WC `e`'s pre-wall runs to
+/// the right (or left) to end on the nearest wall or column face.
+pub fn prewall_to_wall(model: &Model, e: &Element, right: bool) -> Option<f64> {
+    let (pan, now) = creabim_core::prewall::of(model, e)?;
+    let y = (-now?.depth, 0.0);
+    let range = (pan.min_side(), creabim_core::prewall::MAX_SIDE);
+    crossings(model, e, 0.0, right, y, range, false)
+        .into_iter()
+        .min_by(f64::total_cmp)
+}
+
+/// The distances, within `range`, from `fixed` on object `e`'s x axis to
+/// the right (or left) at which a face crosses the strip `y` of it: of the
+/// walls and columns of its level and, with `objects`, of other objects.
+fn crossings(
+    model: &Model,
+    e: &Element,
+    fixed: f64,
+    right: bool,
+    y: (f64, f64),
+    (min, max): (f64, f64),
+    objects: bool,
+) -> Vec<f64> {
+    let ElementKind::Object(o) = &e.kind else {
+        return vec![];
+    };
     let sign = if right { 1.0 } else { -1.0 };
     // the edges of what stands on its level, in plan
     let mut edges: Vec<(DVec2, DVec2)> = vec![];
@@ -1733,7 +1798,7 @@ pub fn end_magnet(model: &Model, e: &Element, raw: f64, right: bool, tol: f64) -
                 }
             }
             ElementKind::Column(c) if c.level == o.level => ring(&mut edges, &c.outline()),
-            ElementKind::Object(other) if other.level == o.level => {
+            ElementKind::Object(other) if objects && other.level == o.level => {
                 let Some(t) = creabim_core::objects::type_of(model, x) else {
                     continue;
                 };
@@ -1755,9 +1820,9 @@ pub fn end_magnet(model: &Model, e: &Element, raw: f64, right: bool, tol: f64) -
     // from the end that stays
     let from = |y: f64| o.to_plan(DVec2::new(fixed, y));
     let dir = (o.to_plan(DVec2::X) - o.to_plan(DVec2::ZERO)) * sign;
-    let inset = ((hi.y - lo.y) * 0.05).min(0.02);
-    let mut best: Option<f64> = None;
-    for y in [lo.y + inset, (lo.y + hi.y) / 2.0, hi.y - inset] {
+    let inset = ((y.1 - y.0) * 0.05).min(0.02);
+    let mut out = vec![];
+    for y in [y.0 + inset, (y.0 + y.1) / 2.0, y.1 - inset] {
         let p = from(y);
         for (a, b) in &edges {
             let e = *b - *a;
@@ -1771,13 +1836,10 @@ pub fn end_magnet(model: &Model, e: &Element, raw: f64, right: bool, tol: f64) -
             if !(-1e-6..=1.0 + 1e-6).contains(&s) || len < min - 1e-9 || len > max + 1e-9 {
                 continue;
             }
-            if (len - raw).abs() <= tol && best.is_none_or(|b| (len - raw).abs() < (b - raw).abs())
-            {
-                best = Some(len);
-            }
+            out.push(len);
         }
     }
-    best
+    out
 }
 
 fn round(v: f64, step: f64) -> f64 {
@@ -1865,6 +1927,9 @@ pub fn apply(
     let d = now - grab;
     let mut moved_end = None;
     let first = out.first_mut().ok_or("nothing to drag")?;
+    let prewall = originals
+        .first()
+        .and_then(|e| creabim_core::prewall::of(model, e)?.1);
     match (&mut first.kind, kind) {
         (ElementKind::Wall(w), HandleKind::WallEnd { end }) => {
             // the grip is on the location line: move that, and the
@@ -2251,6 +2316,41 @@ pub fn apply(
                     *diameter = (*diameter + by).max(0.05);
                 }
             }
+        }
+        // a pre-wall's end: the pan stays, the end stops on the next wall
+        // and is left open there
+        (ElementKind::Object(o), HandleKind::ObjectEnd { right }) if prewall.is_some() => {
+            let original = originals.first().ok_or("nothing to draw out")?;
+            let mut p = prewall.ok_or("it has no pre-wall")?;
+            let axis = o.to_plan(DVec2::X) - o.to_plan(DVec2::ZERO);
+            let along = d.truncate().dot(axis);
+            let raw = if right {
+                p.right + along
+            } else {
+                p.left - along
+            };
+            let wall = prewall_to_wall(model, original, right)
+                .filter(|len| (len - raw).abs() <= END_MAGNET || raw > *len);
+            let len = wall.unwrap_or_else(|| round(raw, step / 5.0));
+            if right {
+                (p.right, p.open_right) = (len, wall.is_some());
+            } else {
+                (p.left, p.open_left) = (len, wall.is_some());
+            }
+            *first =
+                creabim_core::prewall::resized(model, original, p).ok_or("it has no pre-wall")?;
+        }
+        (ElementKind::Object(o), HandleKind::PreWall { top }) => {
+            let original = originals.first().ok_or("nothing to draw out")?;
+            let mut p = prewall.ok_or("it has no pre-wall")?;
+            if top {
+                p.height = round(p.height + d.z, step / 5.0);
+            } else {
+                let out = o.to_plan(-DVec2::Y) - o.to_plan(DVec2::ZERO);
+                p.depth = round(p.depth + d.truncate().dot(out), step / 5.0);
+            }
+            *first =
+                creabim_core::prewall::resized(model, original, p).ok_or("it has no pre-wall")?;
         }
         (ElementKind::Object(o), HandleKind::ObjectEnd { right }) => {
             let original = originals.first().ok_or("nothing to draw out")?;
@@ -7251,6 +7351,66 @@ mod tests {
         assert_eq!(doors, 4);
         // its parts keep the type's materials
         assert!(t.parts.iter().all(|p| p.material.is_some()));
+    }
+
+    /// George 2026-12-29: a WC's pre-wall drawn wider, deeper and higher by
+    /// its grips; the pan stays on its axis; an end drawn to a wall stops
+    /// on its face and is left open there.
+    #[test]
+    fn a_wcs_pre_wall_is_drawn_out_by_its_grips() {
+        use creabim_core::prewall;
+        let mut m = Model::default();
+        let l = Element::new(
+            "L",
+            ElementKind::Level(creabim_core::Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let level = l.id;
+        // a wall 200 thick across the right side, its face 1.5 m away
+        let side = Element::new(
+            "W",
+            ElementKind::Wall(creabim_core::Wall::new(
+                level,
+                DVec2::new(1.6, -3.0),
+                DVec2::new(1.6, 3.0),
+                0.2,
+                3.0,
+            )),
+        );
+        creabim_core::Transaction::new("setup")
+            .insert(l)
+            .insert(side)
+            .apply(&mut m)
+            .unwrap();
+        let c = creabim_core::catalogue::starter("starter/jika-wc-deep-modul").unwrap();
+        let (tx, id) = creabim_core::objects::place(&m, &c, level, DVec2::ZERO, 0.0);
+        tx.apply(&mut m).unwrap();
+        let of = |e: &Element| prewall::of(&m, e).unwrap().1.unwrap();
+        let wide = drag_to(&m, id, HandleKind::ObjectEnd { right: true }, |h| {
+            h.at + DVec3::X * 1.13
+        });
+        let p = of(&wide);
+        assert!((p.right - 1.5).abs() < 1e-6 && p.open_right, "{p:?}");
+        assert!((p.left - 0.3).abs() < 1e-9 && !p.open_left);
+        let left = drag_to(&m, id, HandleKind::ObjectEnd { right: false }, |h| {
+            h.at - DVec3::X * 0.4
+        });
+        let p = of(&left);
+        assert!((p.left - 0.7).abs() < 1e-6 && !p.open_left, "{p:?}");
+        let ElementKind::Object(o) = &left.kind else {
+            unreachable!()
+        };
+        assert_eq!(o.position, DVec2::ZERO);
+        let deep = drag_to(&m, id, HandleKind::PreWall { top: false }, |h| {
+            h.at - DVec3::Y * 0.125
+        });
+        assert!((of(&deep).depth - 0.3).abs() < 1e-6, "{:?}", of(&deep));
+        let high = drag_to(&m, id, HandleKind::PreWall { top: true }, |h| {
+            h.at + DVec3::Z * 0.3
+        });
+        assert!((of(&high).height - 1.5).abs() < 1e-6);
     }
 
     /// George: a wardrobe drawn out stops on the nearest wall face,
