@@ -236,6 +236,27 @@ fn a_garage_door_is_read_and_written() {
 }
 
 #[test]
+fn a_sliding_door_is_read_and_written() {
+    use creabim_core::sliding::{PocketWall, SlideKind};
+    let text = SMALL.replace(
+        "\"height\": 2.1",
+        "\"door\": { \"frame\": \"lining\", \"slide\": { \"kind\": \"pocket\", \"built_into\": \"drywall\", \"case\": 0.075 } }",
+    );
+    let m = build(&text);
+    let slide = |m: &Model| {
+        m.iter().find_map(|e| match &e.kind {
+            ElementKind::Opening(o) => o.sliding().copied(),
+            _ => None,
+        })
+    };
+    let s = slide(&m).expect("a sliding door");
+    assert_eq!((s.kind, s.wall), (SlideKind::Pocket, PocketWall::Drywall));
+    assert_eq!((s.case, s.double), (0.075, false));
+    let again = build(&creabim_spec::to_text(&creabim_spec::export(&m).spec));
+    assert_eq!(slide(&again), Some(s));
+}
+
+#[test]
 fn unknown_fields_are_errors_with_their_path_and_a_suggestion() {
     let p = problems(&SMALL.replace("\"thickness\"", "\"thikness\""));
     assert!(

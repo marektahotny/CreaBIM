@@ -10,6 +10,7 @@ use crate::paper::Anchor;
 use crate::plan::{Pen, PlanItem, PlanView};
 use creabim_core::headshape;
 use creabim_core::joinery::{division_of, sash_symbol};
+use creabim_core::sliding::SlideKind;
 use creabim_core::words::tr;
 use creabim_core::{ElementId, ElementKind, LeafOp, Model, Opening, OpeningKind};
 use glam::DVec2;
@@ -229,8 +230,15 @@ fn door_words(o: &Opening) -> String {
         fields.iter().filter(|f| f.sash.op.is_door()).collect();
     let mut out: Vec<String> = vec![];
     let n = doors.len().max(1);
-    let mut leaves = leaves_word(n);
-    if doors.len() > 1 {
+    let sliding = o.sliding();
+    let mut leaves = leaves_word(sliding.map_or(n, |s| 1 + usize::from(s.double)));
+    if let Some(s) = sliding {
+        leaves.push_str(&format!(", {}", tr(s.kind.label()).to_lowercase()));
+        if s.kind == SlideKind::Pocket {
+            leaves.push_str(&format!(" ({})", tr(s.wall.label()).to_lowercase()));
+        }
+    }
+    if doors.len() > 1 && sliding.is_none() {
         leaves.push_str(&format!(
             " ({} {} mm)",
             tr("leaves"),
@@ -254,7 +262,7 @@ fn door_words(o: &Opening) -> String {
         }
     }
     out.extend(glaze);
-    if doors.is_empty() {
+    if doors.is_empty() || sliding.is_some() {
         return out.join(", ");
     }
     let x0 = doors.iter().map(|f| f.x0).fold(f64::MAX, f64::min);
@@ -347,6 +355,27 @@ pub(crate) fn roof_finish_words(
     roof_told(model, id, w).1
 }
 
+/// The note of a sliding door: its lining, the passage it leaves and its
+/// pocket's depth. Its leaf and its rough opening stand in the sizes.
+fn slide_note(
+    d: &creabim_core::joinery::DoorSpec,
+    s: &creabim_core::sliding::SlidingDoor,
+) -> String {
+    let (w, h) = (d.nom_width, d.nom_height);
+    let size = |(a, b): (f64, f64)| format!("{} × {} mm", mm_text(a), mm_text(b));
+    let mut out = vec![];
+    if s.kind == SlideKind::Pocket {
+        out.push(tr(creabim_core::joinery::DoorFrame::Lining.label()));
+    } else {
+        out.push(tr(d.frame.label()));
+    }
+    out.push(format!("{} {}", tr("clear passage"), size((w, h))));
+    if s.kind == SlideKind::Pocket {
+        out.push(format!("{} {} mm", tr("case depth"), mm_text(s.case)));
+    }
+    out.join(", ")
+}
+
 /// What the list says of `o` where its own texts say nothing, worded
 /// as PilonDesigner's list and the lists of Slovak practice: how it is
 /// made and opens, exactly as its editor divides it (George 2026-12-16),
@@ -426,7 +455,10 @@ fn told(model: &Model, id: ElementId, o: &Opening) -> (String, String, String) {
     } else if o.kind == OpeningKind::Door {
         o.door
             .as_ref()
-            .map(|d| tr(d.frame.label()))
+            .map(|d| match o.sliding() {
+                Some(s) => slide_note(d, s),
+                None => tr(d.frame.label()),
+            })
             .unwrap_or_default()
     } else {
         // the glazing as the editor sets it (PilonDesigner's list writes
@@ -1071,6 +1103,44 @@ impl Pencil<'_> {
     }
 }
 
+/// A sliding door's leaves in its drawing, within the passage from `x0`
+/// to `x1` and up to `top`: their panes, an arrow the way each goes and
+/// the bar it is pulled by.
+fn slide_scheme(
+    p: &mut Pencil,
+    o: &Opening,
+    s: &creabim_core::sliding::SlidingDoor,
+    [x0, x1, top]: [f64; 3],
+    pt: &dyn Fn(f64, f64) -> DVec2,
+) {
+    let mid = (x0 + x1) / 2.0;
+    let leaves = if s.double {
+        p.line(pt(mid, 0.0), pt(mid, top), Pen::Cut);
+        vec![(x0, mid, -1.0), (mid, x1, 1.0)]
+    } else {
+        vec![(x0, x1, -1.0)]
+    };
+    let glazing = (division_of(o).leaves().into_iter())
+        .find(|l| l.op.is_door())
+        .and_then(|l| l.glazing);
+    for (a, b, dir) in leaves {
+        for q in glazing.map(|g| g.panes(a, b, 0.0, top)).unwrap_or_default() {
+            p.rect(pt(q[0], q[2]), pt(q[1], q[3]), Pen::Symbol);
+        }
+        let (m, run, y) = ((a + b) / 2.0, (b - a) * 0.25 * dir, 1.2);
+        p.line(pt(m - run, y), pt(m + run, y), Pen::Hidden);
+        for up in [-0.04, 0.04] {
+            p.line(
+                pt(m + run, y),
+                pt(m + run - dir * 0.06, y + up),
+                Pen::Hidden,
+            );
+        }
+        let hx = if dir < 0.0 { b - 0.07 } else { a + 0.07 };
+        p.line(pt(hx, 0.95), pt(hx, 1.05), Pen::Cut);
+    }
+}
+
 /// The drawing of one window or door, seen from outside, its bottom
 /// left corner at `at`; with its sizes under it and on its right.
 fn scheme(p: &mut Pencil, model: &Model, o: &Opening, at: DVec2, k: f64) {
@@ -1109,7 +1179,8 @@ fn scheme(p: &mut Pencil, model: &Model, o: &Opening, at: DVec2, k: f64) {
     // what is in the frame to the frame's inside
     let shape = o.profile().map(|q| q.outline());
     // a door as joinery: its leaf in its frame
-    let spec = o.door.as_ref().filter(|_| door && o.division.is_none());
+    let sliding = o.sliding();
+    let spec = (o.door.as_ref()).filter(|_| door && (o.division.is_none() || sliding.is_some()));
     let (jamb, head) = spec.map_or((0.0, 0.0), |d| d.members(w, h));
     let fw = match (&o.door, door) {
         (Some(d), true) => d.members(w, h).0,
@@ -1133,9 +1204,13 @@ fn scheme(p: &mut Pencil, model: &Model, o: &Opening, at: DVec2, k: f64) {
         // the opening lightly, the leaf in it with its handle
         part(p, &shape, [0.0, w, 0.0, h], Pen::Fine);
         part(p, &inside, [jamb, w - jamb, 0.0, h - head], Pen::Cut);
-        let hx = w - jamb - 0.07;
-        p.line(pt(hx, 1.0), pt(hx - 0.12, 1.0), Pen::Cut);
-        p.line(pt(hx, 0.95), pt(hx, 1.05), Pen::Cut);
+        if let Some(s) = sliding {
+            slide_scheme(p, o, s, [jamb, w - jamb, h - head], &pt);
+        } else {
+            let hx = w - jamb - 0.07;
+            p.line(pt(hx, 1.0), pt(hx - 0.12, 1.0), Pen::Cut);
+            p.line(pt(hx, 0.95), pt(hx, 1.05), Pen::Cut);
+        }
         xs = vec![0.0, jamb, w - jamb, w];
         let _ = d;
     } else {
@@ -1595,6 +1670,11 @@ pub fn drawing(view: ElementId, title: &str, model: &Model, kind: OpeningKind) -
         let size = |w: f64, h: f64| format!("{} × {}", num(model, w), num(model, h));
         match &o.door {
             Some(d) if door => {
+                // a pocket needs its whole case left out of the wall
+                let rough = match o.sliding() {
+                    Some(s) if s.kind == SlideKind::Pocket => s.rough(d.nom_width, d.nom_height),
+                    _ => (o.width, o.height),
+                };
                 p.text(
                     DVec2::new(mid_of(1), mid + LINE),
                     &creabim_core::joinery::leaf_size_text(o, d, &|v| num(model, v)),
@@ -1604,7 +1684,7 @@ pub fn drawing(view: ElementId, title: &str, model: &Model, kind: OpeningKind) -
                 );
                 p.text(
                     DVec2::new(mid_of(1), mid - LINE),
-                    &size(o.width, o.height),
+                    &size(rough.0, rough.1),
                     TEXT,
                     Anchor::Middle,
                     false,

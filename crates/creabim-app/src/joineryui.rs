@@ -510,6 +510,7 @@ impl CreaBimApp {
             if let Some(spec) = &ed.spec {
                 let mut d = spec.clone();
                 if let Some(old) = &o.door {
+                    d.slide = old.slide;
                     if old.frame == d.frame {
                         d.jamb = old.jamb;
                     }
@@ -530,10 +531,14 @@ impl CreaBimApp {
                     });
                     d.nom_width = (ed.w - aw).max(0.3);
                     d.nom_height = (ed.h - ah).max(1.0);
+                    let slides = d.slide.is_some();
                     creabim_core::joinery::apply_door(o, d);
-                    // the opening stays as typed, whatever the frame
-                    o.width = ed.w;
-                    o.height = ed.h;
+                    // the opening stays as typed, whatever the frame (a
+                    // sliding door's is its passage's)
+                    if !slides {
+                        o.width = ed.w;
+                        o.height = ed.h;
+                    }
                 } else {
                     o.width = ed.w;
                     o.height = ed.h;

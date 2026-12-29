@@ -2202,6 +2202,8 @@ pub fn plan_view_with(
                 // the niches the plane cuts: along it, and what each takes
                 // across it
                 let mut niches: Vec<(f64, f64, f64, f64)> = Vec::new();
+                // the sliding doors' pockets, hollow inside the wall
+                let mut pockets: Vec<(f64, f64, f64, f64)> = Vec::new();
                 // the windows cut: their edges and their frames' depths
                 let mut windows: Vec<(f64, f64, (f64, f64), f64)> = Vec::new();
                 for oid in model.dependents(e.id) {
@@ -2277,6 +2279,12 @@ pub fn plan_view_with(
                     };
                     if cut_v > c.v0 && cut_v < c.v1 {
                         gaps.push((c.u0, c.u1));
+                        // its pocket: the wall hollow beside it
+                        for v in o.pocket_voids(w) {
+                            if cut_v > v.v.0 && cut_v < v.v.1 {
+                                pockets.push((v.u.0, v.u.1, v.s.0, v.s.1));
+                            }
+                        }
                         if o.kind == OpeningKind::Door {
                             doors.push(vec![at(c.u0, -t), at(c.u1, -t), at(c.u1, t), at(c.u0, t)]);
                         }
@@ -2387,6 +2395,7 @@ pub fn plan_view_with(
                                 if n.3 >= t - 1e-6 { far } else { n.3 },
                             )
                         }))
+                        .chain(pockets.iter().copied())
                         .map(|(u0, u1, s0, s1)| {
                             [
                                 w.place(u0, lay(s0)),
@@ -2439,9 +2448,12 @@ pub fn plan_view_with(
                 }
                 // split again where niches start and end: each piece then
                 // as thick as what the niches over it leave
-                let pieces = split_at_niches(&pieces, &niches);
-                let left =
-                    |a: f64, b: f64, s0: f64, s1: f64| niche_left((a + b) / 2.0, s0, s1, &niches);
+                let pieces = split_at_niches(&split_at_niches(&pieces, &niches), &pockets);
+                let left = |a: f64, b: f64, s0: f64, s1: f64| {
+                    let u = (a + b) / 2.0;
+                    niche_left(u, s0, s1, &niches)
+                        .map_or(vec![], |band| pocket_left(u, band, &pockets))
+                };
                 if let Some((_, asm)) = creabim_core::assembly_of(model, e) {
                     // each layer between its own ends: a core runs on at a T
                     for band in creabim_core::assembly::wall_bands(asm, w) {
@@ -2454,10 +2466,12 @@ pub fn plan_view_with(
                             continue;
                         }
                         let at = |u: f64, s: f64| ends.lay(w, u, s, band.core, band.ext, &edges);
-                        for &(a, b) in &pieces {
-                            let Some((s0, s1)) = left(a, b, band.s0, band.s1) else {
-                                continue;
-                            };
+                        let parts = pieces.iter().flat_map(|&(a, b)| {
+                            left(a, b, band.s0, band.s1)
+                                .into_iter()
+                                .map(move |(s0, s1)| (a, b, s0, s1))
+                        });
+                        for (a, b, s0, s1) in parts {
                             let mut push = |points: Vec<DVec2>| {
                                 layers.push(CutPiece {
                                     id: e.id,
@@ -2537,15 +2551,14 @@ pub fn plan_view_with(
                     continue;
                 }
                 for (a, b) in pieces {
-                    let Some((s0, s1)) = left(a, b, -t, t) else {
-                        continue;
-                    };
-                    for (a, b) in between_bends(&bends, a, b) {
-                        items.push(PlanItem::Polygon {
-                            id: e.id,
-                            pen: Pen::Cut,
-                            points: wall_band(&[], &at, a, b, s0, s1),
-                        });
+                    for (s0, s1) in left(a, b, -t, t) {
+                        for (a, b) in between_bends(&bends, a, b) {
+                            items.push(PlanItem::Polygon {
+                                id: e.id,
+                                pen: Pen::Cut,
+                                points: wall_band(&[], &at, a, b, s0, s1),
+                            });
+                        }
                     }
                 }
             }
@@ -3351,6 +3364,22 @@ fn niche_left(u: f64, s0: f64, s1: f64, niches: &[(f64, f64, f64, f64)]) -> Opti
         }
     }
     (b > a + 1e-9).then_some((a, b))
+}
+
+/// What is left of `band` across a wall at `u` along it on both sides of
+/// the pockets `(u0, u1, s0, s1)` hollowed out of it there.
+fn pocket_left(u: f64, band: (f64, f64), pockets: &[(f64, f64, f64, f64)]) -> Vec<(f64, f64)> {
+    let mut out = vec![band];
+    for &(u0, u1, s0, s1) in pockets {
+        if u <= u0 || u >= u1 {
+            continue;
+        }
+        out = (out.into_iter())
+            .flat_map(|(a, b)| [(a, b.min(s0)), (a.max(s1), b)])
+            .filter(|(a, b)| b - a > 1e-9)
+            .collect();
+    }
+    out
 }
 
 fn wall_band(
@@ -4220,10 +4249,11 @@ pub fn guide_span(a: DVec2, b: DVec2) -> Option<(DVec2, DVec2)> {
 /// its leaf drawn open and the swing it sweeps. `at(u, s)` is a point
 /// `u` along the wall and `s` across it.
 #[allow(clippy::too_many_arguments)]
-/// A lift-and-slide leaf's mark in plan: a dashed arrow inside the
-/// frame, along the leaf the way it slides, a foot towards the frame
-/// where it starts (the lift) and a half head where it ends.
-fn lift_slide_marks(
+/// A sliding leaf's mark in plan: an arrow inside the frame, along the
+/// leaf the way it slides (George 2026-12-29: a sliding leaf had none);
+/// one that lifts first is dashed, with a foot towards the frame where it
+/// starts and a half head where it ends.
+fn slide_marks(
     out: &mut Vec<PlanItem>,
     id: ElementId,
     o: &creabim_core::Opening,
@@ -4232,7 +4262,7 @@ fn lift_slide_marks(
     c: &Cut,
     at: &dyn Fn(f64, f64) -> DVec2,
 ) {
-    for m in crate::opening::lift_slides(o, w, asm) {
+    for m in crate::opening::slide_marks(o, w, asm) {
         let len = m.x1 - m.x0;
         if len < 0.2 {
             continue;
@@ -4242,6 +4272,10 @@ fn lift_slide_marks(
         let (u0, u1) = (mid + dir * len * 0.1, mid + dir * len * 0.42);
         let s = m.y_in + m.inward * 0.06;
         let tick = 0.035;
+        if !m.lifts {
+            slide_arrow(out, id, at, u0, u1, s);
+            continue;
+        }
         let mut seg = |a: DVec2, b: DVec2| {
             out.push(PlanItem::Line {
                 id,
@@ -4253,6 +4287,77 @@ fn lift_slide_marks(
         seg(at(u0, s), at(u1, s));
         seg(at(u0, s), at(u0, s - m.inward * tick));
         seg(at(u1, s), at(u1 - dir * tick * 0.7, s + m.inward * tick));
+    }
+}
+
+/// An arrow along the wall from `u0` to `u1`, `s` across it: the way a
+/// leaf slides.
+fn slide_arrow(
+    out: &mut Vec<PlanItem>,
+    id: ElementId,
+    at: &dyn Fn(f64, f64) -> DVec2,
+    u0: f64,
+    u1: f64,
+    s: f64,
+) {
+    let back = (u1 - u0).signum() * 0.05;
+    for (a, b) in [
+        (at(u0, s), at(u1, s)),
+        (at(u1, s), at(u1 - back, s + 0.025)),
+        (at(u1, s), at(u1 - back, s - 0.025)),
+    ] {
+        out.push(PlanItem::Line {
+            id,
+            pen: Pen::Symbol,
+            a,
+            b,
+        });
+    }
+}
+
+/// A sliding door's leaves: shut across the passage, dashed where they
+/// stand open (in the pocket, or along the wall), and beside each an
+/// arrow the way it goes.
+fn sliding_symbol(
+    out: &mut Vec<PlanItem>,
+    id: ElementId,
+    o: &creabim_core::Opening,
+    w: &creabim_core::Wall,
+    asm: Option<&creabim_core::assembly::Assembly>,
+    c: &Cut,
+    at: &dyn Fn(f64, f64) -> DVec2,
+) {
+    let side = if o.faces_left(w) { 1.0 } else { -1.0 };
+    for l in crate::opening::slide_leaves(o, w, asm) {
+        let quad = |u: (f64, f64)| {
+            [
+                at(c.u0 + u.0, l.y.0),
+                at(c.u0 + u.1, l.y.0),
+                at(c.u0 + u.1, l.y.1),
+                at(c.u0 + u.0, l.y.1),
+            ]
+        };
+        out.push(PlanItem::Polygon {
+            id,
+            pen: Pen::Symbol,
+            points: quad(l.shut).to_vec(),
+        });
+        let open = quad(l.open);
+        for i in 0..4 {
+            out.push(PlanItem::Line {
+                id,
+                pen: Pen::Hidden,
+                a: open[i],
+                b: open[(i + 1) % 4],
+            });
+        }
+        let dir = (l.open.0 - l.shut.0).signum();
+        let (mid, len) = ((l.shut.0 + l.shut.1) / 2.0, l.shut.1 - l.shut.0);
+        // clear of the leaf and of the wall's face
+        let edge = if side > 0.0 { l.y.1 } else { -l.y.0 };
+        let s = side * (edge.max(w.thickness / 2.0) + 0.06);
+        let u = c.u0 + mid;
+        slide_arrow(out, id, at, u + dir * len * -0.2, u + dir * len * 0.2, s);
     }
 }
 
@@ -4344,7 +4449,7 @@ fn opening_symbol(
         OpeningKind::Door | OpeningKind::Niche => {}
     }
     if matches!(o.kind, OpeningKind::Window | OpeningKind::Door) {
-        lift_slide_marks(&mut out, id, o, w, asm, c, at);
+        slide_marks(&mut out, id, o, w, asm, c, at);
     }
     if o.kind == OpeningKind::Door {
         {
@@ -4385,6 +4490,10 @@ fn opening_symbol(
                         });
                     }
                 }
+                return out;
+            }
+            if o.sliding().is_some() {
+                sliding_symbol(&mut out, id, o, w, asm, c, at);
                 return out;
             }
             let left = o.faces_left(w);
