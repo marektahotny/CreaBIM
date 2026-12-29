@@ -230,16 +230,15 @@ impl CreaBimApp {
         let (fit, ink) = (self.print.fit, self.print.ink);
         if job.printer == printing::PDF {
             let default = with_pdf(&self.path, ids.len() == 1, &job.title);
-            let Some(out) = self.export_to(default) else {
-                return;
-            };
-            let bytes = printing::pdf(&job, &mut |i, got, c| {
-                let p = placement(&job.pages[i], got, fit);
-                draw_on_paper(c, &model, ids[i], &views[i], &info, p, ink);
+            self.export_to(default, move |this, out| {
+                let bytes = printing::pdf(&job, &mut |i, got, c| {
+                    let p = placement(&job.pages[i], got, fit);
+                    draw_on_paper(c, &model, ids[i], &views[i], &info, p, ink);
+                });
+                let n = job.pages.len() * job.copies as usize;
+                let r = std::fs::write(&out, bytes);
+                this.report(r, format!("Printed {n} pages to {out}"));
             });
-            let n = job.pages.len() * job.copies as usize;
-            let r = std::fs::write(&out, bytes);
-            self.report(r, format!("Printed {n} pages to {out}"));
             return;
         }
         let n = job.pages.len() * job.copies as usize;

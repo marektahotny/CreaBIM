@@ -3347,10 +3347,6 @@ impl CreaBimApp {
 
     pub(super) fn export(&mut self, what: &str) {
         self.export_inner(what);
-        // what was exported can be found from the status bar
-        if self.status.starts_with("Exported ") {
-            self.last_export = Some(self.status.clone());
-        }
     }
 
     /// The open view or sheet as DXF of version `version` (its id; the
@@ -3396,47 +3392,80 @@ impl CreaBimApp {
             self.status = "This view has no drawing to export.".into();
             return;
         };
-        let Some(out) = self.export_to(with_extension(&self.path, &format!("{name}.dxf"))) else {
-            return;
-        };
-        let r = std::fs::write(&out, text);
-        self.report(r, format!("Exported {out} ({}, {what})", version.label()));
-        if self.status.starts_with("Exported ") {
-            self.last_export = Some(self.status.clone());
+        self.export_to(
+            with_extension(&self.path, &format!("{name}.dxf")),
+            move |this, out| {
+                let r = std::fs::write(&out, text);
+                this.report(r, format!("Exported {out} ({}, {what})", version.label()));
+                if this.status.starts_with("Exported ") {
+                    this.last_export = Some(this.status.clone());
+                }
+            },
+        );
+    }
+
+    /// Write an export: `then` gets the path picked in the system's save
+    /// window, which starts next to the project with `default`'s name. A
+    /// file there already is asked about first, in the app's own window.
+    pub(super) fn export_to(
+        &mut self,
+        default: String,
+        then: impl FnOnce(&mut Self, String) + 'static,
+    ) {
+        self.save_to("Export", default, then);
+    }
+
+    /// Like [`Self::export_to`], the save window named `title`.
+    pub(super) fn save_to(
+        &mut self,
+        title: &str,
+        default: String,
+        then: impl FnOnce(&mut Self, String) + 'static,
+    ) {
+        let then = appmenu::AfterSave::new(then);
+        if cfg!(test) {
+            return self.save_to_path(default, then);
         }
-    }
-
-    /// Where to write an export: asked with the system's save window, which
-    /// starts next to the project with `default`'s name.
-    pub(super) fn export_to(&mut self, default: String) -> Option<String> {
-        let out = if cfg!(test) {
-            Some(default)
-        } else {
-            Self::ask_export(default)
-        }?;
-        self.last_export_dir = std::path::absolute(&out)
-            .ok()
-            .and_then(|p| p.parent().map(|d| d.to_path_buf()));
-        Some(out)
-    }
-
-    fn ask_export(default: String) -> Option<String> {
-        let ext = std::path::Path::new(&default)
+        // a bare name starts in the project's folder
+        let mut full = std::path::PathBuf::from(&default);
+        if full.parent().is_none_or(|p| p.as_os_str().is_empty()) {
+            if let Some(dir) = std::path::Path::new(&self.path).parent() {
+                full = dir.join(&default);
+            }
+        }
+        let full = std::path::absolute(&full)
+            .map(|p| p.display().to_string())
+            .unwrap_or(default);
+        let ext = std::path::Path::new(&full)
             .extension()
             .and_then(|e| e.to_str())
             .unwrap_or("")
             .to_string();
-        let full = std::path::absolute(&default)
-            .map(|p| p.display().to_string())
-            .unwrap_or(default);
         let asked = std::time::Instant::now();
-        let picked = crate::files::pick_save(&full, "Export", &ext);
-        // a save window that closes at once never opened (no file picker
-        // on this system): write next to the project as before
-        if picked.is_none() && asked.elapsed() < std::time::Duration::from_millis(300) {
-            return Some(full);
+        let out = match crate::files::pick_save_path(&full, title, &ext) {
+            Some(out) => out,
+            // a save window that closes at once never opened (no file picker
+            // on this system): write next to the project as before
+            None if asked.elapsed() < std::time::Duration::from_millis(300) => full,
+            None => return,
+        };
+        if crate::files::ask_overwrite(&out) {
+            self.ask_overwrite(out, appmenu::OverwriteThen::Write(then));
+        } else {
+            self.save_to_path(out, then);
         }
-        picked
+    }
+
+    /// The path is settled: write there.
+    pub(super) fn save_to_path(&mut self, out: String, then: appmenu::AfterSave) {
+        self.last_export_dir = std::path::absolute(&out)
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+        then.run(self, out);
+        // what was exported can be found from the status bar
+        if self.status.starts_with("Exported ") {
+            self.last_export = Some(self.status.clone());
+        }
     }
 
     /// Open the folder the last export went to, in the system's file browser.
@@ -3451,114 +3480,111 @@ impl CreaBimApp {
     fn export_inner(&mut self, what: &str) {
         match what {
             "export.glb" => {
-                let Some(out) = self.export_to(with_extension(&self.path, "glb")) else {
-                    return;
-                };
-                let r = std::fs::write(&out, creabim_exchange::gltf::export_glb(self.doc.model()));
-                self.report(r, format!("Exported {out}. In Blender: File > Import > glTF, or use the CreaBIM add-on."));
+                self.export_to(with_extension(&self.path, "glb"), move |this, out| {
+                let r = std::fs::write(&out, creabim_exchange::gltf::export_glb(this.doc.model()));
+                this.report(r, format!("Exported {out}. In Blender: File > Import > glTF, or use the CreaBIM add-on."));
+                });
             }
             "export.fbx" => {
-                let Some(out) = self.export_to(with_extension(&self.path, "fbx")) else {
-                    return;
-                };
-                let bytes = creabim_exchange::fbx::export_fbx(self.doc.model(), &stem(&self.path));
-                let r = std::fs::write(&out, bytes);
-                self.report(r, format!("Exported {out}"));
+                self.export_to(with_extension(&self.path, "fbx"), move |this, out| {
+                    let bytes =
+                        creabim_exchange::fbx::export_fbx(this.doc.model(), &stem(&this.path));
+                    let r = std::fs::write(&out, bytes);
+                    this.report(r, format!("Exported {out}"));
+                });
             }
             "export.gbxml" => {
                 let default = with_extension(&self.path, "xml");
                 let default = format!("{}-gbxml.xml", default.trim_end_matches(".xml"));
-                let Some(out) = self.export_to(default) else {
-                    return;
-                };
-                let (text, warnings) = creabim_geom::gbxml::export(self.doc.model());
-                let r = std::fs::write(&out, text);
-                let ok = r.is_ok();
-                self.report(r, format!("Exported {out}"));
-                if ok && !warnings.is_empty() {
-                    let shown: Vec<&str> = warnings.iter().take(3).map(|s| s.as_str()).collect();
-                    let more = warnings.len().saturating_sub(shown.len());
-                    self.status = format!(
-                        "{}: {}{}",
-                        self.status,
-                        shown.join(" · "),
-                        if more > 0 {
-                            format!(" (+{more})")
-                        } else {
-                            String::new()
-                        }
-                    );
-                }
+                self.export_to(default, move |this, out| {
+                    let (text, warnings) = creabim_geom::gbxml::export(this.doc.model());
+                    let r = std::fs::write(&out, text);
+                    let ok = r.is_ok();
+                    this.report(r, format!("Exported {out}"));
+                    if ok && !warnings.is_empty() {
+                        let shown: Vec<&str> =
+                            warnings.iter().take(3).map(|s| s.as_str()).collect();
+                        let more = warnings.len().saturating_sub(shown.len());
+                        this.status = format!(
+                            "{}: {}{}",
+                            this.status,
+                            shown.join(" · "),
+                            if more > 0 {
+                                format!(" (+{more})")
+                            } else {
+                                String::new()
+                            }
+                        );
+                    }
+                });
             }
             "export.fcstd" => {
-                let Some(out) = self.export_to(with_extension(&self.path, "FCStd")) else {
-                    return;
-                };
-                let r =
-                    creabim_exchange::freecad::export_fcstd(self.doc.model(), &stem(&self.path))
-                        .map_err(|e| e.to_string())
-                        .and_then(|b| std::fs::write(&out, b).map_err(|e| e.to_string()));
-                self.report(r, format!("Exported {out}"));
+                self.export_to(with_extension(&self.path, "FCStd"), move |this, out| {
+                    let r = creabim_exchange::freecad::export_fcstd(
+                        this.doc.model(),
+                        &stem(&this.path),
+                    )
+                    .map_err(|e| e.to_string())
+                    .and_then(|b| std::fs::write(&out, b).map_err(|e| e.to_string()));
+                    this.report(r, format!("Exported {out}"));
+                });
             }
             "export.ifcx" => {
-                let Some(out) = self.export_to(with_extension(&self.path, "ifcx")) else {
-                    return;
-                };
-                let r = std::fs::write(&out, creabim_ifc::export_ifcx(self.doc.model()));
-                self.report(r, format!("Exported {out}"));
+                self.export_to(with_extension(&self.path, "ifcx"), move |this, out| {
+                    let r = std::fs::write(&out, creabim_ifc::export_ifcx(this.doc.model()));
+                    this.report(r, format!("Exported {out}"));
+                });
             }
             // first how walls and slabs go out (MU20), then where
             "export.ifc4" => self.ifc_dialog = true,
             "export.fragment" => {
                 let default = with_extension(&self.path, "json");
                 let default = format!("{}-fragment.json", default.trim_end_matches(".json"));
-                let Some(out) = self.export_to(default) else {
-                    return;
-                };
-                let (text, warnings) = creabim_geom::fragment::export(self.doc.model());
-                let r = std::fs::write(&out, text);
-                let ok = r.is_ok();
-                self.report(r, format!("Exported {out} for ISOVER Fragment"));
-                if ok && !warnings.is_empty() {
-                    let shown: Vec<&str> = warnings.iter().take(3).map(|s| s.as_str()).collect();
-                    let more = warnings.len().saturating_sub(shown.len());
-                    self.status = format!(
-                        "{}: {}{}",
-                        self.status,
-                        shown.join(" · "),
-                        if more > 0 {
-                            format!(" (+{more})")
-                        } else {
-                            String::new()
-                        }
-                    );
-                }
+                self.export_to(default, move |this, out| {
+                    let (text, warnings) = creabim_geom::fragment::export(this.doc.model());
+                    let r = std::fs::write(&out, text);
+                    let ok = r.is_ok();
+                    this.report(r, format!("Exported {out} for ISOVER Fragment"));
+                    if ok && !warnings.is_empty() {
+                        let shown: Vec<&str> =
+                            warnings.iter().take(3).map(|s| s.as_str()).collect();
+                        let more = warnings.len().saturating_sub(shown.len());
+                        this.status = format!(
+                            "{}: {}{}",
+                            this.status,
+                            shown.join(" · "),
+                            if more > 0 {
+                                format!(" (+{more})")
+                            } else {
+                                String::new()
+                            }
+                        );
+                    }
+                });
             }
             "export.xlsx" => {
-                let Some(out) = self.export_to(with_extension(&self.path, "xlsx")) else {
-                    return;
-                };
-                let model = self.doc.model();
-                let n = creabim_geom::xlsx::schedules(model).len();
-                let r = creabim_geom::xlsx::schedules_xlsx(model, &stem(&self.path))
-                    .and_then(|b| std::fs::write(&out, b).map_err(|e| e.to_string()));
-                self.report(r, format!("Exported {n} schedules and a summary to {out}"));
+                self.export_to(with_extension(&self.path, "xlsx"), move |this, out| {
+                    let model = this.doc.model();
+                    let n = creabim_geom::xlsx::schedules(model).len();
+                    let r = creabim_geom::xlsx::schedules_xlsx(model, &stem(&this.path))
+                        .and_then(|b| std::fs::write(&out, b).map_err(|e| e.to_string()));
+                    this.report(r, format!("Exported {n} schedules and a summary to {out}"));
+                });
             }
             "export.pdf" if !cfg!(test) => {
                 self.sheets_export_open = true;
             }
             "export.pdf" => {
-                let Some(out) = self.export_to(with_extension(&self.path, "pdf")) else {
-                    return;
-                };
-                if sheets::sheets(self.doc.model()).is_empty() {
-                    self.status = "There are no sheets to export yet.".into();
-                } else {
-                    let pdf = sheets::sheets_pdf(self.doc.model(), &self.sheet_info());
-                    let r = std::fs::write(&out, pdf);
-                    let n = sheets::sheets(self.doc.model()).len();
-                    self.report(r, format!("Exported {n} sheets to {out}"));
-                }
+                self.export_to(with_extension(&self.path, "pdf"), move |this, out| {
+                    if sheets::sheets(this.doc.model()).is_empty() {
+                        this.status = "There are no sheets to export yet.".into();
+                    } else {
+                        let pdf = sheets::sheets_pdf(this.doc.model(), &this.sheet_info());
+                        let r = std::fs::write(&out, pdf);
+                        let n = sheets::sheets(this.doc.model()).len();
+                        this.report(r, format!("Exported {n} sheets to {out}"));
+                    }
+                });
             }
             "export.summary" => {
                 let number = creabim_geom::doclist::SUMMARY_NUMBER;
@@ -3576,12 +3602,11 @@ impl CreaBimApp {
                     .map(|d| d.to_path_buf())
                     .unwrap_or_default();
                 let default = dir.join(format!("{name}.docx"));
-                let Some(out) = self.export_to(default.to_string_lossy().into_owned()) else {
-                    return;
-                };
-                let docx = creabim_geom::reports::Report::Summary.docx(self.doc.model());
-                let r = std::fs::write(&out, docx);
-                self.report(r, format!("Exported the summary report to {out}"));
+                self.export_to(default.to_string_lossy().into_owned(), move |this, out| {
+                    let docx = creabim_geom::reports::Report::Summary.docx(this.doc.model());
+                    let r = std::fs::write(&out, docx);
+                    this.report(r, format!("Exported the summary report to {out}"));
+                });
             }
             "export.firereport" => {
                 let number = creabim_geom::firereport::NUMBER;
@@ -3599,29 +3624,28 @@ impl CreaBimApp {
                     .map(|d| d.to_path_buf())
                     .unwrap_or_default();
                 let default = dir.join(format!("{name}.docx"));
-                let Some(out) = self.export_to(default.to_string_lossy().into_owned()) else {
-                    return;
-                };
-                let docx = creabim_geom::reports::Report::Fire.docx(self.doc.model());
-                let r = std::fs::write(&out, docx);
-                self.report(r, format!("Exported the fire safety report to {out}"));
+                self.export_to(default.to_string_lossy().into_owned(), move |this, out| {
+                    let docx = creabim_geom::reports::Report::Fire.docx(this.doc.model());
+                    let r = std::fs::write(&out, docx);
+                    this.report(r, format!("Exported the fire safety report to {out}"));
+                });
             }
             "export.svg" => {
                 if let Some(sheet) = self.active_view.filter(|id| self.is_sheet(*id)) {
                     let number = sheets::sheet_of(self.doc.model(), sheet)
                         .map(|s| s.number.clone())
                         .unwrap_or_default();
-                    let Some(out) =
-                        self.export_to(with_extension(&self.path, &format!("{number}.svg")))
-                    else {
-                        return;
-                    };
-                    if let Some(svg) =
-                        sheets::sheet_svg(self.doc.model(), sheet, &self.sheet_info())
-                    {
-                        let r = std::fs::write(&out, svg);
-                        self.report(r, format!("Exported {out}"));
-                    }
+                    self.export_to(
+                        with_extension(&self.path, &format!("{number}.svg")),
+                        move |this, out| {
+                            if let Some(svg) =
+                                sheets::sheet_svg(this.doc.model(), sheet, &this.sheet_info())
+                            {
+                                let r = std::fs::write(&out, svg);
+                                this.report(r, format!("Exported {out}"));
+                            }
+                        },
+                    );
                 } else if let Some(view) = self.active_view {
                     let name = self
                         .doc
@@ -3630,15 +3654,15 @@ impl CreaBimApp {
                         .map(|e| e.name.replace(' ', "-"))
                         .unwrap_or_default();
                     let scale = self.view(view).map_or(100.0, |v| v.scale);
-                    let Some(out) =
-                        self.export_to(with_extension(&self.path, &format!("{name}.svg")))
-                    else {
-                        return;
-                    };
-                    if let Some(d) = self.drawing(view) {
-                        let r = std::fs::write(&out, d.to_svg(scale));
-                        self.report(r, format!("Exported {out} at 1:{scale:.0}"));
-                    }
+                    self.export_to(
+                        with_extension(&self.path, &format!("{name}.svg")),
+                        move |this, out| {
+                            if let Some(d) = this.drawing(view) {
+                                let r = std::fs::write(&out, d.to_svg(scale));
+                                this.report(r, format!("Exported {out} at 1:{scale:.0}"));
+                            }
+                        },
+                    );
                 }
             }
             _ => {}
@@ -5779,6 +5803,9 @@ impl CreaBimApp {
             size,
         });
         self.shell.focus_popup = true;
+        // the page is placed by the next frame: without asking for it the
+        // window showed only after a key or the mouse woke the app
+        ctx.request_repaint();
     }
 
     pub(super) fn hide_overwrite_dialog(&mut self) {

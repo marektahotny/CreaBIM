@@ -1121,18 +1121,13 @@ impl CreaBimApp {
 
     fn save_style_pack(&mut self, pack: &StylePack) {
         let file = format!("{}.json", pack.name.to_lowercase().replace(' ', "-"));
-        let Some(path) = crate::files::file_dialog()
-            .set_title(crate::i18n::tr("Save style pack"))
-            .set_file_name(file)
-            .add_filter("Style pack", &["json"])
-            .save_file()
-        else {
-            return;
-        };
         let mut p = pack.clone();
         p.default = false;
-        let r = std::fs::write(&path, p.to_json());
-        self.report(r, format!("Saved {}.", path.display()));
+        let json = p.to_json();
+        self.save_to("Save style pack", file, move |this, path| {
+            let r = std::fs::write(&path, json);
+            this.report(r, format!("Saved {path}."));
+        });
     }
 
     fn load_style_pack(&mut self) {

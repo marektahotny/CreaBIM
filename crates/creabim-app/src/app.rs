@@ -6931,12 +6931,12 @@ impl CreaBimApp {
                 "clean" => info.pad.retain(|i| !(i.todo && i.done)),
                 ext => {
                     let stem = stem(&self.path);
-                    if let Some(path) = self.export_to(format!("{stem} notes.{ext}")) {
-                        self.status = match std::fs::write(&path, &md) {
+                    self.export_to(format!("{stem} notes.{ext}"), move |this, path| {
+                        this.status = match std::fs::write(&path, &md) {
                             Ok(()) => format!("Saved the notes to {path}."),
                             Err(e) => format!("Couldn't save: {e}"),
                         };
-                    }
+                    });
                 }
             }
         }
@@ -9299,18 +9299,17 @@ impl CreaBimApp {
                 with_extension(&self.path, "pdf")
             };
             let pdf = sheets::sheets_pdf_of(model, &info, &ids);
-            let Some(out) = self.export_to(default) else {
-                return;
-            };
-            let r = std::fs::write(&out, pdf);
-            let n = ids.len();
-            self.report(
-                r,
-                format!(
-                    "Exported {n} sheet{} to {out}",
-                    if n == 1 { "" } else { "s" }
-                ),
-            );
+            self.export_to(default, move |this, out| {
+                let r = std::fs::write(&out, pdf);
+                let n = ids.len();
+                this.report(
+                    r,
+                    format!(
+                        "Exported {n} sheet{} to {out}",
+                        if n == 1 { "" } else { "s" }
+                    ),
+                );
+            });
             return;
         }
         // a PDF each, named by number and name, in a folder

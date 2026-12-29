@@ -303,16 +303,15 @@ impl CreaBimApp {
     }
 
     fn save_mark_rules(&mut self, rules: &MarkRules) {
-        let Some(path) = crate::files::file_dialog()
-            .set_title(crate::i18n::tr("Save mark numbering"))
-            .set_file_name("mark-numbering.json")
-            .add_filter("Mark numbering", &["json"])
-            .save_file()
-        else {
-            return;
-        };
-        let r = std::fs::write(&path, rules.to_json());
-        self.report(r, format!("Saved {}.", path.display()));
+        let json = rules.to_json();
+        self.save_to(
+            "Save mark numbering",
+            "mark-numbering.json".into(),
+            move |this, path| {
+                let r = std::fs::write(&path, json);
+                this.report(r, format!("Saved {path}."));
+            },
+        );
     }
 
     fn load_mark_rules(&mut self) {
