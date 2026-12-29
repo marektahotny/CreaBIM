@@ -7,6 +7,7 @@
 
 use super::*;
 use creabim_core::catalogue::heat::{self, HeatKind};
+use creabim_core::catalogue::{Sanitary, ShowerShape, SHOWER_MAX, SHOWER_STEP};
 use creabim_core::objects::{
     self, CatalogueObject, IfcKind, Mount, ObjectCategory, ObjectType, IFC_CLASSES,
 };
@@ -679,6 +680,52 @@ pub(super) fn length_field(
     };
     *o = s;
     Some("Object length")
+}
+
+/// A catalogue bath or shower (George 2026-12-29): a shower's shape,
+/// width and depth, each by 100 mm, and either one's mirror image, its
+/// connections on the other side. Returns what it is to become.
+pub(super) fn sanitary_fields(
+    ui: &mut egui::Ui,
+    model: &Model,
+    e: &creabim_core::Element,
+) -> Option<Sanitary> {
+    let was = objects::sanitary_of(model, e)?;
+    let mut to = was;
+    if was.shower {
+        crate::props::row(ui, "Shape", |ui| {
+            egui::ComboBox::from_id_salt("sanitary.shape")
+                .selected_text(crate::i18n::t(to.shape.label()))
+                .icon(crate::props::combo_icon)
+                .show_ui(ui, |ui| {
+                    for s in ShowerShape::ALL {
+                        ui.selectable_value(&mut to.shape, s, crate::i18n::t(s.label()));
+                    }
+                });
+        });
+        for (label, id, v) in [
+            ("Width", "sanitary.width", &mut to.width),
+            ("Depth", "sanitary.depth", &mut to.depth),
+        ] {
+            crate::props::row(ui, label, |ui| {
+                egui::ComboBox::from_id_salt(id)
+                    .selected_text(format!("{v} mm"))
+                    .icon(crate::props::combo_icon)
+                    .show_ui(ui, |ui| {
+                        let sizes = was.shape.min_size()..=SHOWER_MAX;
+                        for s in sizes.step_by(SHOWER_STEP as usize) {
+                            ui.selectable_value(v, s, format!("{s} mm"));
+                        }
+                    });
+            });
+        }
+    }
+    crate::props::row(ui, "Mirrored", |ui| {
+        crate::props::switch(ui, &mut to.mirrored, "").on_hover_text(crate::i18n::t(
+            "The mirror image: its water and waste connections on the other side",
+        ));
+    });
+    (to != was).then_some(to)
 }
 
 /// A distribution board's enclosure (George 2026-12-17): the modules its

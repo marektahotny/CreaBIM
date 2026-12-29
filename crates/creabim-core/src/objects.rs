@@ -1894,6 +1894,59 @@ pub fn stretch(model: &Model, e: &Element, len: f64, keep_left: bool) -> Option<
     Some(out)
 }
 
+/// The bath or shower a placed object is, when it is one of the
+/// catalogue's: its size and hand can be changed.
+pub fn sanitary_of(model: &Model, e: &Element) -> Option<crate::catalogue::Sanitary> {
+    crate::catalogue::Sanitary::of_key(base_type_of(model, e)?.catalogue.as_deref()?)
+}
+
+/// The changes that make the placed bath or shower `id` the one `to`
+/// says: its type of that size and hand added when the model lacks it.
+/// Its back stays on the wall, and so does the end the screen leaves
+/// closed (the left; the right of a mirrored one). None for another
+/// object or when nothing changes.
+pub fn set_sanitary(
+    model: &Model,
+    id: ElementId,
+    mut to: crate::catalogue::Sanitary,
+) -> Option<Transaction> {
+    let before = model.get(id)?.clone();
+    let was = sanitary_of(model, &before)?;
+    to.shower = was.shower;
+    if to.shower {
+        let (min, max) = (to.shape.min_size(), crate::catalogue::SHOWER_MAX);
+        to.width = to.width.clamp(min, max);
+        to.depth = to.depth.clamp(min, max);
+    } else {
+        to.shape = Default::default();
+    }
+    if to == was {
+        return None;
+    }
+    let c = to.object();
+    let (mut tx, type_id) = add_to_model(model, &c);
+    tx.label = if to.mirrored != was.mirrored {
+        "Mirror object".into()
+    } else if to.shape != was.shape {
+        "Object shape".into()
+    } else {
+        "Object size".into()
+    };
+    let mut after = before.clone();
+    // a name of its own stays
+    if after.name == was.object().name {
+        after.name = c.name.clone();
+    }
+    after.of_type = Some(crate::TypeRef::new(type_id));
+    if let ElementKind::Object(o) = &mut after.kind {
+        o.own = None;
+        let along = o.to_plan(DVec2::X) - o.to_plan(DVec2::ZERO);
+        let half = (to.width as f64 - was.width as f64) / 2000.0;
+        o.position += along * if to.mirrored { -half } else { half };
+    }
+    Some(tx.replace(before, after))
+}
+
 /// A new object of type `type_id`, at no height (the caller sets the
 /// type's own [`ObjectType::offset`]).
 pub fn instance(

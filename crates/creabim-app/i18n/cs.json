@@ -14426,5 +14426,20 @@
   "Length of the WC": "Délka WC",
   "Free space before the pan": "Volný prostor před mísou",
   "Plan dimensions": "Půdorysné rozměry",
-  "no bed drawn": "bez postele"
+  "no bed drawn": "bez postele",
+  "Chamfered corner": "Se zkosenou hranou",
+  "Rounded corner": "Se zaoblenou hranou",
+  "Mirrored": "Zrcadlově",
+  "The mirror image: its water and waste connections on the other side": "Zrcadlový obraz: přívody vody a odpad na opačné straně",
+  "Mirror object": "Zrcadlit objekt",
+  "Object shape": "Tvar objektu",
+  "Object size": "Velikost objektu",
+  "Bath {} × {}": "Vana {} × {}",
+  "Bath {} × {}, mirrored": "Vana {} × {}, zrcadlově",
+  "Shower {} × {}": "Sprcha {} × {}",
+  "Shower {} × {}, chamfered": "Sprcha {} × {}, zkosená",
+  "Shower {} × {}, rounded": "Sprcha {} × {}, zaoblená",
+  "Shower {} × {}, mirrored": "Sprcha {} × {}, zrcadlově",
+  "Shower {} × {}, chamfered, mirrored": "Sprcha {} × {}, zkosená, zrcadlově",
+  "Shower {} × {}, rounded, mirrored": "Sprcha {} × {}, zaoblená, zrcadlově"
 }
