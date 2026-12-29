@@ -140,7 +140,7 @@ impl Layout {
 }
 
 /// The order element categories are listed in: as a house is built.
-pub const CATEGORY_ORDER: [&str; 34] = [
+pub const CATEGORY_ORDER: [&str; 35] = [
     "Openings cut",
     "Walled-up openings",
     "Backfill",
