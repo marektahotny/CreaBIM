@@ -1409,6 +1409,8 @@ pub fn lintels_for(
     let Some(ElementKind::Wall(w)) = model.get(o.host).map(|e| &e.kind) else {
         return Err("The opening has no wall.".into());
     };
+    // over the whole rough opening of a sliding door's pocket
+    let o = o.structural();
     let Some(p) = fit(set.family, set.width, o.width) else {
         return Err(format!(
             "The opening is {} mm wide: no {} {} mm wide spans it. Use an RC lintel or a U-profile.",
@@ -1464,6 +1466,7 @@ pub fn fitted(model: &Model, b: &Beam) -> Option<Beam> {
 /// resting `c.bearing` on each side. Insulation only outside and under,
 /// each its own thickness, no render: it is laid into the formwork.
 fn place_cast(model: &Model, b: &Beam, c: CastLintel, o: &Opening, w: &Wall) -> Beam {
+    let o = &o.structural();
     let d = w.direction();
     let n = d.perp();
     let (ext, int) = crate::walls::core_span(model, w);
@@ -1599,7 +1602,7 @@ pub fn cast_lintel(model: &Model, opening: ElementId) -> Option<Element> {
         opening: Some(opening),
         across: 0.0,
         mark_at: None,
-        cast: Some(CastLintel::usual(o.width)),
+        cast: Some(CastLintel::usual(o.structural().width)),
     });
     let b = fitted(model, &b)?;
     Some(Element::new(RC_LINTEL, ElementKind::Beam(b)))
@@ -1687,6 +1690,7 @@ pub fn free_cast_lintel(
 }
 
 fn place(model: &Model, b: &Beam, l: &Lintel, p: &LintelProduct, o: &Opening, w: &Wall) -> Beam {
+    let o = &o.structural();
     let d = w.direction();
     let n = d.perp();
     let (ext, int) = crate::walls::core_span(model, w);
@@ -1872,6 +1876,7 @@ pub fn lintel_issue(model: &Model, b: &Beam) -> Option<String> {
     let ElementKind::Opening(o) = &model.get(l.opening?)?.kind else {
         return None;
     };
+    let o = o.structural();
     if o.width > p.max_span + 1e-6 {
         return Some(format!(
             "{}: the opening is {:.0} mm, the lintel spans {:.0} mm at most",

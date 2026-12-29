@@ -1168,6 +1168,9 @@ fn room_class(
 
 /// Whether a door's leaves slide (one that opens at least, none turning).
 fn slides(o: &crate::Opening) -> bool {
+    if o.sliding().is_some() {
+        return true;
+    }
     let (fields, _) = crate::joinery::division_of(o).layout_of(
         true,
         o.width,

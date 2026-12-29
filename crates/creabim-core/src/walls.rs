@@ -826,7 +826,15 @@ pub fn clamp_opening(model: &Model, o: &mut Opening) {
         return;
     };
     let (lo, hi) = clear_span(model, o.host);
-    if hi - lo >= o.width - 1e-9 {
+    // a sliding door's pocket lies in the wall too
+    let r = o.structural();
+    let (before, after) = (
+        (o.offset - r.offset).max(0.0),
+        (r.offset + r.width - o.offset - o.width).max(0.0),
+    );
+    if hi - lo >= before + o.width + after - 1e-9 {
+        o.offset = o.offset.clamp(lo + before, hi - o.width - after);
+    } else if hi - lo >= o.width - 1e-9 {
         o.offset = o.offset.clamp(lo, hi - o.width);
     } else {
         o.offset = o.offset.clamp(0.0, (w.length() - o.width).max(0.0));

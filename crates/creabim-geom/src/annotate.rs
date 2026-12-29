@@ -3352,9 +3352,12 @@ pub fn annotations_of(
                         // its widest leaf, and how far from the wall's
                         // middle the arcs reach, as the plan draws them
                         // (nothing swings in a garage door)
-                        let swing = if o.is_garage() { 0.0 } else { w };
+                        // nor in a sliding one, which may hang on the wall
+                        let still = o.is_garage() || o.sliding().is_some();
+                        let swing = if still { 0.0 } else { w };
+                        let off = o.sliding().map_or(0.0, |_| 0.15);
                         let (leaf, reach) = leaf_reach(model, o, wall)
-                            .unwrap_or((swing, wall.thickness / 2.0 + swing));
+                            .unwrap_or((swing, wall.thickness / 2.0 + swing + off));
                         Some((write(w), under, wall.thickness / 2.0, left, leaf, reach))
                     }
                     _ => None,

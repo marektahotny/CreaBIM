@@ -164,6 +164,7 @@ pub const CATEGORY_ORDER: [&str; 34] = [
     "Ceilings",
     "Railings",
     "Doors",
+    "Door pockets",
     "Windows",
     "Thresholds",
     "Outer sills",
@@ -277,6 +278,19 @@ fn lintel_label(model: &Model, e: &crate::Element) -> Option<String> {
     ))
 }
 
+/// What the pockets of the sliding doors in wall `id` take out of it.
+fn pocket_voids(model: &Model, id: ElementId, w: &crate::Wall) -> Vec<crate::sliding::Void> {
+    model
+        .dependents(id)
+        .into_iter()
+        .filter_map(|d| match &model.get(d)?.kind {
+            ElementKind::Opening(o) => Some(o.pocket_voids(w)),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
 /// The measure of the whole element (its category, level, quantity and
 /// thickness) as its sizes give it.
 fn measured(
@@ -306,6 +320,12 @@ fn measured(
                     _ => None,
                 })
                 .sum();
+            // and so does a sliding door's pocket
+            let niches = niches
+                + pocket_voids(model, e.id, w)
+                    .iter()
+                    .map(crate::sliding::Void::volume)
+                    .sum::<f64>();
             // measured on its joined footprint, so where two walls meet
             // the corner is counted once (A7-13)
             let along = joins
@@ -737,6 +757,16 @@ pub fn lines(model: &Model) -> Vec<Line> {
             _ => None,
         };
         if let Some((_, asm)) = layered {
+            // what the doors' pockets take out of each layer: its volume,
+            // and its area where they take the whole of it
+            let pockets = match &e.kind {
+                ElementKind::Wall(w) if e.free.is_none() => pocket_voids(model, e.id, w),
+                _ => vec![],
+            };
+            let bands = match &e.kind {
+                ElementKind::Wall(w) if !pockets.is_empty() => crate::assembly::wall_bands(asm, w),
+                _ => vec![],
+            };
             // a tapering wall's core is what gets thinner
             let core = match &e.kind {
                 ElementKind::Wall(w) if e.free.is_none() => {
@@ -751,6 +781,17 @@ pub fn lines(model: &Model) -> Vec<Line> {
                 if l.function == LayerFunction::AirGap && l.material.is_none() {
                     continue;
                 }
+                let (mut less_area, mut less_volume) = (0.0, 0.0);
+                if let Some(b) = bands.get(i) {
+                    for v in &pockets {
+                        let face = (v.u.1 - v.u.0) * (v.v.1 - v.v.0);
+                        let deep = (v.s.1.min(b.s1) - v.s.0.max(b.s0)).max(0.0);
+                        less_volume += face * deep;
+                        if deep > 0.5 * (b.s1 - b.s0) {
+                            less_area += face;
+                        }
+                    }
+                }
                 out.push(Line {
                     element: e.id,
                     category,
@@ -759,7 +800,8 @@ pub fn lines(model: &Model) -> Vec<Line> {
                     layer: Some((i, l.function)),
                     thickness: l.thickness * core,
                     quantity: Quantity {
-                        volume: whole.area * l.thickness * fill * core,
+                        area: (whole.area - less_area).max(0.0),
+                        volume: (whole.area * l.thickness * fill * core - less_volume).max(0.0),
                         ..whole
                     },
                     perimeter: 0.0,
@@ -787,6 +829,33 @@ pub fn lines(model: &Model) -> Vec<Line> {
                 }),
             });
         }
+    }
+    // the pockets sliding doors go into, by what they are built into and
+    // their size
+    for e in model.iter() {
+        let ElementKind::Opening(o) = &e.kind else {
+            continue;
+        };
+        let Some(label) = crate::sliding::pocket_label(o) else {
+            continue;
+        };
+        out.push(Line {
+            element: e.id,
+            category: "Door pockets",
+            level: match model.get(o.host).map(|h| &h.kind) {
+                Some(ElementKind::Wall(w)) => Some(w.level),
+                _ => None,
+            },
+            material: None,
+            layer: None,
+            thickness: 0.0,
+            quantity: Quantity {
+                count: 1,
+                ..Default::default()
+            },
+            perimeter: 0.0,
+            label: Some(label),
+        });
     }
     // door thresholds: pieces of a material and size, as long as the
     // clear width between the jambs and as deep as the frame

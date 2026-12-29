@@ -6,7 +6,8 @@
 use crate::wall::Cut;
 use crate::TriMesh;
 use creabim_core::assembly::Assembly;
-use creabim_core::joinery::{Field, FrameNode};
+use creabim_core::joinery::{DoorSpec, Field, FrameNode};
+use creabim_core::sliding::{SlideKind, SlidingDoor};
 use creabim_core::{garage, headshape};
 use creabim_core::{LeafOp, Opening, OpeningFrame, OpeningKind, Wall};
 use glam::{DVec2, DVec3};
@@ -87,8 +88,8 @@ pub fn opening_boxes(o: &Opening, wall: &Wall, asm: Option<&Assembly>) -> Vec<Pa
 
 /// Each door leaf whole, solid or glazed: what swings in a plan.
 pub fn leaf_boxes(o: &Opening, wall: &Wall, asm: Option<&Assembly>) -> Vec<PartBox> {
-    // nothing swings in a garage door
-    if o.is_garage() {
+    // nothing swings in a garage door or a sliding one
+    if o.is_garage() || o.sliding().is_some() {
         return vec![];
     }
     let mut out = all_boxes(o, wall, asm);
@@ -235,7 +236,10 @@ fn all_boxes(o: &Opening, wall: &Wall, asm: Option<&Assembly>) -> Vec<PartBox> {
     };
     // jambs and head, round every opening
     // a door as joinery: its frame is what its leaf leaves of the opening
+    let sliding = o.sliding();
+    let pocket = o.pocket_span(wall);
     let (jw, hh) = match (&o.door, o.kind, &o.division) {
+        (Some(d), ..) if sliding.is_some() => d.members(w, h),
         (Some(d), OpeningKind::Door, None) => d.members(w, h),
         // a divided door in its own frame, as the editor and the list
         // draw it
@@ -249,10 +253,23 @@ fn all_boxes(o: &Opening, wall: &Wall, asm: Option<&Assembly>) -> Vec<PartBox> {
         _ => (fw, fw),
     };
     let fw = jw;
-    add(Part::Frame, b(0.0, -hd, 0.0), b(fw, hd, h));
-    add(Part::Frame, b(w - fw, -hd, 0.0), b(w, hd, h));
+    // the middle of a pocket and half the slot its lining leaves open for
+    // the leaf, as built (before it is turned across)
+    let slot = sliding.zip(pocket).map(|(s, (a, c))| {
+        let m = (a + c) / 2.0;
+        (if across { -m } else { m }, s.inside() / 2.0)
+    });
+    for (x0, x1) in [(0.0, fw), (w - fw, w)] {
+        match slot {
+            Some((m, half)) => {
+                add(Part::Frame, b(x0, -hd, 0.0), b(x1, m - half, h));
+                add(Part::Frame, b(x0, m + half, 0.0), b(x1, hd, h));
+            }
+            None => add(Part::Frame, b(x0, -hd, 0.0), b(x1, hd, h)),
+        }
+    }
     add(Part::Frame, b(fw, -hd, h - hh), b(w - fw, hd, h));
-    let divided = o.division.as_ref().filter(|_| o.is_joinery());
+    let divided = (o.division.as_ref()).filter(|_| o.is_joinery() && sliding.is_none());
     if let Some(node) = divided {
         let door = o.kind == OpeningKind::Door;
         if !door {
@@ -340,7 +357,16 @@ fn all_boxes(o: &Opening, wall: &Wall, asm: Option<&Assembly>) -> Vec<PartBox> {
             let (l0, l1) = (jw + gap, w - jw - gap);
             // over its threshold where it has one
             let foot = if o.threshold { THRESHOLD + gap } else { 0.01 };
-            add(Part::Leaf, b(l0, hd - lt, foot), b(l1, hd, h - hh - gap));
+            if let (Some(s), Some(d)) = (sliding, &o.door) {
+                let at = match slot {
+                    Some((m, _)) => (m - lt / 2.0, m + lt / 2.0),
+                    // along the wall's face, clear of the architraves
+                    None => (face + SLIDE_GAP, face + SLIDE_GAP + d.leaf_thickness()),
+                };
+                sliding_parts(&mut add, o, s, d, w, jw, foot, face, at);
+            } else {
+                add(Part::Leaf, b(l0, hd - lt, foot), b(l1, hd, h - hh - gap));
+            }
             if o.threshold {
                 add(Part::Frame, b(jw, -hd, 0.0), b(w - jw, hd, THRESHOLD));
             }
@@ -359,7 +385,7 @@ fn all_boxes(o: &Opening, wall: &Wall, asm: Option<&Assembly>) -> Vec<PartBox> {
                 }
             }
             // a lever handle on each face, on the side away from the hinge
-            if l1 - l0 > 0.3 && h > 1.2 {
+            if l1 - l0 > 0.3 && h > 1.2 && sliding.is_none() {
                 let x = l1 - 0.07;
                 let z = 1.0f64.min(h * 0.45);
                 let (f0, f1) = (hd - lt, hd);
@@ -406,6 +432,125 @@ fn all_boxes(o: &Opening, wall: &Wall, asm: Option<&Assembly>) -> Vec<PartBox> {
         pb.hi.y += yc;
     }
     out
+}
+
+/// How far off the wall's face a leaf sliding along it hangs, m: clear of
+/// the lining's architraves, within the 80 mm it is given.
+const SLIDE_GAP: f64 = 0.025;
+
+/// The leaves of sliding door `o`, shut, and over those on the wall the
+/// cover of their rail. Built sliding towards x = 0, `at` the leaf's faces
+/// across the wall and `face` the wall's.
+#[allow(clippy::too_many_arguments)]
+fn sliding_parts(
+    add: &mut dyn FnMut(Part, DVec3, DVec3),
+    o: &Opening,
+    s: &SlidingDoor,
+    d: &DoorSpec,
+    w: f64,
+    jw: f64,
+    foot: f64,
+    face: f64,
+    at: (f64, f64),
+) {
+    let b = DVec3::new;
+    let on_wall = s.kind == SlideKind::OnWall;
+    let (lw, lh) = s.leaf(d.nom_width, d.nom_height);
+    // shut, as far over the passage on both sides
+    let (x0, x1) = if s.double {
+        (w / 2.0 - lw, w / 2.0 + lw)
+    } else {
+        ((w - lw) / 2.0, (w + lw) / 2.0)
+    };
+    // (two leaves into pockets are drawn meeting in the middle)
+    let leaves = if s.double {
+        vec![(x0, w / 2.0), (w / 2.0, x1)]
+    } else {
+        vec![(x0, x1)]
+    };
+    let sash = creabim_core::joinery::division_of(o)
+        .leaves()
+        .into_iter()
+        .find(|l| l.op.is_door());
+    for (i, &(a, c)) in leaves.iter().enumerate() {
+        let (lo, hi) = (b(a, at.0, foot), b(c, at.1, lh));
+        let panes: Vec<(f64, f64, f64, f64)> = sash
+            .and_then(|l| l.glazing)
+            .map(|g| g.panes(a, c, lo.z, hi.z))
+            .unwrap_or_default()
+            .iter()
+            .map(|p| (p[0], p[1], p[2], p[3]))
+            .collect();
+        if panes.is_empty() {
+            add(Part::Leaf, lo, hi);
+        } else {
+            add(Part::LeafOutline, lo, hi);
+            glazed(add, Part::LeafRail, Part::LeafGlass, lo, hi, &panes);
+        }
+        // a bar to pull it by, on the side it shuts to
+        if on_wall && c - a > 0.3 {
+            let x = if i == 0 { c - 0.07 } else { a + 0.07 };
+            add(
+                Part::Handle,
+                b(x - 0.012, at.1, 0.9),
+                b(x + 0.012, at.1 + 0.03, 1.2),
+            );
+        }
+    }
+    if on_wall {
+        // over the leaf from where it shuts to where it stands open
+        let long = 2.0 * d.nom_width + creabim_core::sliding::RAIL_OVER;
+        let (r0, r1) = if s.double {
+            ((w - long) / 2.0, (w + long) / 2.0)
+        } else {
+            let end = x1 + jw.min(0.035);
+            (end - long, end)
+        };
+        add(
+            Part::Frame,
+            b(r0, face, lh - 0.02),
+            b(r1, face + creabim_core::sliding::RAIL_DEPTH, lh + 0.08),
+        );
+    }
+}
+
+/// A sliding door's leaf in plan: where it is shut and where it stands
+/// open, each from and to along the opening, and its faces across the wall.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SlideLeaf {
+    pub shut: (f64, f64),
+    pub open: (f64, f64),
+    pub y: (f64, f64),
+}
+
+/// The leaves of a sliding door, in opening coordinates; none for any
+/// other opening.
+pub fn slide_leaves(o: &Opening, wall: &Wall, asm: Option<&Assembly>) -> Vec<SlideLeaf> {
+    let (Some(s), Some(d)) = (o.sliding(), &o.door) else {
+        return vec![];
+    };
+    let leaves: Vec<PartBox> = all_boxes(o, wall, asm)
+        .into_iter()
+        .filter(|b| matches!(b.part, Part::Leaf | Part::LeafOutline))
+        .collect();
+    let mid = leaves.iter().map(|b| b.lo.x + b.hi.x).sum::<f64>() / 2.0 / leaves.len() as f64;
+    leaves
+        .iter()
+        .map(|b| {
+            let left = if s.double {
+                (b.lo.x + b.hi.x) / 2.0 < mid
+            } else {
+                !o.flip_hand
+            };
+            let run = d.nom_width / if s.double { 2.0 } else { 1.0 };
+            let by = if left { -run } else { run };
+            SlideLeaf {
+                shut: (b.lo.x, b.hi.x),
+                open: (b.lo.x + by, b.hi.x + by),
+                y: (b.lo.y, b.hi.y),
+            }
+        })
+        .collect()
 }
 
 /// One part of a window or door whose head is not level, as its outline in
@@ -712,12 +857,14 @@ pub fn glass_area(o: &Opening, wall: &Wall, asm: Option<&Assembly>) -> f64 {
     }
 }
 
-/// A lift-and-slide leaf as a floor plan marks it: along the opening
+/// A sliding or lift-and-slide leaf as a floor plan marks it: along the opening
 /// from `x0` to `x1` (opening coordinates, as [`opening_boxes`]), which
 /// way it slides (towards `x1` when `to_high`), and the frame's face
 /// inside, `y_in`, with `inward` the sign of the way into the room.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct LiftSlide {
+pub struct SlideMark {
+    /// It lifts before it slides.
+    pub lifts: bool,
     pub x0: f64,
     pub x1: f64,
     pub to_high: bool,
@@ -725,12 +872,13 @@ pub struct LiftSlide {
     pub inward: f64,
 }
 
-/// Every lift-and-slide leaf of a window or door, for its plan mark.
-pub fn lift_slides(o: &Opening, wall: &Wall, asm: Option<&Assembly>) -> Vec<LiftSlide> {
+/// Every sliding leaf of a divided window or door, for its plan mark.
+pub fn slide_marks(o: &Opening, wall: &Wall, asm: Option<&Assembly>) -> Vec<SlideMark> {
     let Some(f) = Fitted::of(o, wall) else {
         return vec![];
     };
-    let Some(node) = o.division.as_ref().filter(|_| o.is_joinery()) else {
+    let own = o.is_joinery() && o.sliding().is_none();
+    let Some(node) = o.division.as_ref().filter(|_| own) else {
         return vec![];
     };
     let (w, h) = (f.width(), f.height());
@@ -750,11 +898,11 @@ pub fn lift_slides(o: &Opening, wall: &Wall, asm: Option<&Assembly>) -> Vec<Lift
     let (fields, _) = node.layout_of(door, w, h, fw);
     fields
         .iter()
-        .filter(|fl| fl.sash.op.lifts())
         .filter_map(|fl| {
             let left = fl.sash.op.slides_left()?;
             let (xa, xb) = (x_of(fl.x0).min(x_of(fl.x1)), x_of(fl.x0).max(x_of(fl.x1)));
-            Some(LiftSlide {
+            Some(SlideMark {
+                lifts: fl.sash.op.lifts(),
                 x0: xa,
                 x1: xb,
                 // it closes against the stile its handle is on and
@@ -769,6 +917,63 @@ pub fn lift_slides(o: &Opening, wall: &Wall, asm: Option<&Assembly>) -> Vec<Lift
 
 /// How far an opening leaf's sash stands proud of the frame inside.
 const SASH_PROUD: f64 = 0.012;
+
+/// A glazed leaf or panel from `lo` to `hi`: `rail` round and between its
+/// panes `ps` (each x0, x1, z0, z1), the panes of `glass` in it.
+fn glazed(
+    add: &mut dyn FnMut(Part, DVec3, DVec3),
+    rail: Part,
+    glass: Part,
+    lo: DVec3,
+    hi: DVec3,
+    ps: &[(f64, f64, f64, f64)],
+) {
+    let b = DVec3::new;
+    // the panes' bounds: stiles and rails round them
+    let px0 = ps.iter().map(|p| p.0).fold(f64::MAX, f64::min);
+    let px1 = ps.iter().map(|p| p.1).fold(f64::MIN, f64::max);
+    let pz0 = ps.iter().map(|p| p.2).fold(f64::MAX, f64::min);
+    let pz1 = ps.iter().map(|p| p.3).fold(f64::MIN, f64::max);
+    add(rail, lo, b(px0, hi.y, hi.z));
+    add(rail, b(px1, lo.y, lo.z), hi);
+    add(rail, b(px0, lo.y, lo.z), b(px1, hi.y, pz0));
+    add(rail, b(px0, lo.y, pz1), b(px1, hi.y, hi.z));
+    // between the panes: a rail under each row but the lowest, a
+    // stile between panes side by side
+    let mut rows: Vec<(f64, f64)> = vec![];
+    for p in ps {
+        if !rows.iter().any(|r| (r.0 - p.2).abs() < 1e-6) {
+            rows.push((p.2, p.3));
+        }
+    }
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for w in rows.windows(2) {
+        if w[1].0 - w[0].1 > 1e-6 {
+            add(rail, b(px0, lo.y, w[0].1), b(px1, hi.y, w[1].0));
+        }
+    }
+    for (z0, z1) in &rows {
+        let mut xs: Vec<(f64, f64)> = ps
+            .iter()
+            .filter(|p| (p.2 - z0).abs() < 1e-6)
+            .map(|p| (p.0, p.1))
+            .collect();
+        xs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for w in xs.windows(2) {
+            if w[1].0 - w[0].1 > 1e-6 {
+                add(rail, b(w[0].1, lo.y, *z0), b(w[1].0, hi.y, *z1));
+            }
+        }
+    }
+    let ym = (lo.y + hi.y) / 2.0;
+    for p in ps {
+        add(
+            glass,
+            b(p.0, ym - GLASS / 2.0, p.2),
+            b(p.1, ym + GLASS / 2.0, p.3),
+        );
+    }
+}
 
 /// One field of a division, in the opening's boxes: fixed glazing or a
 /// panel in the frame; an opening leaf as a sash proud of the frame
@@ -815,57 +1020,6 @@ fn field_boxes(
                 })
                 .collect()
         })
-    };
-    let glazed = |add: &mut dyn FnMut(Part, DVec3, DVec3),
-                  rail: Part,
-                  glass: Part,
-                  lo: DVec3,
-                  hi: DVec3,
-                  ps: &[Pane]| {
-        // the panes' bounds: stiles and rails round them
-        let px0 = ps.iter().map(|p| p.0).fold(f64::MAX, f64::min);
-        let px1 = ps.iter().map(|p| p.1).fold(f64::MIN, f64::max);
-        let pz0 = ps.iter().map(|p| p.2).fold(f64::MAX, f64::min);
-        let pz1 = ps.iter().map(|p| p.3).fold(f64::MIN, f64::max);
-        add(rail, lo, b(px0, hi.y, hi.z));
-        add(rail, b(px1, lo.y, lo.z), hi);
-        add(rail, b(px0, lo.y, lo.z), b(px1, hi.y, pz0));
-        add(rail, b(px0, lo.y, pz1), b(px1, hi.y, hi.z));
-        // between the panes: a rail under each row but the lowest, a
-        // stile between panes side by side
-        let mut rows: Vec<(f64, f64)> = vec![];
-        for p in ps {
-            if !rows.iter().any(|r| (r.0 - p.2).abs() < 1e-6) {
-                rows.push((p.2, p.3));
-            }
-        }
-        rows.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for w in rows.windows(2) {
-            if w[1].0 - w[0].1 > 1e-6 {
-                add(rail, b(px0, lo.y, w[0].1), b(px1, hi.y, w[1].0));
-            }
-        }
-        for (z0, z1) in &rows {
-            let mut xs: Vec<(f64, f64)> = ps
-                .iter()
-                .filter(|p| (p.2 - z0).abs() < 1e-6)
-                .map(|p| (p.0, p.1))
-                .collect();
-            xs.sort_by(|a, b| a.0.total_cmp(&b.0));
-            for w in xs.windows(2) {
-                if w[1].0 - w[0].1 > 1e-6 {
-                    add(rail, b(w[0].1, lo.y, *z0), b(w[1].0, hi.y, *z1));
-                }
-            }
-        }
-        let ym = (lo.y + hi.y) / 2.0;
-        for p in ps {
-            add(
-                glass,
-                b(p.0, ym - GLASS / 2.0, p.2),
-                b(p.1, ym + GLASS / 2.0, p.3),
-            );
-        }
     };
     if op.is_door() {
         let gap = 0.004;
@@ -1009,6 +1163,14 @@ pub const THRESHOLD: f64 = 0.02;
 /// Which way a door is hung, in words: its hinge side seen from the
 /// side it opens to, and which side that is.
 pub fn door_hand(o: &Opening, wall: &Wall) -> &'static str {
+    // a sliding one: the way it slides, seen from the same side
+    if let Some(s) = o.sliding() {
+        return match (s.double, o.flip_hand != o.faces_left(wall)) {
+            (true, _) => "To both sides",
+            (false, true) => "Slides to the right",
+            (false, false) => "Slides to the left",
+        };
+    }
     // looking at the side it opens to, the wall's start is on the right
     // when that is the wall's left
     let hinge_at_start = !o.flip_hand;

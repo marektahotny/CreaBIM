@@ -503,6 +503,19 @@ What an opening is.
 - `"hole"`
 - `"niche"`: A recess into one face of the wall (`depth` deep), the interior's unless `flip_facing`.
 
+### Slide
+
+How a sliding door slides.
+
+| Field | Type | | Description |
+|---|---|---|---|
+| `kind` | string | required | "wall" (on rails along the wall's face) or "pocket" (into the wall). |
+| `double` | boolean | default `false` | Two leaves parting from the middle. |
+| `built_into` | string |  | What a pocket is built into: "masonry" or "drywall". Left out: masonry. |
+| `case` | number |  | The depth of a pocket's case across the wall. Left out: 0.1 m. |
+| `shift` | number |  | How far a pocket stands off the wall's middle, to its left. |
+| `lap` | number |  | How much wider than the clear passage a leaf on the wall is. Left out: 0.05 m. |
+
 ### Door
 
 A door as joinery: its leaf's nominal size, its frame, its fire rating.
@@ -516,6 +529,7 @@ A door as joinery: its leaf's nominal size, its frame, its fire rating.
 | `fire_rating` | string |  | A fire door's rating, as "EW 30/D3". |
 | `self_closing` | boolean | default `true` | A fire door with a closer. |
 | `smoke_tight` | boolean | default `false` | A smoke tight fire door. |
+| `slide` | [Slide](#slide) |  | A door that slides instead of turning, its leaf size then its clear passage. |
 
 ### GarageKind
 

@@ -1195,7 +1195,13 @@ pub fn export_ifc4(model: &Model, opts: &ExportOptions) -> String {
                     ",$,{},{},.DOOR.,{},$",
                     real(o.height),
                     real(o.width),
-                    if hinge_left {
+                    if let Some(s) = o.sliding() {
+                        match (s.double, hinge_left) {
+                            (true, _) => ".DOUBLE_DOOR_SLIDING.",
+                            (false, true) => ".SLIDING_TO_LEFT.",
+                            (false, false) => ".SLIDING_TO_RIGHT.",
+                        }
+                    } else if hinge_left {
                         ".SINGLE_SWING_LEFT."
                     } else {
                         ".SINGLE_SWING_RIGHT."

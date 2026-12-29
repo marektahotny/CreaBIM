@@ -34,6 +34,16 @@ Tvar sleduje stena, rám, zasklenie, krídlo, ostenia, pohľady, výpis okien a 
 
 Garáž je na strane, na ktorú je brána otočená: prevrátite ju `Medzerníkom`. Pôdorys kreslí zavretú bránu a tenkou čiarou s dvoma bodkami to, čo je nad rezom: vedenie a otvorenú bránu alebo box rolety. Pri bočnej posuvnej je šípka smeru posunu. Výpis dverí uvádza druh, povrch a potrebný priestor.
 
+## Posuvné dvere {#sliding-doors}
+
+*Druh dverí* v lište nástroja *Dvere* alebo neskôr *Otváranie* vo *Vlastnostiach* zmení dvere na posuvné: **po stene** na koľajnici pred ňou, alebo **do puzdra** zabudovaného v stene. *Otočné na pántoch* ich zmení späť. *Dve krídla* sa od stredu posúvajú na obe strany.
+
+- **Šírka a výška** sú rozmery čistého priechodu. Krídlo, otvor aj stavebný otvor pre puzdro sa z nich dopočítajú a *Vlastnosti* ich ukazujú.
+- **Puzdro**: do muriva alebo do SDK, hrúbka 100 mm pre hotovú stenu od 125 mm alebo 75 mm pre stenu od 100 mm. *Odsadenie od stredu steny* ho posunie v hrubšej stene. Ak je stena tenká, krátka alebo zavadzia iný otvor, objaví sa upozornenie.
+- **Po stene**: *Krídlo širšie o* určuje, o koľko krídlo prekrýva priechod na oboch stranách spolu.
+
+`Shift+Medzerník` otočí smer posunu, `Medzerník` stranu steny, po ktorej krídlo ide. Pôdorys kreslí zavreté krídlo, čiarkovane otvorené a šípku smeru posunu. Rovnakú šípku majú posuvné krídla okien. Puzdro je duté v pôdoryse, reze aj v 3D, preklad ide ponad celý stavebný otvor, výkaz ho počíta v *Puzdrách posuvných dverí* a výpis dverí uvádza jeho rozmery.
+
 ## Prevrátenie, ľavé/pravé a otváranie {#flip-hand-and-swing}
 
 Dvere majú **stranu závesov** (na ktorom ostení sú pánty) a **smer otvárania** (na ktorú stranu sa otvárajú). *Vlastnosti* uvádzajú napríklad *Zavesené vpravo, dnu*.

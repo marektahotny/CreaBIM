@@ -11527,7 +11527,9 @@ crate::props::row(ui, "File names", |ui| {
                     // a door's frame as it is drawn: the typed width sets
                     // its jambs and the structural opening follows
                     let mut fw = (creabim_core::joinery::frame_width(o) * 1e4).round() / 1e4;
-                    if num(ui, "Frame width", &mut fw, 0.01, 0.5) {
+                    // (a pocket's lining is as wide as its case has it)
+                    let cased = o.door.as_ref().is_some_and(|d| d.pocket().is_some());
+                    if !cased && num(ui, "Frame width", &mut fw, 0.01, 0.5) {
                         creabim_core::joinery::set_frame_width(o, fw);
                         label = "Frame width"
                     }

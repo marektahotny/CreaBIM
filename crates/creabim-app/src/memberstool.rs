@@ -210,6 +210,8 @@ pub struct MemberSettings {
     /// New doors are garage doors of this kind, and their opening's width,
     /// height and sill.
     pub garage: Option<creabim_core::garage::GarageKind>,
+    /// New doors slide this way instead of turning.
+    pub slide: Option<creabim_core::sliding::SlideKind>,
     pub garage_size: [f64; 3],
     pub hole: [f64; 3],
     /// New niches' width, height and sill, their depth into the wall,
@@ -305,6 +307,7 @@ impl Default for MemberSettings {
             door: [0.8, 1.97, 0.0],
             window: [1.2, 1.3, 0.9],
             garage: None,
+            slide: None,
             garage_size: {
                 let [w, h] = creabim_core::garage::SIZE;
                 [w, h, 0.0]
@@ -3373,8 +3376,12 @@ fn stair_build_options(m: &MemberSettings) -> Vec<serde_json::Value> {
 fn door_kind_menu(m: &MemberSettings) -> serde_json::Value {
     serde_json::json!({
         "kind": "menu", "key": "door.kind", "label": "Kind of door",
-        "value": m.garage.map_or("Ordinary door", |k| k.label()),
-        "hint": "What new doors are: ordinary ones, or a sectional, roller, up-and-over or side-sliding garage door. The rest of a garage door is set in Properties.",
+        "value": match (m.garage, m.slide) {
+            (Some(k), _) => k.label(),
+            (None, Some(k)) => k.label(),
+            _ => "Ordinary door",
+        },
+        "hint": "What new doors are: ordinary ones, sliding along the wall or into a pocket in it, or a sectional, roller, up-and-over or side-sliding garage door. The rest of a garage door is set in Properties.",
     })
 }
 
