@@ -11642,6 +11642,8 @@ fn place_opening(
             nom_height: height,
             fire: None,
             jamb: None,
+            slide: (m.slide)
+                .map(|k| creabim_core::sliding::SlidingDoor::fitting(k, doc.model(), host)),
         },
     );
     if let Some(d) = &leaf {

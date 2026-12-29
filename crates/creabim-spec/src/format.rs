@@ -621,6 +621,30 @@ spec_struct! {
         self_closing: bool = true,
         /// A smoke tight fire door.
         smoke_tight: bool = false,
+        /// A door that slides instead of turning, its leaf size then its
+        /// clear passage.
+        slide: Option<Slide>,
+    }
+}
+
+spec_struct! {
+    /// How a sliding door slides.
+    pub struct Slide {
+        /// "wall" (on rails along the wall's face) or "pocket" (into the
+        /// wall).
+        kind: String,
+        /// Two leaves parting from the middle.
+        double: bool = false,
+        /// What a pocket is built into: "masonry" or "drywall". Left out:
+        /// masonry.
+        built_into: Option<String>,
+        /// The depth of a pocket's case across the wall. Left out: 0.1 m.
+        case: Option<f64>,
+        /// How far a pocket stands off the wall's middle, to its left.
+        shift: Option<f64>,
+        /// How much wider than the clear passage a leaf on the wall is.
+        /// Left out: 0.05 m.
+        lap: Option<f64>,
     }
 }
 

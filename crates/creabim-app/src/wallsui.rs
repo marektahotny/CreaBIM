@@ -398,7 +398,7 @@ pub(super) fn leaf_fields(ui: &mut egui::Ui, o: &mut Opening) -> &'static str {
         .unwrap_or_else(|| DoorSpec::fitting(DoorFrame::Lining, o.width, o.height));
     // a door divided into leaves and lights: its leaves are sized in the
     // door editor, here only shown (no whole-opening "leaf")
-    if !matches!(joinery::division_of(o), joinery::FrameNode::Leaf(_)) {
+    if o.sliding().is_none() && !matches!(joinery::division_of(o), joinery::FrameNode::Leaf(_)) {
         let text = joinery::leaf_size_text(o, &d, &|v| format!("{:.0}", v * 1000.0));
         crate::props::row(ui, "Leaf", |ui| {
             ui.label(format!("{text} mm")).on_hover_text(t(
@@ -415,23 +415,145 @@ pub(super) fn leaf_fields(ui: &mut egui::Ui, o: &mut Opening) -> &'static str {
         return "";
     }
     let mut changed = false;
-    changed |= crate::props::row(ui, "Leaf width", |ui| {
+    // a sliding door is typed by its clear passage: its leaf is wider
+    let (wide, high) = match d.slide {
+        Some(_) => ("Passage width", "Passage height"),
+        None => ("Leaf width", "Leaf height"),
+    };
+    changed |= crate::props::row(ui, wide, |ui| {
         crate::props::fill(ui, crate::units::drag(&mut d.nom_width).range(0.3..=5.0))
             .on_hover_text(t("The leaf's nominal width, without the frame: 600, 700, 800, 900 mm. The opening in the wall follows from it and the frame."))
             .changed()
     });
-    changed |= crate::props::row(ui, "Leaf height", |ui| {
+    changed |= crate::props::row(ui, high, |ui| {
         crate::props::fill(ui, crate::units::drag(&mut d.nom_height).range(1.0..=5.0)).changed()
     });
-    let (ow, oh) = d.opening();
+    let (ow, oh) = match d.pocket() {
+        Some(s) => s.rough(d.nom_width, d.nom_height),
+        None => d.opening(),
+    };
     crate::props::row(ui, "Structural opening", |ui| {
         ui.label(format!("{:.0} × {:.0} mm", ow * 1000.0, oh * 1000.0))
     });
+    if let Some(s) = &d.slide {
+        let (lw, lh) = s.leaf(d.nom_width, d.nom_height);
+        crate::props::row(ui, "Leaf", |ui| {
+            ui.label(format!(
+                "{}{:.0} × {:.0} mm",
+                if s.double { "2× " } else { "" },
+                lw * 1000.0,
+                lh * 1000.0
+            ))
+        });
+    }
     if changed {
         joinery::apply_door(o, d);
         return "Door leaf and frame";
     }
     ""
+}
+
+/// How a door opens: turning, sliding along the wall or into a pocket, and
+/// what a sliding one is set up by. Whether anything changed in `d`.
+fn slide_fields(
+    ui: &mut egui::Ui,
+    model: &Model,
+    o: &Opening,
+    d: &mut creabim_core::joinery::DoorSpec,
+) -> bool {
+    use creabim_core::sliding::{self, PocketWall, SlideKind, SlidingDoor};
+    let t = crate::i18n::t;
+    let mut changed = false;
+    let mut kind = d.slide.map(|s| s.kind);
+    let says = |k: Option<SlideKind>| t(k.map_or("Turning on hinges", |k| k.label()));
+    crate::props::row(ui, "Opens by", |ui| {
+        egui::ComboBox::from_id_salt("door_slide")
+            .icon(crate::props::combo_icon)
+            .selected_text(says(kind))
+            .width(ui.available_width())
+            .show_ui(ui, |ui| {
+                for k in std::iter::once(None).chain(SlideKind::ALL.into_iter().map(Some)) {
+                    changed |= ui.selectable_value(&mut kind, k, says(k)).changed();
+                }
+            })
+            .response
+            .on_hover_text(t("A leaf turning on hinges, sliding on rails along the wall's face, or sliding into a pocket built into the wall."));
+    });
+    if changed {
+        d.slide = kind.map(|k| SlidingDoor {
+            double: d.slide.is_some_and(|s| s.double),
+            ..SlidingDoor::fitting(k, model, o.host)
+        });
+        d.jamb = None;
+    }
+    let Some(s) = &mut d.slide else {
+        return changed;
+    };
+    let two = crate::props::switch(ui, &mut s.double, "Two leaves")
+        .on_hover_text(t("Two leaves parting from the middle to both sides."))
+        .changed();
+    let mut wider = two;
+    if s.kind == SlideKind::Pocket {
+        wider |= crate::props::row(ui, "Pocket", |ui| {
+            let mut c = false;
+            egui::ComboBox::from_id_salt("door_pocket_wall")
+                .icon(crate::props::combo_icon)
+                .selected_text(t(s.wall.label()))
+                .width(ui.available_width())
+                .show_ui(ui, |ui| {
+                    for x in PocketWall::ALL {
+                        c |= ui.selectable_value(&mut s.wall, x, t(x.label())).changed();
+                    }
+                });
+            c
+        });
+        wider |= crate::props::row(ui, "Case depth", |ui| {
+            let says = |(k, w): (f64, f64)| {
+                format!(
+                    "{:.0} mm ({} {:.0} mm)",
+                    k * 1000.0,
+                    t("finished wall from"),
+                    w * 1000.0
+                )
+            };
+            let mut c = false;
+            egui::ComboBox::from_id_salt("door_pocket_case")
+                .icon(crate::props::combo_icon)
+                .selected_text(says((s.case, s.least_wall())))
+                .width(ui.available_width())
+                .show_ui(ui, |ui| {
+                    for x in sliding::CASES {
+                        c |= ui.selectable_value(&mut s.case, x.0, says(x)).changed();
+                    }
+                });
+            c
+        });
+        wider |= crate::props::row(ui, "Off the wall's middle", |ui| {
+            crate::props::fill(ui, crate::units::drag(&mut s.shift).range(-1.0..=1.0))
+                .on_hover_text(t("How far the pocket stands off the middle of the wall, in a wall thicker than it needs; less than nothing to its other side."))
+                .changed()
+        });
+    } else {
+        wider |= crate::props::row(ui, "Leaf wider by", |ui| {
+            crate::props::fill(ui, crate::units::drag(&mut s.lap).range(0.0..=0.5))
+                .on_hover_text(t(
+                    "How much wider than the clear passage the leaf is, both sides together.",
+                ))
+                .changed()
+        });
+    }
+    // two leaves are made for wider passages than one
+    if two {
+        d.nom_width = match (s.double, d.nom_width < sliding::PASSAGES[1].0) {
+            (true, true) => sliding::PASSAGES[1].0,
+            (false, _) if d.nom_width > sliding::PASSAGES[0].1 => 0.8,
+            _ => d.nom_width,
+        };
+    }
+    for (text, with) in sliding::issues(model, o) {
+        ui.colored_label(ui.visuals().warn_fg_color, t(text).replace("{}", &with));
+    }
+    changed || wider
 }
 
 /// A door as joinery (its leaf's nominal size, its frame, its fire
@@ -465,22 +587,23 @@ pub(super) fn seat_fields(
             .door
             .clone()
             .unwrap_or_else(|| DoorSpec::fitting(DoorFrame::Lining, o.width, o.height));
-        let mut changed = false;
-        changed |= crate::props::row(ui, "Door frame", |ui| {
-            let mut c = false;
-            egui::ComboBox::from_id_salt("door_frame")
-                .icon(crate::props::combo_icon)
-                .selected_text(crate::i18n::tw(d.frame.label()))
-                .width(ui.available_width())
-                .show_ui(ui, |ui| {
-                    for x in DoorFrame::ALL {
-                        c |= ui
-                            .selectable_value(&mut d.frame, x, crate::i18n::tw(x.label()))
-                            .changed();
-                    }
-                });
-            c
-        });
+        let mut changed = slide_fields(ui, model, o, &mut d);
+        changed |= d.pocket().is_none()
+            && crate::props::row(ui, "Door frame", |ui| {
+                let mut c = false;
+                egui::ComboBox::from_id_salt("door_frame")
+                    .icon(crate::props::combo_icon)
+                    .selected_text(crate::i18n::tw(d.frame.label()))
+                    .width(ui.available_width())
+                    .show_ui(ui, |ui| {
+                        for x in DoorFrame::ALL {
+                            c |= ui
+                                .selectable_value(&mut d.frame, x, crate::i18n::tw(x.label()))
+                                .changed();
+                        }
+                    });
+                c
+            });
         // one material for the whole door, its lights too; the frame its
         // own (George 2026-12-16)
         changed |= crate::props::row(ui, "Door material", |ui| {
@@ -979,7 +1102,8 @@ pub(super) fn opening_fields(
         Some(ElementKind::Wall(w)) => w.clone(),
         _ => return label,
     };
-    if o.kind != OpeningKind::Niche && !o.is_round() && !o.is_garage() {
+    let shaped = !o.is_round() && !o.is_garage() && o.sliding().is_none();
+    if o.kind != OpeningKind::Niche && shaped {
         let door = o.kind == OpeningKind::Door;
         let l = head_fields(ui, &mut o.head, door, o.width, o.height);
         if !l.is_empty() {

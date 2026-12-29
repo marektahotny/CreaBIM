@@ -397,6 +397,7 @@ pub fn settle(o: &mut crate::Opening, was: bool) {
             nom_height: 1.97,
             fire: None,
             jamb: None,
+            slide: None,
         };
         crate::joinery::apply_door(o, d);
     }

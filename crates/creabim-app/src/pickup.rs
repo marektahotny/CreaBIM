@@ -151,7 +151,7 @@ pub fn settings_key(s: &PlanState) -> String {
             m.beam_corner,
             m.beam_on_face,
             m.head,
-            m.garage,
+            (m.garage, m.slide),
             m.garage_size,
         ),
     );
@@ -235,6 +235,7 @@ pub fn pick_up(state: &mut PlanState, model: &Model, id: ElementId) -> Result<St
             match o.kind {
                 creabim_core::OpeningKind::Door => {
                     s.members.garage = o.garage.map(|g| g.kind);
+                    s.members.slide = o.sliding().map(|x| x.kind);
                     match o.garage {
                         Some(_) => s.members.garage_size = size,
                         None => s.members.door = size,

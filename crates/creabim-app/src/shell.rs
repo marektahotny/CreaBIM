@@ -560,7 +560,13 @@ impl CreaBimApp {
             "door.kind" => {
                 use creabim_core::garage::GarageKind;
                 let now = self.plan.members.garage;
-                std::iter::once(Item::new("door.kind:", "Ordinary door").checked(now.is_none()))
+                let slide = self.plan.members.slide;
+                let plain = now.is_none() && slide.is_none();
+                std::iter::once(Item::new("door.kind:", "Ordinary door").checked(plain))
+                    .chain(creabim_core::sliding::SlideKind::ALL.iter().map(|k| {
+                        Item::new(format!("door.kind:{}", k.code()), k.label())
+                            .checked(slide == Some(*k))
+                    }))
                     .chain(GarageKind::ALL.iter().enumerate().map(|(i, k)| {
                         Item::new(format!("door.kind:{i}"), k.label()).checked(now == Some(*k))
                     }))

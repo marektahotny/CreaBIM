@@ -841,6 +841,17 @@ fn opening(e: &Element, id: &str, o: &core::Opening, ids: &Ids) -> f::Opening {
             fire_rating: d.fire.as_ref().map(|x| x.rating.clone()),
             self_closing: d.fire.as_ref().is_none_or(|x| x.self_closing),
             smoke_tight: d.fire.as_ref().is_some_and(|x| x.smoke_tight),
+            slide: d.slide.map(|s| {
+                let own = core::sliding::SlidingDoor::default();
+                f::Slide {
+                    kind: s.kind.code().into(),
+                    double: s.double,
+                    built_into: (s.wall != own.wall).then(|| s.wall.code().into()),
+                    case: some_if(s.case, s.case != own.case),
+                    shift: some_if(s.shift, s.shift != 0.0),
+                    lap: some_if(s.lap, s.lap != own.lap),
+                }
+            }),
         }),
         garage: o.garage.map(|g| f::Garage {
             kind: garage_kind(g.kind),

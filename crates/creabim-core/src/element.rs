@@ -2671,10 +2671,9 @@ impl Opening {
     /// A door with a lining round its whole reveal.
     pub fn is_lining(&self) -> bool {
         self.kind == OpeningKind::Door
-            && self
-                .door
-                .as_ref()
-                .is_some_and(|d| d.frame == crate::joinery::DoorFrame::Lining)
+            && self.door.as_ref().is_some_and(|d| {
+                d.frame == crate::joinery::DoorFrame::Lining || d.pocket().is_some()
+            })
     }
 
     /// The setback it has: the one set, or the one it stands at left

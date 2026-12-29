@@ -131,10 +131,22 @@ pub fn wall_layer_mesh_v(
     let mut ws = vec![lo, hi];
     let mut niches: Vec<(Cut, f64, f64)> = vec![];
     let mut whole: Vec<Cut> = vec![];
-    for o in openings {
-        let (Some(c), Some((s0, s1))) = (Cut::of(o, wall), o.niche_span(wall)) else {
-            continue;
-        };
+    let recess = openings
+        .iter()
+        .filter_map(|o| Some((Cut::of(o, wall)?, o.niche_span(wall)?)));
+    // and a sliding door's pocket, inside the wall
+    let pockets = openings.iter().flat_map(|o| {
+        o.pocket_voids(wall).into_iter().map(|v| {
+            let c = Cut {
+                u0: v.u.0,
+                u1: v.u.1,
+                v0: v.v.0,
+                v1: v.v.1,
+            };
+            (c, v.s)
+        })
+    });
+    for (c, (s0, s1)) in recess.chain(pockets) {
         let (a, b) = (s0.max(lo), s1.min(hi));
         if b <= a + 1e-9 {
             continue;
