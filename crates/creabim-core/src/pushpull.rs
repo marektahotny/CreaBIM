@@ -201,9 +201,8 @@ pub fn push_face(
         },
         ElementKind::FreeMesh(m) => {
             let f = face.mesh_face?;
-            let verts = m.mesh.faces.get(f)?.clone();
-            let local = m.to_local(n * s);
-            m.mesh.translate_vertices(&verts, local);
+            m.mesh.faces.get(f)?;
+            m.push_face(f, m.to_local(n * s));
         }
         ElementKind::Column(c) => {
             let h = c.height_in(model);

@@ -5751,6 +5751,17 @@ impl CreaBimApp {
             let flat = |q: DVec2| project(q.extend(z));
             crate::drawways::draw_marks(painter, &flat, &self.plan, Some(p));
             if let Some(g) = &ghost {
+                if let [path] = &g.paths[..] {
+                    let model = self.doc.model();
+                    crate::massui::preview(
+                        painter,
+                        project,
+                        model,
+                        level,
+                        &self.plan,
+                        &path.line(),
+                    );
+                }
                 crate::drawways::draw_ghost(painter, &flat, g, None, p);
             }
             // Enter, C and Backspace, as in plans
@@ -7130,6 +7141,18 @@ impl CreaBimApp {
             Some((h, s.p.truncate(), s))
         });
         let side = self.plan.ways.side;
+        if outline.target.is_none() {
+            let mut pts = outline.points.clone();
+            pts.extend(hover.map(|h| h.1));
+            crate::massui::preview(
+                painter,
+                project,
+                self.doc.model(),
+                outline.level,
+                &self.plan,
+                &pts,
+            );
+        }
         outline.draw(side, painter, project, hover.map(|h| h.1));
         // resting on a point lines the next corner up with it (MU24)
         self.rest_3d(ui.ctx(), hover.as_ref().map(|h| &h.2), true);
@@ -13677,6 +13700,10 @@ crate::props::row(ui, "File names", |ui| {
                     }
                 }
                 ElementKind::FreeMesh(m) => {
+                    let shaped = crate::massui::fields(ui, self.doc.model(), m);
+                    if !shaped.is_empty() {
+                        label = shaped;
+                    }
                     crate::app::helpui::combo(ui, "IFC class")
                         .selected_text(crate::i18n::tw(m.ifc_class.clone()))
                         .show_ui(ui, |ui| {

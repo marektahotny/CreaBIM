@@ -2766,6 +2766,15 @@ pub struct FreeMesh {
     /// Uniform size factor about `origin`.
     #[serde(default = "one")]
     pub scale: f64,
+    /// The building it was drawn as: an outline, walls and a roof, which
+    /// make `mesh` until it is edited by hand ([`crate::massform`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<Box<crate::MassForm>>,
+    /// A building standing around ours (a neighbour's house): it shades
+    /// and shows in 3D and in site plans, but is no part of the project's
+    /// quantities nor of its other drawings.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub context: bool,
 }
 
 fn one() -> f64 {
@@ -2790,6 +2799,8 @@ impl FreeMesh {
             rot_x: 0.0,
             rot_y: 0.0,
             scale: 1.0,
+            form: None,
+            context: false,
         }
     }
 

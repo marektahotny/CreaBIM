@@ -298,6 +298,10 @@ FINAL={
  "roof-mono": '<path d="M4 20v-9l16-6v15" /> <path d="M3 20h18" />',
  "roof-gable": '<path d="M3 11 12 4l9 7" /> <path d="M5 9.5V20h14V9.5" />',
  "roof-hip": '<path d="M3 13 7 7h10l4 6z" /> <path d="M5 13v7h14v-7" />',
+ "roof-half-hip": '<path d="M3 13 9 6h6l6 7" /> <path d="M7 8.3 5 13v7h14v-7l-2-4.7" />',
+ "roof-pyramid": '<path d="M3 13 12 4l9 9z" /> <path d="M12 4l2.5 9M5 13v7h14v-7" />',
+ "roof-mansard": '<path d="M3 13 6.5 7 12 4l5.5 3 3.5 6z" /> <path d="M5 13v7h14v-7" />',
+ "roof-arch": '<path d="M4 12a8 7 0 0 1 16 0v8H4z" /> <path d="M4 12h16" />',
  # the modifiers (MU38)
  "mod-array": '<rect x="2" y="8" width="5" height="8" /><rect x="9.5" y="8" width="5" height="8" /><rect x="17" y="8" width="5" height="8" />',
  "mod-radial": '<circle cx="12" cy="12" r="2" /><rect x="10.5" y="2" width="3" height="4" /><rect x="10.5" y="18" width="3" height="4" /><rect x="2" y="10.5" width="4" height="3" /><rect x="18" y="10.5" width="4" height="3" />',

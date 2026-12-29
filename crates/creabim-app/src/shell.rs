@@ -2454,6 +2454,9 @@ impl CreaBimApp {
                     let again = self.plan.tool == *t;
                     self.plan.tool = *t;
                     self.plan.cancel();
+                    if *t == Tool::Mass && !again {
+                        crate::massui::taken(&mut self.plan);
+                    }
                     // the spot level tool reads heights unless the cadastre's
                     // coordinates button chose otherwise; picked again (the
                     // ribbon showing it), it keeps what it reads

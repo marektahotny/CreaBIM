@@ -225,6 +225,8 @@ pub struct PartSettings {
     pub chimney_base: f64,
     pub chimney_height: f64,
     pub chimney_rotation: f64,
+    /// The buildings the Mass tool draws.
+    pub mass: crate::massui::MassSettings,
 }
 
 impl PartSettings {
@@ -280,6 +282,7 @@ impl Default for PartSettings {
             chimney_base: 0.0,
             chimney_height: 7.0,
             chimney_rotation: 0.0,
+            mass: Default::default(),
         }
     }
 }
@@ -291,6 +294,7 @@ pub enum Make {
     Terrain { thickness: f64 },
     Earthwork { bottom: f64, slope: f64, pit: bool },
     Area(usize),
+    Mass(Box<crate::massui::MassSettings>),
 }
 
 /// What an outline drawn now with `state`'s tool makes.
@@ -316,6 +320,7 @@ pub fn make_for(state: &PlanState) -> Option<Make> {
             thickness: s.terrain_thickness,
         },
         Tool::Paving => Make::Area(s.area),
+        Tool::Mass => Make::Mass(Box::new(s.mass.clone())),
         _ => return None,
     })
 }
@@ -345,6 +350,25 @@ pub fn from_outline(
     outline: Vec<DVec2>,
     make: &Make,
 ) -> (Vec<Element>, &'static str, String) {
+    if let Make::Mass(s) = make {
+        return match s.element(model, level, &outline) {
+            Some(e) => (
+                vec![e],
+                "Draw mass",
+                if s.context {
+                    "Building added: it shades and shows in 3D and in site plans. Drag its handles, or set its walls, ridge and roof in Properties. Ctrl+Z to undo."
+                } else {
+                    "Mass added. Drag its handles, or set its walls, ridge and roof in Properties; Enter edits it freely. Ctrl+Z to undo."
+                }
+                .to_string(),
+            ),
+            None => (
+                vec![],
+                "Draw mass",
+                "Nothing added: the outline crosses itself or has no area.".into(),
+            ),
+        };
+    }
     let mut out = vec![];
     let mut material = |name: &str| {
         let (id, new) = creabim_core::library::find_or_new(model, name)?;
@@ -352,6 +376,7 @@ pub fn from_outline(
         Some(id)
     };
     let (e, label, msg) = match *make {
+        Make::Mass(_) => return (out, "", String::new()),
         Make::Extrusion { base, height, void } => {
             let p = Part::extrusion(level, outline, base, height);
             if void {
@@ -437,6 +462,9 @@ pub fn finish_outline(
     make: &Make,
 ) -> Result<(String, Option<ElementId>), ModelError> {
     let (elements, label, msg) = from_outline(doc.model(), level, outline, make);
+    if elements.is_empty() {
+        return Ok((msg, None));
+    }
     let id = elements.last().map(|e| e.id);
     let mut tx = Transaction::new(label);
     for e in elements {
@@ -704,6 +732,7 @@ pub fn tool_options(state: &PlanState) -> Vec<serde_json::Value> {
                 )
             })
             .collect())],
+        Tool::Mass => crate::massui::tool_options(state),
         Tool::Chimney => {
             use creabim_core::chimney::System;
             let mut v = vec![seg(System::ALL
@@ -779,6 +808,7 @@ pub fn tool_options(state: &PlanState) -> Vec<serde_json::Value> {
 pub fn set_option(state: &mut PlanState, key: &str, v: f64) {
     let s = &mut state.parts;
     match key.trim_start_matches("part.") {
+        k if k.starts_with("mass_") => crate::massui::set_option(&mut s.mass, &k[5..], v),
         "extrusion_base" => s.extrusion_base = v.clamp(-100.0, 1000.0),
         "extrusion_height" => s.extrusion_height = v.clamp(0.01, 1000.0),
         "void_base" => s.void_base = v.clamp(-100.0, 1000.0),
@@ -810,6 +840,8 @@ pub fn toggle_option(state: &mut PlanState, what: &str) {
                 s.size = p.defaults();
             }
         }
+    } else if let Some(w) = what.strip_prefix("mass.") {
+        crate::massui::toggle_option(&mut s.mass, w);
     } else if let Some(i) = what.strip_prefix("earth.") {
         s.terrain_kind = i.parse().unwrap_or(0).min(2);
         if s.terrain_kind == 2 && s.earth_bottom < -0.5 {

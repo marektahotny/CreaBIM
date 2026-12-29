@@ -3027,6 +3027,7 @@ pub fn grips(model: &Model, e: &Element) -> Vec<Grip> {
         how: GripMove::Vertical,
     };
     match &e.kind {
+        ElementKind::FreeMesh(m) => crate::massform::grips(model, m),
         // the points of a wall's own outline
         ElementKind::Wall(w) => {
             let z = crate::walls::base_z(model, w);
@@ -3350,6 +3351,7 @@ pub fn drag_grip(
     let grips = grips(model, e);
     let g = *grips.get(i).ok_or("no such handle")?;
     match &mut e.kind {
+        ElementKind::FreeMesh(m) => crate::massform::drag_grip(m, i, d, step)?,
         ElementKind::Wall(w) => {
             let at = *crate::wallshape::points(w).get(i).ok_or("no such handle")?;
             let len = w.length().max(1e-9);

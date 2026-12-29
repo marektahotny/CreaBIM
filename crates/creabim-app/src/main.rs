@@ -36,6 +36,7 @@ mod hoverpick;
 mod i18n;
 mod icons;
 mod liftui;
+mod massui;
 mod memberstool;
 mod modal;
 mod modguides;

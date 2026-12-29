@@ -1053,4 +1053,43 @@ mod tests {
         assert!(!s.rooms[0].sunlit && !s.dwellings[0].ok);
         assert!(!s.rooms[0].spans.is_empty());
     }
+
+    /// A neighbour drawn as a mass shades by its roof, not only its walls:
+    /// at noon of the equinox the sun stands 41,8° high, so from the check
+    /// point (1,2 m up, 0,4 m behind the façade) a ridge 15 m before the
+    /// façade cuts it off from 1,2 + 15,2 · tg 41,8° = 14,8 m up.
+    #[test]
+    fn a_neighbours_ridge_shades_the_window_from_the_height_the_sun_stands_at() {
+        let r = rules();
+        let noon = |ridge: Option<f64>| {
+            let mut m = house(2.0);
+            if let Some(ridge) = ridge {
+                let mut f = creabim_core::MassForm {
+                    wall: 9.0,
+                    ..Default::default()
+                };
+                f.outline = polygon::rectangle(DVec2::new(-20.0, -5.0), DVec2::new(20.0, 5.0));
+                f.set_ridge(ridge);
+                let o: Vec<DVec2> = f
+                    .outline
+                    .iter()
+                    .map(|p| *p + DVec2::new(3.0, -15.0))
+                    .collect();
+                let mut mass = f.mass(None, &o, 0.0).unwrap();
+                mass.context = true;
+                assert!((mass.live_form().unwrap().ridge() - ridge).abs() < 1e-6);
+                Transaction::new("n")
+                    .insert(Element::new("N", ElementKind::FreeMesh(mass)))
+                    .apply(&mut m)
+                    .unwrap();
+            }
+            let s = check(&m, &crate::scene::build_scene(&m), &r, &Setup::default());
+            let w = &s.rooms[0].windows[0];
+            assert!((w.point.z - 1.2).abs() < 1e-6, "{:?}", w.point);
+            w.spans.iter().any(|s| (s.0..s.1).contains(&12.0))
+        };
+        assert!(noon(None));
+        assert!(noon(Some(14.4)));
+        assert!(!noon(Some(15.2)));
+    }
 }

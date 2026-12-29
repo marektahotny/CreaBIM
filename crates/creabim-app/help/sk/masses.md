@@ -4,8 +4,18 @@
 
 ## Vytvorenie objemu {#making-a-mass}
 
-- Zvoľte nástroj **Objem** a kliknutím umiestnite kváder.
+- Zvoľte nástroj **Hmota**. Kliknite dva konce fasády a potom hĺbku domu: vznikne natočený obdĺžnik, takže susedný dom môže stáť ľubovoľne. Ďalšie spôsoby kreslenia (mnohouholník, tvar L alebo T, kružnica) sú v palete ako pri doske.
+- V lište sa nastavuje **strecha** (plochá, pultová, sedlová, valbová, polvalbová, stanová, mansardová, oblúková), **výška steny** a **sklon**. Celá stavba sa ukazuje pod kurzorom ešte pred posledným kliknutím.
+- **Na teréne** ju postaví na najnižší bod terénu pod ňou.
 - Alebo vytiahnite uzavretý [náčrt](sketches) klávesom `E`.
+
+## Tvar budovy {#a-building-s-shape}
+
+Vybraná stavba nakreslená nástrojom má okrúhle úchyty: rohy, strany, výšku stien a hrebeň. *Vlastnosti › Tvar budovy* berú to isté ako čísla, aj **výšku hrebeňa**, presah a **Otočiť strechu**.
+
+Klávesom `Tab` alebo `Enter` ju tvarujete voľne: každý roh, hrana aj plocha sa posúva samostatne. **Späť na rozmery** vráti tvar podľa obrysu, výšok a strechy.
+
+**Okolitá stavba** tieni v kontrole *Preslnenie miestností* aj v 3D tieňoch a je vidieť v 3D a v situácii; v ostatných výkresoch a vo výkazoch nie je. Pri hmote vlastnej stavby to vypnite.
 
 ## Úprava tvaru {#editing-its-shape}
 
