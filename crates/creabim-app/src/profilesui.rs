@@ -439,13 +439,14 @@ impl CreaBimApp {
                 self.plan.members.footing_material = (!arg.is_empty()).then(|| arg.to_string());
             }
             "door.kind" => {
+                self.plan.members.slide = creabim_core::sliding::SlideKind::of_code(arg);
                 self.plan.members.garage = arg
                     .parse::<usize>()
                     .ok()
                     .and_then(|i| creabim_core::garage::GarageKind::ALL.get(i))
                     .copied();
                 // a type of ordinary doors would set its own make
-                if self.plan.members.garage.is_some() {
+                if self.plan.members.garage.is_some() || self.plan.members.slide.is_some() {
                     self.plan
                         .types
                         .remove(&creabim_core::types::TypeCategory::Door);

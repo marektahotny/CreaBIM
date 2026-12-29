@@ -358,7 +358,7 @@ fn doorways(model: &Model, s: &Space) -> Vec<Doorway> {
             continue;
         };
         let (width, height) = joinery::clear_passage(o).unwrap_or((o.width, o.height));
-        let slides = o.is_garage() || {
+        let slides = o.is_garage() || o.sliding().is_some() || {
             let (fields, _) =
                 joinery::division_of(o).layout_of(true, o.width, o.height, joinery::frame_width(o));
             fields.iter().any(|f| f.sash.op.slides_left().is_some())

@@ -1982,9 +1982,11 @@ pub fn apply(
             if o.width < 0.2 {
                 return Err("too narrow".into());
             }
+            creabim_core::sliding::settle(o);
         }
         (ElementKind::Opening(o), HandleKind::OpeningHead) => {
             o.height = round(o.height + d.z, step);
+            creabim_core::sliding::settle(o);
         }
         (ElementKind::Opening(o), HandleKind::OpeningSill) => {
             let dz = round(d.z, step).clamp(-o.sill, o.height - 0.2);

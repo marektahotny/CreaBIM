@@ -940,6 +940,41 @@ fn opening(c: &mut Ctx, o: &f::Opening, at: &Path) {
                 }
             },
         };
+        let slide = match &d.slide {
+            None => None,
+            Some(s) => {
+                let own = core::sliding::SlidingDoor::default();
+                let at = dat.key("slide");
+                let Some(kind) = core::sliding::SlideKind::of_code(&s.kind) else {
+                    c.err(
+                        &at.key("kind"),
+                        format!("`{}` is not one of wall, pocket", s.kind),
+                    );
+                    return None;
+                };
+                let wall = match s.built_into.as_deref() {
+                    None => own.wall,
+                    Some(w) => match core::sliding::PocketWall::of_code(w) {
+                        Some(w) => w,
+                        None => {
+                            c.err(
+                                &at.key("built_into"),
+                                format!("`{w}` is not one of masonry, drywall"),
+                            );
+                            return None;
+                        }
+                    },
+                };
+                Some(core::sliding::SlidingDoor {
+                    kind,
+                    double: s.double,
+                    wall,
+                    case: s.case.map_or(own.case, |v| c.l(v)),
+                    shift: s.shift.map_or(0.0, |v| c.l(v)),
+                    lap: s.lap.map_or(own.lap, |v| c.l(v)),
+                })
+            }
+        };
         Some(core::joinery::DoorSpec {
             frame,
             leaf,
@@ -951,6 +986,7 @@ fn opening(c: &mut Ctx, o: &f::Opening, at: &Path) {
                 smoke_tight: d.smoke_tight,
             }),
             jamb: None,
+            slide,
         })
     });
     let opening = core::Opening {

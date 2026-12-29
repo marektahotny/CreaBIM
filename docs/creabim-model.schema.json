@@ -684,9 +684,46 @@
           "type": "boolean",
           "description": "A smoke tight fire door.",
           "default": false
+        },
+        "slide": {
+          "$ref": "#/$defs/Slide",
+          "description": "A door that slides instead of turning, its leaf size then its clear passage."
         }
       },
       "required": ["frame"],
+      "additionalProperties": false
+    },
+    "Slide": {
+      "type": "object",
+      "description": "How a sliding door slides.",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "\"wall\" (on rails along the wall's face) or \"pocket\" (into the wall)."
+        },
+        "double": {
+          "type": "boolean",
+          "description": "Two leaves parting from the middle.",
+          "default": false
+        },
+        "built_into": {
+          "type": "string",
+          "description": "What a pocket is built into: \"masonry\" or \"drywall\". Left out: masonry."
+        },
+        "case": {
+          "type": "number",
+          "description": "The depth of a pocket's case across the wall. Left out: 0.1 m."
+        },
+        "shift": {
+          "type": "number",
+          "description": "How far a pocket stands off the wall's middle, to its left."
+        },
+        "lap": {
+          "type": "number",
+          "description": "How much wider than the clear passage a leaf on the wall is. Left out: 0.05 m."
+        }
+      },
+      "required": ["kind"],
       "additionalProperties": false
     },
     "Garage": {

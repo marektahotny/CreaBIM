@@ -1052,6 +1052,9 @@ pub fn division_of(o: &Opening) -> FrameNode {
 /// How a window opens, field by field, as schedules write it:
 /// "OS-L + FIX".
 pub fn operation(o: &Opening) -> String {
+    if let Some(s) = o.sliding() {
+        return if s.double { "P + P" } else { "P" }.into();
+    }
     division_of(o)
         .leaves()
         .iter()
@@ -1309,6 +1312,10 @@ pub struct DoorSpec {
     /// own allowance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jamb: Option<f64>,
+    /// A door that slides, along the wall or into a pocket in it, instead
+    /// of turning: its nominal size is then its clear passage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slide: Option<crate::sliding::SlidingDoor>,
 }
 
 impl DoorSpec {
@@ -1323,12 +1330,23 @@ impl DoorSpec {
             nom_height: mm((h - ah).max(1.0)),
             fire: None,
             jamb: None,
+            slide: None,
         }
+    }
+
+    /// Its pocket, if it slides into one.
+    pub fn pocket(&self) -> Option<&crate::sliding::SlidingDoor> {
+        (self.slide.as_ref()).filter(|s| s.kind == crate::sliding::SlideKind::Pocket)
     }
 
     /// The structural opening it needs: a frame width typed in sets its
     /// jambs, the head stays the frame's.
     pub fn opening(&self) -> (f64, f64) {
+        // a pocket's case sets it
+        if let Some(s) = self.pocket() {
+            let (w, h) = s.opening(self.nom_width, self.nom_height);
+            return (mm(w), mm(h));
+        }
         let (w, h) = self.frame.opening_for(self.nom_width, self.nom_height);
         match self.jamb {
             Some(j) if j.is_finite() && j > 0.0 => (mm(self.nom_width + 2.0 * j), h),
@@ -1382,7 +1400,7 @@ impl DoorSpec {
 /// door leaves' fields (George 2026-12-16).
 pub fn leaf_sizes(o: &Opening, d: &DoorSpec) -> (Vec<f64>, f64) {
     let node = division_of(o);
-    if matches!(node, FrameNode::Leaf(_)) {
+    if d.slide.is_some() || matches!(node, FrameNode::Leaf(_)) {
         return (vec![d.nom_width], d.nom_height);
     }
     let fw = d.members(o.width, o.height).0;
@@ -1400,6 +1418,12 @@ pub fn leaf_sizes(o: &Opening, d: &DoorSpec) -> (Vec<f64>, f64) {
 /// [`leaf_sizes`] as lists write them: "800 × 1970", two leaves
 /// "800 + 600 × 1970", each length by `num`.
 pub fn leaf_size_text(o: &Opening, d: &DoorSpec, num: &dyn Fn(f64) -> String) -> String {
+    if let Some(s) = o.sliding() {
+        // a sliding leaf is wider than the passage it covers
+        let (w, h) = s.leaf(d.nom_width, d.nom_height);
+        let count = if s.double { "2× " } else { "" };
+        return format!("{count}{} × {}", num(w), num(h));
+    }
     let (ws, h) = leaf_sizes(o, d);
     format!(
         "{} × {}",
@@ -2071,6 +2095,10 @@ pub fn clear_passage(o: &Opening) -> Option<(f64, f64)> {
     // a garage door is known by its opening
     if o.is_garage() {
         return Some((o.width, o.height));
+    }
+    // a sliding door is known by its clear passage
+    if let (Some(d), true) = (&o.door, o.sliding().is_some()) {
+        return Some((d.nom_width, d.nom_height));
     }
     // a divided door: only the leaves that open, side by side with the
     // stile they meet at; a fixed part is no passage

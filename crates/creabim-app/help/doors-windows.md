@@ -34,6 +34,16 @@ The wall, the frame, the glass, the leaf, the reveals, the elevations, the list 
 
 The garage is on the side the door faces: flip it with `Space`. A plan draws the closed door, and with the thin dash and two dots what is above the cut: the tracks and the open door, or the roller's box. Side-sliding doors show the way they run. The door list names the kind, the finish and the room needed.
 
+## Sliding doors
+
+*Kind of door* in the *Door* tool's options, or *Opens by* in *Properties* afterwards, makes a door slide: **along the wall** on a rail in front of it, or **into a pocket** built into the wall. *Turning on hinges* turns it back. *Two leaves* parts the door from the middle to both sides.
+
+- **Width and height** are those of the clear passage. The leaf, the opening and the pocket's rough opening follow, and *Properties* shows them.
+- **Pocket**: for masonry or for drywall, 100 mm deep for a finished wall from 125 mm, or 75 mm for one from 100 mm. *Off the wall's middle* moves it across a thicker wall. A warning shows when the wall is too thin, too short, or another opening is in the way.
+- **Along the wall**: *Leaf wider by* is how much the leaf laps over the passage, both sides together.
+
+`Shift+Space` turns the way the leaf slides; `Space` turns the side of the wall a leaf along it is on. A plan draws the closed leaf, the open one dashed, and an arrow the way it goes. Sliding leaves of windows have the same arrow. The pocket is hollow in plans, sections and 3D, a lintel spans its whole rough opening, the take-off counts it under *Door pockets*, and the door list gives its sizes.
+
 ## Flip, hand and swing
 
 A door has a **hand** (which jamb the hinges are on) and a **swing** (which side it opens to). *Properties* reads, for example, *Hung right, in*.
