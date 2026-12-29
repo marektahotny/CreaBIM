@@ -149,6 +149,7 @@ pub const CATEGORY_ORDER: [&str; 34] = [
     "Foundation slabs",
     "Reinforcement",
     "Walls",
+    "Pre-walls",
     "Plinths",
     "Columns",
     "Beams",
@@ -224,7 +225,10 @@ impl Line {
     /// slabs and boards are as many as they are, however few fences they
     /// stand in. `None` for a line that counts the elements it is in.
     pub fn own_pieces(&self) -> Option<usize> {
-        (self.category == "Fences" && self.label.is_some()).then_some(self.quantity.count)
+        // (a pre-wall's screws and fixings too)
+        let fixings = self.category == "Pre-walls" && self.quantity.count > 0;
+        (fixings || self.category == "Fences" && self.label.is_some())
+            .then_some(self.quantity.count)
     }
 }
 
@@ -1013,6 +1017,7 @@ pub fn lines(model: &Model) -> Vec<Line> {
     out.extend(velox_lines(model));
     let dry = drywall_lines(model, &out);
     out.extend(dry);
+    out.extend(crate::prewall::lines(model));
     out.extend(grid_lines(model));
     out.extend(paving_lines(model));
     out.extend(sheet_metal_lines(model));

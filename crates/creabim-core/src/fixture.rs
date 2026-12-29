@@ -668,7 +668,9 @@ pub fn family_of_type(t: &ObjectType) -> Option<&'static str> {
         k if k.starts_with("ufh-manifold") => Some(crate::catalogue::ufhmanifold::FAMILY),
         k if k.starts_with("koralux-klcm-") => Some("Kúpeľňový rebrík"),
         k if k.starts_with("jika-basin") => Some("Umývadlo"),
-        k if k.starts_with("jika-wc") => Some("Závesné WC s podomietkovou nádržkou"),
+        k if k.starts_with("jika-wc") || k == crate::catalogue::fixtures::WC_PREWALL => {
+            Some("Závesné WC s podomietkovou nádržkou")
+        }
         _ => None,
     };
     if by_key.is_some() {

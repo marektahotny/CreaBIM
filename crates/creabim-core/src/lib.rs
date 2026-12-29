@@ -84,6 +84,7 @@ pub mod paving;
 pub mod pickup;
 pub mod plinth;
 pub mod polygon;
+pub mod prewall;
 pub mod profiles;
 pub mod project;
 pub mod pushpull;

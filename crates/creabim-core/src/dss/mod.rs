@@ -1666,6 +1666,8 @@ fn known(model: &Model, cx: &Ctx, e: &crate::Element) -> Vec<(&'static str, Know
         // a fence's are its bill of materials: its rails and boards run
         // longer than it does
         .filter(|_| !matches!(e.kind, ElementKind::Fence(_)))
+        // a WC's pre-wall is an item of its own ([`prewall`])
+        .filter(|l| l.category != "Pre-walls")
         .collect();
     if !lines.is_empty() {
         let vol: f64 = lines.iter().map(|l| l.quantity.volume).sum();
@@ -1931,7 +1933,11 @@ fn known(model: &Model, cx: &Ctx, e: &crate::Element) -> Vec<(&'static str, Know
         }
         ElementKind::Object(_) => {
             if let Some(t) = crate::objects::type_of(model, e) {
-                let s = t.size();
+                let s = if crate::prewall::of(model, e).is_some() {
+                    fixture_size(t)
+                } else {
+                    t.size()
+                };
                 put(&mut out, "šírka", Known::Len(s.x));
                 put(&mut out, "dĺžka", Known::Len(s.y));
                 put(&mut out, "výška", Known::Len(s.z));
@@ -2647,6 +2653,61 @@ pub fn fence_gates(model: &Model, phases: &[Phase], f: &crate::fence::Fence) -> 
             }
         })
         .collect()
+}
+
+/// A wall-hung WC's own size, less its pre-wall and the frame in it: the
+/// pan with its seat.
+fn fixture_size(t: &crate::objects::ObjectType) -> glam::DVec3 {
+    let mut t = t.clone();
+    t.parts
+        .retain(|p| p.name == "Pan" || p.name == "Seat and lid");
+    t.size()
+}
+
+/// The pre-wall of a wall-hung WC, an item of its own in the standard: the
+/// WC is a sanitary fixture, its plasterboard pre-wall a lining (the
+/// standard's material "obklady – sádrokarton": "předstěny a opláštění
+/// instalačních jader"; George 2026-12-29).
+pub fn prewall(model: &Model, phases: &[Phase], e: &crate::Element) -> Option<FencedGate> {
+    let class = class("NCB001")?;
+    let (_, Some(p)) = crate::prewall::of(model, e)? else {
+        return None;
+    };
+    let mut known = vec![];
+    put(&mut known, "plocha", Known::Area(p.area()));
+    put(&mut known, "hrúbka", Known::Len(crate::prewall::SHEATHING));
+    put(&mut known, "šírka", Known::Len(p.width()));
+    put(&mut known, "výška", Known::Len(p.height));
+    put(&mut known, "hĺbka", Known::Len(p.depth));
+    put(
+        &mut known,
+        "objem",
+        Known::Vol(p.area() * crate::prewall::SHEATHING),
+    );
+    put(
+        &mut known,
+        "technológia realizácie",
+        Known::Text(
+            "montovaná, 2 × 12,5 mm sadrokartónová doska impregnovaná (H2) na kovovej konštrukcii"
+                .into(),
+        ),
+    );
+    if let Some(mu) = crate::drywall::material("rigips-rbi").and_then(|m| m.mu) {
+        put(&mut known, "faktor difúzneho odporu", Known::Raw(mu));
+    }
+    let why = "nepožaduje sa";
+    for name in [
+        "súčiniteľ prechodu tepla – navrhnutý",
+        "vzduchová nepriezvučnosť – navrhnutá",
+    ] {
+        put(&mut known, name, Known::NotApplicable(why));
+    }
+    Some(FencedGate {
+        gate: 0,
+        name: "predstena",
+        class,
+        props: fill(class, phases, &known, None),
+    })
 }
 
 /// The properties of a system's class with what is typed in.

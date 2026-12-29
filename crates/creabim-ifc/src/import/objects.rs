@@ -201,6 +201,33 @@ impl Importer<'_> {
             if let Some(t) = hung {
                 o.offset = objects::offset_for(&ceilings, &o, t, at.z);
             }
+            // drawn out to a size of its own: its shape as CreaBIM wrote it,
+            // in its type's materials
+            let own = self
+                .props(id, super::MEMBER_PSET)
+                .get("OwnObject")
+                .and_then(|p| serde_json::from_str::<ElementKind>(p.1.as_deref()?).ok());
+            if let Some(ElementKind::Object(was)) = own {
+                let base = self.type_elems.iter().find(|e| e.id == type_id);
+                let materials: HashMap<&str, _> = match base.map(|e| &e.kind) {
+                    Some(ElementKind::ElementType(creabim_core::ElementType {
+                        params: creabim_core::TypeParams::Object(t),
+                        ..
+                    })) => t
+                        .parts
+                        .iter()
+                        .map(|p| (p.name.as_str(), p.material))
+                        .collect(),
+                    _ => HashMap::new(),
+                };
+                o.prewall = was.prewall;
+                o.own = was.own.map(|mut t| {
+                    for p in &mut t.parts {
+                        p.material = materials.get(p.name.as_str()).copied().flatten();
+                    }
+                    t
+                });
+            }
             let eid = self.new_id(e);
             self.other_elems.push(Element {
                 locked: false,

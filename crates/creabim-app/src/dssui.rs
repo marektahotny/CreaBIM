@@ -314,6 +314,14 @@ impl CreaBimApp {
                 gate_rows(ui, id, &g, all);
             }
         }
+        // and a wall-hung WC's pre-wall
+        let model = self.doc.model();
+        if let Some(p) = model
+            .get(id)
+            .and_then(|e| dss::prewall(model, &cx.phases, e))
+        {
+            gate_rows(ui, id, &p, all);
+        }
         if let Some((name, value)) = edit {
             let mut data = cx.data.clone();
             data.of_mut(id).set_value(&name, &value);
@@ -688,25 +696,23 @@ fn gate_rows(ui: &mut egui::Ui, id: ElementId, g: &dss::FencedGate, all: bool) {
         ))
         .weak(),
     );
-    let (label_w, _) = columns(ui);
-    egui::Grid::new(("dss.gate", id, g.gate))
-        .num_columns(2)
-        .striped(true)
-        .min_col_width(0.0)
-        .show(ui, |ui| {
-            for p in &g.props {
-                if !all && !p.required && p.value.is_none() {
-                    continue;
-                }
-                prop_label(ui, egui::RichText::new(p.prop.name), label_w);
-                ui.label(
-                    p.value
-                        .as_ref()
-                        .map_or(String::new(), |v| v.0.shown(p.prop)),
-                );
-                ui.end_row();
+    // each row as high as its name or value needs, neither cut
+    let (label_w, value_w) = columns(ui);
+    ui.push_id(("dss.gate", id, g.gate), |ui| {
+        for p in &g.props {
+            if !all && !p.required && p.value.is_none() {
+                continue;
             }
-        });
+            let value = p
+                .value
+                .as_ref()
+                .map_or(String::new(), |v| v.0.shown(p.prop));
+            ui.horizontal_top(|ui| {
+                prop_label(ui, egui::RichText::new(p.prop.name), label_w);
+                prop_label(ui, egui::RichText::new(value), value_w);
+            });
+        }
+    });
 }
 
 fn values_grid(
