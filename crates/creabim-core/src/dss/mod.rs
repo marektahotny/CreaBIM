@@ -1620,7 +1620,10 @@ fn level_of_element(e: &crate::Element) -> Option<ElementId> {
 /// What is worked out once for the whole model: the take-off's
 /// measures, the marks, the typed-in data and the project's phases.
 pub struct Ctx {
-    lines: std::collections::HashMap<ElementId, Vec<crate::takeoff::Line>>,
+    /// The take-off by element, measured when first asked for: most of
+    /// the time of a selection went into it, also for an element no class
+    /// of the standard describes.
+    lines: std::sync::OnceLock<std::collections::HashMap<ElementId, Vec<crate::takeoff::Line>>>,
     marks: std::collections::HashMap<ElementId, String>,
     /// What each earthwork digs out, m³.
     dug: std::collections::HashMap<ElementId, f64>,
@@ -1630,13 +1633,8 @@ pub struct Ctx {
 
 impl Ctx {
     pub fn new(model: &Model) -> Self {
-        let mut lines: std::collections::HashMap<ElementId, Vec<crate::takeoff::Line>> =
-            Default::default();
-        for l in crate::takeoff::lines(model) {
-            lines.entry(l.element).or_default().push(l);
-        }
         Self {
-            lines,
+            lines: Default::default(),
             marks: crate::marks(model),
             dug: if model.iter().any(|e| {
                 matches!(&e.kind, ElementKind::Site(s) if matches!(s.form, crate::SiteForm::Earthwork { .. }))
@@ -1650,6 +1648,20 @@ impl Ctx {
             phases: project_phases(model),
         }
     }
+
+    /// The lines of the take-off of `id`; `model` is the one it was made of.
+    fn lines(&self, model: &Model, id: ElementId) -> &[crate::takeoff::Line] {
+        self.lines
+            .get_or_init(|| {
+                let mut lines: std::collections::HashMap<_, Vec<_>> = Default::default();
+                for l in crate::takeoff::lines(model) {
+                    lines.entry(l.element).or_default().push(l);
+                }
+                lines
+            })
+            .get(&id)
+            .map_or(&[][..], |v| v.as_slice())
+    }
 }
 
 /// The values the model and the calculations give an element, before
@@ -1659,9 +1671,7 @@ fn known(model: &Model, cx: &Ctx, e: &crate::Element) -> Vec<(&'static str, Know
     // measured as the take-off measures it
     // (a base slab's KARI mesh is a line of its own, not the slab's)
     let lines: Vec<&crate::takeoff::Line> = cx
-        .lines
-        .get(&e.id)
-        .map_or(&[][..], |v| v.as_slice())
+        .lines(model, e.id)
         .iter()
         .filter(|l| l.category != "Reinforcement")
         // a fence's are its bill of materials: its rails and boards run

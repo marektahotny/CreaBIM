@@ -45,7 +45,7 @@ pub fn roof_top(model: &Model) -> Option<f64> {
         return None;
     }
     let mut top: Option<f64> = None;
-    for it in crate::scene::build_scene(model) {
+    for it in crate::scene::shared_scene(model).iter() {
         if !roofs.contains(&it.id) || it.ghost {
             continue;
         }

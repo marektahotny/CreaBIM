@@ -4,7 +4,9 @@
 //! so a section shows the ground stopping at the area's layers and no
 //! terrain line running through it. The ground under the area stays.
 
-use crate::scene::{boolean_mesh, closed_volume, slab_mesh_with_holes, SceneItem};
+use crate::scene::{
+    boolean_mesh_anew, closed_volume, mesh_key, slab_mesh_with_holes, Kept, SceneItem,
+};
 use crate::TriMesh;
 use creabim_core::site::{Site, SiteForm};
 use creabim_core::{members, BoolOp, ElementId, ElementKind, Model};
@@ -56,6 +58,11 @@ fn areas(model: &Model) -> Vec<(Vec<glam::DVec2>, Vec<Vec<glam::DVec2>>, f64)> {
         .collect()
 }
 
+/// The grounds with all their areas cut out, whichever thread cut them;
+/// the steps between are not kept, each being a whole terrain.
+static CUT: std::sync::LazyLock<std::sync::Mutex<Kept<Vec<u128>>>> =
+    std::sync::LazyLock::new(Default::default);
+
 /// Cut every area's place out of the ground's items in `items`.
 pub fn apply(model: &Model, items: &mut [SceneItem]) {
     let areas = areas(model);
@@ -82,16 +89,28 @@ pub fn apply(model: &Model, items: &mut [SceneItem]) {
         if cutters.is_empty() {
             continue;
         }
+        let key: Vec<u128> = std::iter::once(&it.mesh)
+            .chain(&cutters)
+            .map(mesh_key)
+            .collect();
+        let hit = CUT.lock().ok().and_then(|mut c| c.get(key.clone()));
+        if let Some(m) = hit {
+            it.mesh = (*m).clone();
+            continue;
+        }
         let mut m = it.mesh.clone();
         for c in &cutters {
             let v0 = closed_volume(&m);
-            let cut = boolean_mesh(&m, c, BoolOp::Difference);
+            let cut = boolean_mesh_anew(&m, c, BoolOp::Difference);
             let v1 = closed_volume(&cut);
             // a cut that came out broken (more, or nothing left) is left
             // undone
             if v1 > 1e-6 && v1 <= v0 + 1e-6 {
                 m = cut;
             }
+        }
+        if let Ok(mut c) = CUT.lock() {
+            c.put(key, std::sync::Arc::new(m.clone()));
         }
         it.mesh = m;
     }

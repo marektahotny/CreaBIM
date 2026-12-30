@@ -608,7 +608,7 @@ pub fn cubature(model: &Model) -> Cubature {
     let Some(lowest) = list.first() else {
         return c;
     };
-    let scene = crate::scene::build_scene(model);
+    let scene = crate::scene::shared_scene(model);
     let ground = Finished::of(model);
     let built: HashSet<ElementId> = list.iter().map(|s| s.id).collect();
     let first_up = list

@@ -53,11 +53,31 @@ struct Kept {
     view: ElementId,
     /// The revision, language and norm tables it is of, and its settings.
     stamp: crate::app::memo::Stamp,
-    asked: (ScheduleCategory, bool),
+    /// Its category, by type or not, and the parcels of the map.
+    asked: (ScheduleCategory, bool, u64),
     worked: Option<std::rc::Rc<Worked>>,
     /// How long it last took, ms.
     cost: f64,
     coming: Option<std::sync::mpsc::Receiver<(crate::app::memo::Stamp, Worked, f64)>>,
+}
+
+/// The parcels the areas are measured on: a map read, not in the model.
+fn parcels(model: &creabim_core::Model, category: ScheduleCategory) -> u64 {
+    use std::hash::{Hash, Hasher};
+    if !matches!(
+        category,
+        ScheduleCategory::BuildingFigures | ScheduleCategory::EnclosedVolume
+    ) {
+        return 0;
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for (name, ring) in creabim_geom::parcels::of_model(model) {
+        name.hash(&mut h);
+        for p in ring {
+            (p.x.to_bits(), p.y.to_bits()).hash(&mut h);
+        }
+    }
+    h.finish()
 }
 
 /// The tables long to work out go to a worker (set by the app; without it,
@@ -100,7 +120,7 @@ fn worked_out(
     };
     let workers = ctx.data(|d| d.get_temp(egui::Id::new("schedule_workers"))) == Some(true);
     let stamp = crate::app::memo::Stamp::now(model);
-    let asked = (category, by_type);
+    let asked = (category, by_type, parcels(model, category));
     KEEP.with(|m| {
         let mut m = m.borrow_mut();
         let at = m.iter().position(|k| k.view == view && k.asked == asked);
