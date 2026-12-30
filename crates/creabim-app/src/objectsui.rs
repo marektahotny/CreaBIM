@@ -728,6 +728,90 @@ pub(super) fn sanitary_fields(
     (to != was).then_some(to)
 }
 
+/// A wall-hung WC's pre-wall (George 2026-12-29): whether it has one, and
+/// its width to each side of the pan, depth and height. Returns what it is
+/// to become; the inner none: no pre-wall.
+pub(super) fn prewall_fields(
+    ui: &mut egui::Ui,
+    model: &Model,
+    e: &creabim_core::Element,
+) -> Option<Option<creabim_core::prewall::PreWall>> {
+    use crate::i18n::t;
+    use creabim_core::prewall::{self, PreWall, MAX_DEPTH, MAX_HEIGHT, MAX_SIDE, MIN_HEIGHT};
+    let (pan, was) = prewall::of(model, e)?;
+    if !crate::props::subsection(ui, "object.prewall", "Pre-wall", true) {
+        return None;
+    }
+    let mut on = was.is_some();
+    crate::props::row(ui, "Draw it", |ui| {
+        crate::props::switch(ui, &mut on, "").on_hover_text(t(
+            "Drawn with the WC; switch it off for a WC on a wall drawn by hand",
+        ));
+    });
+    if on != was.is_some() {
+        return Some(on.then(PreWall::default));
+    }
+    let mut p = was?;
+    let side = pan.min_side();
+    let mut width = p.width();
+    let mut fields = |label: &str, tip: &str, v: &mut f64, min: f64, max: f64| {
+        crate::props::row(ui, label, |ui| {
+            crate::props::fill(ui, crate::units::drag(v).range(min..=max)).on_hover_text(t(tip))
+        });
+    };
+    fields("Width", "", &mut width, 2.0 * side, 2.0 * MAX_SIDE);
+    fields(
+        "To the left",
+        "Left of the pan's axis",
+        &mut p.left,
+        side,
+        MAX_SIDE,
+    );
+    fields(
+        "To the right",
+        "Right of the pan's axis",
+        &mut p.right,
+        side,
+        MAX_SIDE,
+    );
+    fields("Depth", "", &mut p.depth, pan.min_depth(), MAX_DEPTH);
+    fields("Height", "", &mut p.height, MIN_HEIGHT, MAX_HEIGHT);
+    // a new width grows both ways alike, neither side under the frame's
+    let by = width - was?.width();
+    if by.abs() > 1e-9 {
+        p.left = (p.left + by / 2.0).max(side);
+        p.right = (width - p.left).max(side);
+        p.left = width - p.right;
+    }
+    for (label, tip, open) in [
+        ("Left end", "Left end boarded", &mut p.open_left),
+        ("Right end", "Right end boarded", &mut p.open_right),
+        ("Top side", "Top boarded", &mut p.open_top),
+    ] {
+        crate::props::row(ui, label, |ui| {
+            let mut closed = !*open;
+            crate::props::switch(ui, &mut closed, "").on_hover_text(format!(
+                "{}. {}",
+                t(tip),
+                t("Off where it ends on another wall or on the ceiling: no boards there")
+            ));
+            *open = !closed;
+        });
+    }
+    let fit = ui
+        .button(t("From wall to wall"))
+        .on_hover_text(t("Run the pre-wall to the nearest walls on both sides"));
+    if fit.clicked() {
+        if let Some(x) = crate::handles::prewall_to_wall(model, e, false) {
+            (p.left, p.open_left) = (x, true);
+        }
+        if let Some(x) = crate::handles::prewall_to_wall(model, e, true) {
+            (p.right, p.open_right) = (x, true);
+        }
+    }
+    (Some(p) != was).then_some(Some(p))
+}
+
 /// A distribution board's enclosure (George 2026-12-17): the modules its
 /// circuits' gear takes, how it is set in the wall, the enclosure it has
 /// and the one that takes the gear, given by one click. Returns the undo

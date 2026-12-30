@@ -8,9 +8,11 @@
 //! the right seen from the front, heights above the finished floor.
 
 use super::{
-    ceramic, chrome, cuboid, cylinder, look, metal, rrect, soft_box, squircle, stack, v2, v3, Build,
+    ceramic, chrome, cuboid, cylinder, look, metal, pre_wall, rrect, soft_box, squircle, stack, v2,
+    v3, wc_frame, Build,
 };
 use crate::objects::{CatalogueObject, Mount, ObjectCategory};
+use crate::prewall::PreWall;
 use crate::Hatch;
 use glam::DVec2;
 
@@ -221,83 +223,42 @@ fn cubito() -> CatalogueObject {
 /// 165) and two layers of 12.5 mm plasterboard.
 pub const PRE_WALL: f64 = 0.175;
 
+/// The WC's catalogue key with its pre-wall, and for a wall drawn by hand.
+pub(crate) const WC_PREWALL: &str = "jika-wc-deep-modul";
+pub(crate) const WC_HUNG: &str = "jika-wc-deep-modul-no-prewall";
+
 /// JIKA Deep wall-hung rimless pan (H8206160000001), 360 × 510, top 430,
 /// on the JIKA Modul WC system frame (H8956520000001): 450 × 1120, 130 to
 /// 165 from the wall, studs 180/230 apart 330 high, the pan's waste
 /// 230 high into the frame's DN 90/110 bend 85 to 95 from the wall,
 /// water R1/2 at the top of the cistern; a plasterboard pre-wall 600
-/// wide and 1200 high in front of it with the flush plate.
-fn deep_on_modul() -> CatalogueObject {
+/// wide and 1200 high in front of it with the flush plate, or `p` in its
+/// place, the frame then as near its face; none: the pan and its plate
+/// alone, on a wall drawn by hand.
+pub(crate) fn deep_on_modul(p: Option<&PreWall>) -> CatalogueObject {
     let mut b = Build::new();
-    let y0 = -PRE_WALL;
+    let y0 = p.map_or(0.0, |p| -p.depth);
     let steel = metal("Steel, galvanised", [150, 156, 160], 0.5);
-    // the frame: two posts on adjustable feet, cross bars, the cistern
-    let fy = (-0.15, -0.053);
-    for x in [-0.205, 0.185] {
+    // the frame on adjustable feet, 450 wide less its feet's play
+    if let Some(p) = p {
+        wc_frame(&mut b, y0, 0.205);
         b.add(
-            "Frame post",
-            steel.clone(),
-            cuboid(v3(x, fy.0, 0.0), v3(x + 0.02, fy.1, 1.12)),
+            "Pan connection",
+            look("PE, white", "plastic", Hatch::Empty, [235, 235, 235], 0.6),
+            cuboid(v3(-0.045, y0 - 0.002, 0.185), v3(0.045, y0 + 0.025, 0.275)),
             false,
         );
+        for x in [-0.09, 0.09] {
+            b.add(
+                "Stud",
+                steel.clone(),
+                cylinder(v2(x, y0 - 0.06), 0.006, 0.324, 0.336),
+                false,
+            );
+        }
+        pre_wall(&mut b, p);
     }
-    for (z, t) in [(1.1, 0.02), (0.47, 0.02), (0.18, 0.02)] {
-        b.add(
-            "Frame bar",
-            steel.clone(),
-            cuboid(v3(-0.205, fy.0, z), v3(0.205, fy.0 + 0.03, z + t)),
-            false,
-        );
-    }
-    b.add(
-        "Cistern",
-        look(
-            "Plastic, cistern",
-            "plastic",
-            Hatch::Empty,
-            [70, 90, 140],
-            0.6,
-        ),
-        cuboid(v3(-0.18, -0.14, 0.6), v3(0.18, -0.06, 1.08)),
-        false,
-    );
-    b.add(
-        "Waste bend DN 90/110",
-        look("PE, black", "plastic", Hatch::Empty, [30, 30, 32], 0.6),
-        stack(&[
-            (squircle(v2(0.0, -0.09), 0.055, 0.055, 2.0, 20), 0.04),
-            (squircle(v2(0.0, -0.11), 0.055, 0.055, 2.0, 20), 0.2),
-            (squircle(v2(0.0, -0.15), 0.055, 0.055, 2.0, 20), 0.26),
-        ]),
-        false,
-    );
-    b.add(
-        "Pan connection",
-        look("PE, white", "plastic", Hatch::Empty, [235, 235, 235], 0.6),
-        cuboid(v3(-0.045, y0 - 0.002, 0.185), v3(0.045, -0.15, 0.275)),
-        false,
-    );
-    for x in [-0.09, 0.09] {
-        b.add(
-            "Stud",
-            steel.clone(),
-            cylinder(v2(x, y0 - 0.06), 0.006, 0.324, 0.336),
-            false,
-        );
-    }
-    // the plasterboard pre-wall and the flush plate on it
-    b.add(
-        "Pre-wall",
-        look(
-            "Plasterboard",
-            "plaster",
-            Hatch::Empty,
-            [236, 235, 230],
-            0.9,
-        ),
-        cuboid(v3(-0.3, y0, 0.0), v3(0.3, -0.0, 1.2)),
-        true,
-    );
+    // the flush plate on its face
     b.add(
         "Flush plate",
         chrome(),
@@ -348,10 +309,25 @@ fn deep_on_modul() -> CatalogueObject {
         false,
     );
     b.outline(squircle(v2(0.0, cy - 0.01), 0.13, 0.19, 2.8, n));
-    connection(&mut b, "SV", 15, -0.12, -0.08, 1.04);
-    connection(&mut b, "K", 100, 0.0, -0.09, 0.06);
+    // in the frame; on a wall drawn by hand at its face
+    let (water, waste) = match p {
+        Some(_) => (y0 + 0.095, y0 + 0.085),
+        None => (-0.011, -0.011),
+    };
+    connection(&mut b, "SV", 15, -0.12, water, 1.04);
+    connection(&mut b, "K", 100, 0.0, waste, 0.06);
+    if p.is_none() {
+        return b.finish(
+            WC_HUNG,
+            "JIKA Deep WC, frame in a wall",
+            "JIKA Deep wall-hung rimless pan H8206160000001 (360 × 510, top 430 mm) with its flush plate, its JIKA Modul WC system frame H8956520000001 in a wall drawn on its own",
+            ObjectCategory::Toilet,
+            ("IfcSanitaryTerminal", "TOILETPAN"),
+            Mount::Wall,
+        );
+    }
     b.finish(
-        "jika-wc-deep-modul",
+        WC_PREWALL,
         "JIKA Deep WC on Modul frame",
         "JIKA Deep wall-hung rimless pan H8206160000001 (360 × 510, top 430 mm) on the JIKA Modul WC system frame H8956520000001 (450 × 1120, concealed cistern 3/6 l, bend DN 90/110) in a plasterboard pre-wall 600 × 175 × 1200 with the flush plate; water DN 15 (R1/2) at the top of the frame, waste DN 100 from the bend",
         ObjectCategory::Toilet,
@@ -362,7 +338,11 @@ fn deep_on_modul() -> CatalogueObject {
 
 /// The JIKA products George designs with.
 pub fn starters() -> Vec<CatalogueObject> {
-    vec![lyra_plus(), cubito(), deep_on_modul()]
+    vec![
+        lyra_plus(),
+        cubito(),
+        deep_on_modul(Some(&PreWall::default())),
+    ]
 }
 
 #[cfg(test)]

@@ -345,7 +345,7 @@ fn product_of(key: Option<&str>, base: FixtureSpec) -> Option<FixtureSpec> {
             "450×250 mm",
             "sifón umývadlový G 5/4\" × DN 32 (JIKA H3742F07160001)",
         ),
-        "jika-wc-deep-modul" => (
+        "jika-wc-deep-modul" | "jika-wc-deep-modul-no-prewall" => (
             "Závesný klozet JIKA Deep Rimless H8206160000001 na podomietkovom module JIKA WC system H8956520000001 v predstene, ovládacie tlačidlo JIKA PL3",
             "360×510 mm",
             "zápachová uzávierka v mise, odpadové koleno modulu DN 90/110",
