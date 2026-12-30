@@ -178,6 +178,16 @@ pub fn slow(what: &'static str, ms: f64) {
     }
 }
 
+/// The lag noted since the last call, taken out: each kind of step, how
+/// often it was slow and its worst, the worst first.
+#[cfg(test)]
+pub fn take_slow() -> Vec<(&'static str, u32, f64)> {
+    let t = std::mem::take(&mut *SLOW.lock().unwrap_or_else(|e| e.into_inner()));
+    let mut rows: Vec<_> = t.into_iter().map(|(w, (n, worst, _, _))| (w, n, worst)).collect();
+    rows.sort_by(|a, b| b.2.total_cmp(&a.2));
+    rows
+}
+
 /// The lag of this run as a table: each kind of step, how often it was
 /// slow, its worst and its mean, the worst first.
 pub fn slow_table() -> String {

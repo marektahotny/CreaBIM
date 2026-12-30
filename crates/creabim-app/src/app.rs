@@ -193,6 +193,9 @@ pub(crate) mod shell;
 mod sitesymbolsui;
 #[path = "soakawayui.rs"]
 mod soakawayui;
+#[cfg(test)]
+#[path = "speedsweep.rs"]
+mod speedsweep;
 #[path = "staticsfailui.rs"]
 mod staticsfailui;
 #[path = "staticsui.rs"]
@@ -3958,6 +3961,9 @@ impl CreaBimApp {
         }
         let ppp = ui.ctx().pixels_per_point();
         let size = [(rect.width() * ppp) as u32, (rect.height() * ppp) as u32];
+        // the speed sweep has no graphics card: it draws a stamp
+        #[cfg(test)]
+        let size = size.map(|s| s.min(32));
         let lighting = self.lighting_3d();
         let (ref_lines, ref_pictures) = self.reference_geometry_3d();
         if let Some(vp) = &mut self.viewport {

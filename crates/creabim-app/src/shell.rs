@@ -4727,7 +4727,7 @@ impl CreaBimApp {
         })
     }
 
-    fn top_state(&self, ctx: &egui::Context) -> Value {
+    pub(super) fn top_state(&self, ctx: &egui::Context) -> Value {
         let quick: Vec<Value> = [
             Some(Command::Undo),
             Some(Command::Redo),
