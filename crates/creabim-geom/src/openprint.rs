@@ -32,11 +32,48 @@ struct Part {
     roofs: Vec<Vec<DVec2>>,
 }
 
+impl Part {
+    /// What `hull` covers under `roofs`, grown to reach the outermost of
+    /// `points`, the corners of the columns.
+    fn under(hull: Vec<DVec2>, points: &[DVec2], roofs: &[Vec<DVec2>]) -> Part {
+        let out = points
+            .iter()
+            .map(|p| {
+                roofs
+                    .iter()
+                    .map(|r| outside_by(r, *p))
+                    .fold(f64::MAX, f64::min)
+            })
+            .fold(0.0, f64::max);
+        // a hair more under several, so roofs side by side leave no gap
+        let grow = if roofs.len() > 1 { out.max(0.05) } else { out };
+        let roofs = roofs
+            .iter()
+            .map(|r| {
+                let mut r = r.clone();
+                if signed_area2(&r) < 0.0 {
+                    r.reverse();
+                }
+                if grow > 0.0 {
+                    r = creabim_core::members::offset_polygon(&r, grow);
+                }
+                r
+            })
+            .collect();
+        Part { hull, roofs }
+    }
+}
+
 /// The area of what `inside` picks out of `polys`, given which of them a
 /// point lies in: exact for straight edges. Between two neighbouring
 /// heights at which an edge ends or two edges cross, the width of the
 /// picked part changes evenly, so its middle width does for the band.
 pub(crate) fn area_where(polys: &[&[DVec2]], inside: impl Fn(&[bool]) -> bool) -> f64 {
+    area_at(polys, |f, _| inside(f))
+}
+
+/// [`area_where`], `inside` given a point of the piece asked about too.
+pub(crate) fn area_at(polys: &[&[DVec2]], inside: impl Fn(&[bool], DVec2) -> bool) -> f64 {
     let edges: Vec<(usize, DVec2, DVec2)> = polys
         .iter()
         .enumerate()
@@ -73,8 +110,12 @@ pub(crate) fn area_where(polys: &[&[DVec2]], inside: impl Fn(&[bool]) -> bool) -
         let mut flags = vec![false; polys.len()];
         for i in 0..xs.len() {
             flags[xs[i].1] ^= true;
-            if i + 1 < xs.len() && inside(&flags) {
-                sum += (xs[i + 1].0 - xs[i].0) * h;
+            let Some(next) = xs.get(i + 1) else {
+                break;
+            };
+            let width = next.0 - xs[i].0;
+            if width > 0.0 && inside(&flags, DVec2::new(xs[i].0 + width / 2.0, y)) {
+                sum += width * h;
             }
         }
     }
@@ -174,31 +215,7 @@ pub fn of_columns(model: &Model) -> Option<OpenPrint> {
         if points.is_empty() {
             continue;
         }
-        let out = points
-            .iter()
-            .map(|p| {
-                group
-                    .iter()
-                    .map(|r| outside_by(r, *p))
-                    .fold(f64::MAX, f64::min)
-            })
-            .fold(0.0, f64::max);
-        // a hair more under several, so roofs side by side leave no gap
-        let grow = if group.len() > 1 { out.max(0.05) } else { out };
-        let roofs = group
-            .iter()
-            .map(|r| {
-                let mut r = r.clone();
-                if signed_area2(&r) < 0.0 {
-                    r.reverse();
-                }
-                creabim_core::members::offset_polygon(&r, grow)
-            })
-            .collect();
-        parts.push(Part {
-            hull: hull(&points),
-            roofs,
-        });
+        parts.push(Part::under(hull(&points), &points, &group));
     }
     if !loose.is_empty() {
         parts.push(Part {
@@ -213,35 +230,113 @@ pub fn of_columns(model: &Model) -> Option<OpenPrint> {
     })
 }
 
+/// The roofed parts of a walled building that stand on columns: from the
+/// building to the outer faces of the columns, under a roof that reaches
+/// it. One it does not reach is a shelter of its own (STN 73 4055,
+/// cl. 8). `walls` are the outlines of the walls of its storey `level`,
+/// `inside` says what they enclose.
+pub(crate) fn of_porches(
+    model: &Model,
+    level: ElementId,
+    walls: &[Vec<DVec2>],
+    inside: impl Fn(DVec2) -> bool,
+) -> Option<OpenPrint> {
+    let floor = model.level(level)?.elevation;
+    let z = floor + CUT;
+    let mut crown = f64::MIN;
+    // those that see each other past the walls stand together
+    let mut groups: Vec<Vec<(DVec2, Vec<DVec2>)>> = vec![];
+    for e in model.iter() {
+        let ElementKind::Column(c) = &e.kind else {
+            continue;
+        };
+        let (z0, z1) = c.span(model);
+        if z0 >= z || z1 <= z || inside(c.position) {
+            continue;
+        }
+        crown = crown.max(z1);
+        let sees = |g: &Vec<(DVec2, Vec<DVec2>)>| {
+            g.iter()
+                .any(|(q, _)| !(0..=100).any(|n| inside(q.lerp(c.position, n as f64 / 100.0))))
+        };
+        let (with, mut rest): (Vec<_>, Vec<_>) = groups.into_iter().partition(sees);
+        let mut one: Vec<_> = with.into_iter().flatten().collect();
+        one.push((c.position, c.outline()));
+        rest.push(one);
+        groups = rest;
+    }
+    if groups.is_empty() {
+        return None;
+    }
+    let covers: Vec<Vec<DVec2>> = model
+        .iter()
+        .filter(|e| crate::cubature::is_cover(model, e.id, floor))
+        .filter_map(|e| match &e.kind {
+            ElementKind::Roof(r) => Some(r.eave_outline()),
+            ElementKind::Slab(s) => Some(s.outline()),
+            _ => None,
+        })
+        .filter(|o| o.len() > 2)
+        .collect();
+    let nearest = |p: DVec2| {
+        walls
+            .iter()
+            .flat_map(|w| (0..w.len()).map(move |i| (w[i], w[(i + 1) % w.len()])))
+            .map(|(a, b)| {
+                let d = b - a;
+                a + d * ((p - a).dot(d) / d.length_squared().max(1e-12)).clamp(0.0, 1.0)
+            })
+            .min_by(|a, b| a.distance_squared(p).total_cmp(&b.distance_squared(p)))
+    };
+    let mut parts = vec![];
+    for group in groups {
+        let over: Vec<Vec<DVec2>> = covers
+            .iter()
+            .filter(|o| {
+                group.iter().any(|c| contains(o, c.0)) && walls.iter().any(|w| touch(o, w, 0.0))
+            })
+            .cloned()
+            .collect();
+        if over.is_empty() {
+            continue;
+        }
+        let points: Vec<DVec2> = group.into_iter().flat_map(|c| c.1).collect();
+        let mut all = points.clone();
+        all.extend(points.iter().filter_map(|p| nearest(*p)));
+        let h = hull(&all);
+        if h.len() > 2 {
+            parts.push(Part::under(h, &points, &over));
+        }
+    }
+    (!parts.is_empty()).then_some(OpenPrint {
+        parts,
+        level,
+        crown,
+    })
+}
+
 impl OpenPrint {
     /// The covered area, m².
     pub fn area(&self) -> f64 {
-        self.measure(&[])
+        let outlines: Vec<&[DVec2]> = self.outlines().collect();
+        area_where(&outlines, |f| self.holds(f))
     }
 
-    /// How much of the area `boundary` less its `holes` lies on it, m².
-    pub fn shared_with(&self, boundary: &[DVec2], holes: &[Vec<DVec2>]) -> f64 {
-        let mut with: Vec<&[DVec2]> = vec![boundary];
-        with.extend(holes.iter().map(|h| h.as_slice()));
-        self.measure(&with)
+    /// Its outlines, for [`Self::holds`].
+    pub(crate) fn outlines(&self) -> impl Iterator<Item = &[DVec2]> {
+        self.parts
+            .iter()
+            .flat_map(|p| std::iter::once(&p.hull).chain(&p.roofs))
+            .map(|r| r.as_slice())
     }
 
-    /// The covered area lying in the first of `with` and in none of the
-    /// rest; all of it where `with` is empty.
-    fn measure(&self, with: &[&[DVec2]]) -> f64 {
-        let mut polys: Vec<&[DVec2]> = with.to_vec();
-        let mut spans = vec![];
-        for p in &self.parts {
-            let hull = polys.len();
-            polys.push(&p.hull);
-            polys.extend(p.roofs.iter().map(|r| r.as_slice()));
-            spans.push((hull, polys.len()));
-        }
-        area_where(&polys, |f| {
-            (with.is_empty() || (f[0] && !f[1..with.len()].iter().any(|x| *x)))
-                && spans.iter().any(|&(hull, end)| {
-                    f[hull] && (end == hull + 1 || f[hull + 1..end].iter().any(|x| *x))
-                })
+    /// Does a point lie on it, given which of its outlines it lies in?
+    pub(crate) fn holds(&self, f: &[bool]) -> bool {
+        let mut at = 0;
+        self.parts.iter().any(|p| {
+            let (hull, end) = (at, at + 1 + p.roofs.len());
+            at = end;
+            f[hull] && (end == hull + 1 || f[hull + 1..end].iter().any(|x| *x))
         })
     }
 

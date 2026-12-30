@@ -267,20 +267,11 @@ pub fn footprint(model: &Model, own: ElementId, cut_height: f64) -> Vec<PlanItem
         }
     }
     m.retain(|e| !matches!(e.kind, ElementKind::Wall(_)));
-    let mut elements: Vec<_> = m.iter().cloned().collect();
-    elements.extend(bare_walls);
     // what pointed at the elements left out goes too (a tag on a door)
-    let m = loop {
-        match Model::from_elements(elements.clone()) {
-            Ok(m) => break m,
-            Err(creabim_core::ModelError::DanglingReference { element, .. })
-                if elements.len() > 1 =>
-            {
-                elements.retain(|e| e.id != element);
-            }
-            Err(_) => return vec![],
-        }
-    };
+    let (m, _) = Model::from_shared_mended(
+        m.shared()
+            .chain(bare_walls.into_iter().map(std::sync::Arc::new)),
+    );
     let d = crate::plan::plan_view(&m, level, cut_height);
     let mut fills = vec![];
     let mut lines = vec![];

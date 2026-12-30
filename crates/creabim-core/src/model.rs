@@ -1,11 +1,16 @@
 use crate::{Element, ElementId, ElementKind, Level, ModelError};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 /// The single source of truth every view reads from.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Model {
-    elements: IndexMap<ElementId, Element>,
+    /// Shared with every copy of the model until one changes them: the
+    /// workers' snapshots, a view's model with what it hides left out and
+    /// the footprint of a site plan each copy it whole, the project's norm
+    /// tables included, several times at every edit (George 2026-12-30).
+    elements: IndexMap<ElementId, Arc<Element>>,
     /// Bumped on every change so views know when to rebuild. Revisions
     /// are unique across every model in the process (a clone shares its
     /// original's until either changes), so caches can key on the
@@ -79,11 +84,11 @@ impl Model {
     }
 
     pub fn get(&self, id: ElementId) -> Option<&Element> {
-        self.elements.get(&id)
+        self.elements.get(&id).map(|e| &**e)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Element> {
-        self.elements.values()
+        self.elements.values().map(|e| &**e)
     }
 
     /// The storeys: every level but the site's ([`Model::site_level`]),
@@ -199,7 +204,7 @@ impl Model {
         }
         self.check_refs(&e)?;
         let drawn = !self.paper_only(&e);
-        self.elements.insert(e.id, e);
+        self.elements.insert(e.id, Arc::new(e));
         self.bump(drawn);
         Ok(())
     }
@@ -217,7 +222,7 @@ impl Model {
             .shift_remove(&id)
             .ok_or(ModelError::NotFound(id))?;
         self.bump(drawn);
-        Ok(e)
+        Ok(Arc::unwrap_or_clone(e))
     }
 
     pub(crate) fn replace(&mut self, e: Element) -> Result<Element, ModelError> {
@@ -226,9 +231,12 @@ impl Model {
         }
         self.check_refs(&e)?;
         let drawn = !self.paper_only(&e) || self.get(e.id).is_some_and(|o| !self.paper_only(o));
-        let old = self.elements.insert(e.id, e).expect("checked above");
+        let old = self
+            .elements
+            .insert(e.id, Arc::new(e))
+            .expect("checked above");
         self.bump(drawn);
-        Ok(old)
+        Ok(Arc::unwrap_or_clone(old))
     }
 
     /// Build a model from elements in the given order, checking references
@@ -241,7 +249,7 @@ impl Model {
             if m.elements.contains_key(&e.id) {
                 return Err(ModelError::Duplicate(e.id));
             }
-            m.elements.insert(e.id, e);
+            m.elements.insert(e.id, Arc::new(e));
         }
         for e in m.elements.values() {
             m.check_refs(e)?;
@@ -256,6 +264,19 @@ impl Model {
     /// Returns the model and what was left out, with why.
     pub fn from_elements_mended(
         elements: impl IntoIterator<Item = Element>,
+    ) -> (Self, Vec<(ElementId, String)>) {
+        Self::from_shared_mended(elements.into_iter().map(Arc::new))
+    }
+
+    /// The elements as the model holds them, to build another model of
+    /// ([`Model::from_shared_mended`]) without copying what is in them.
+    pub fn shared(&self) -> impl Iterator<Item = Arc<Element>> + '_ {
+        self.elements.values().cloned()
+    }
+
+    /// [`Model::from_elements_mended`] of elements another model shares.
+    pub fn from_shared_mended(
+        elements: impl IntoIterator<Item = Arc<Element>>,
     ) -> (Self, Vec<(ElementId, String)>) {
         let mut dropped = vec![];
         let mut m = Model::new();
@@ -293,7 +314,11 @@ impl Model {
         let raw: Model = serde_json::from_str(s).map_err(|e| e.to_string())?;
         let mut m = Model::new();
         // Insert in dependency order: an element goes in once its references exist.
-        let mut pending: Vec<Element> = raw.elements.into_values().collect();
+        let mut pending: Vec<Element> = raw
+            .elements
+            .into_values()
+            .map(Arc::unwrap_or_clone)
+            .collect();
         while !pending.is_empty() {
             let before = pending.len();
             let mut rest = Vec::new();

@@ -574,7 +574,7 @@ fn cover(model: &Model, scene: &[SceneItem], s: &Storey, last: bool) -> Cover {
 
 /// Is `id` a roof, or a slab overhead, for a storey with its floor at
 /// `floor`?
-fn is_cover(model: &Model, id: ElementId, floor: f64) -> bool {
+pub(crate) fn is_cover(model: &Model, id: ElementId, floor: f64) -> bool {
     match model.get(id).map(|e| &e.kind) {
         Some(ElementKind::Roof(_)) => true,
         Some(ElementKind::Slab(s)) => {

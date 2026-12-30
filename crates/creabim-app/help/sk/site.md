@@ -76,7 +76,7 @@ Plocha sa započíta do bilancie pozemku iba tam, kde leží na parcele, na ktor
 
 Dva nástroje na karte *Kataster* obkreslia stavby, ktoré tam už stoja, rovnako ako dosku:
 
-- **Jestvujúca stavba na pozemku**: hrubý obrys. Započíta sa do zastavanej plochy pozemku a indexu zastavanosti.
+- **Jestvujúca stavba na pozemku**: hrubý obrys. Do zastavanej plochy a indexu zastavanosti sa započíta tá časť, ktorá stojí na parcele navrhovanej stavby; časť na inej parcele sa iba nakreslí.
 - **Susedná jestvujúca stavba**: tenký obrys s jemnou šrafou. Nikam sa nezapočítava.
 
 Obe sú v legende situácie. Vo *Vlastnostiach* sa mení pero, typ čiary, farba a šrafa, aj to, o ktorú z nich ide. Dom, ktorý už je nakreslený ako [hmota](masses), sa rovnako prepne v riadku **V situácii**.

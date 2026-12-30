@@ -691,9 +691,40 @@ impl Site {
     }
 }
 
+type Tin = (Vec<DVec2>, Vec<[usize; 3]>);
+
 /// A triangulation of `boundary` with `inner` points added as corners,
-/// its edges flipped towards a Delaunay triangulation.
-pub fn tin(boundary: &[DVec2], inner: &[DVec2]) -> (Vec<DVec2>, Vec<[usize; 3]>) {
+/// its edges flipped towards a Delaunay triangulation. The last few are
+/// kept: a terrain from the map's points is asked for several times at
+/// every edit of the model.
+pub fn tin(boundary: &[DVec2], inner: &[DVec2]) -> Tin {
+    type Kept = (Vec<DVec2>, Vec<DVec2>, std::sync::Arc<Tin>);
+    static KEPT: std::sync::Mutex<Vec<Kept>> = std::sync::Mutex::new(vec![]);
+    let hit = KEPT.lock().ok().and_then(|mut k| {
+        let i = k.iter().position(|k| k.0 == boundary && k.1 == inner)?;
+        let one = k.remove(i);
+        let t = one.2.clone();
+        k.push(one);
+        Some(t)
+    });
+    if let Some(t) = hit {
+        return (*t).clone();
+    }
+    let t = triangulated(boundary, inner);
+    if let Ok(mut k) = KEPT.lock() {
+        if k.len() >= 8 {
+            k.remove(0);
+        }
+        k.push((
+            boundary.to_vec(),
+            inner.to_vec(),
+            std::sync::Arc::new(t.clone()),
+        ));
+    }
+    t
+}
+
+fn triangulated(boundary: &[DVec2], inner: &[DVec2]) -> Tin {
     let mut verts = boundary.to_vec();
     let mut tris = crate::polygon::triangulate(boundary);
     let n0 = verts.len();
