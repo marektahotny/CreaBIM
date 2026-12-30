@@ -11323,17 +11323,17 @@ enum Filled {
 
 /// [`Filled`] of `points`, kept: the same fills are painted every frame.
 fn filled(points: &[DVec2]) -> std::rc::Rc<Filled> {
-    use std::hash::{Hash, Hasher};
     const KEPT: usize = 40_000;
     thread_local! {
         static FILLS: std::cell::RefCell<HashMap<u64, std::rc::Rc<Filled>>> =
             std::cell::RefCell::new(HashMap::new());
     }
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    for p in points {
-        (p.x.to_bits(), p.y.to_bits()).hash(&mut h);
+    // mixed as SplitMix does: every fill's outline is read every frame
+    let mut key = points.len() as u64;
+    for v in points.iter().flat_map(|p| [p.x, p.y]) {
+        key = (key ^ v.to_bits()).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        key ^= key >> 29;
     }
-    let key = h.finish();
     FILLS.with_borrow_mut(|m| {
         if let Some(f) = m.get(&key) {
             return f.clone();
@@ -11353,11 +11353,19 @@ fn filled(points: &[DVec2]) -> std::rc::Rc<Filled> {
 }
 
 pub fn fill_polygon(painter: &egui::Painter, xf: &Xf, points: &[DVec2], fill: Color32) {
+    // nothing of it in the pane: most of a drawing zoomed into
+    let on_screen =
+        egui::Rect::from_points(&points.iter().map(|p| xf.to_screen(*p)).collect::<Vec<_>>());
+    if !painter.clip_rect().intersects(on_screen) {
+        return;
+    }
     // filled whole even where its outline crosses itself (an elevation's
     // roof round a hood, George 2026-12-05)
     let mut mesh = egui::Mesh::default();
     match &*filled(points) {
         Filled::Corners(tris) => {
+            mesh.reserve_vertices(points.len());
+            mesh.reserve_triangles(tris.len());
             for p in points {
                 mesh.colored_vertex(xf.to_screen(*p), fill);
             }
