@@ -284,6 +284,11 @@ impl Purpose {
         }
         match (DisplayMode::of(view), view.trade) {
             (DisplayMode::Architecture, _) if view.fire_zones => Purpose::FireSafety,
+            // a trade's site plan: the architect's drawing of the plot with
+            // the trade's own dimensions (George 2026-12-30)
+            (DisplayMode::Architecture, Some(t)) if view.graphics.range.is_site() => {
+                Purpose::Trade(t)
+            }
             (DisplayMode::Architecture, _) => Purpose::Architecture,
             (DisplayMode::Blind, _) => Purpose::Blind,
             (DisplayMode::Services, _) if view.coordination => Purpose::Coordination,

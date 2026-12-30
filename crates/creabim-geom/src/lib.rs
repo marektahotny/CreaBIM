@@ -143,6 +143,7 @@ pub mod vztlegend;
 pub mod wall;
 pub mod wateraxo;
 pub mod xlsx;
+pub mod ztisite;
 
 pub use mesh::TriMesh;
 pub use plan::{plan_view, PlanItem, PlanView};

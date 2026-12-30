@@ -11938,14 +11938,21 @@ crate::props::row(ui, "File names", |ui| {
                     // words, e.g. a connection that is a building object
                     // of its own (George 2026-12-10)
                     if v.site_legend {
-                        let nets = creabim_geom::serviceslegend::networks(self.doc.model());
+                        // the plumbing's site legend: its objects too
+                        let zti = creabim_geom::ztisite::is_legend(v);
+                        let nets: Vec<(String, String)> = if zti {
+                            creabim_geom::ztisite::texts(self.doc.model(), id)
+                        } else {
+                            creabim_geom::serviceslegend::networks(self.doc.model())
+                                .iter()
+                                .map(|n| (n.key(), n.legend()))
+                                .collect()
+                        };
                         if !nets.is_empty() {
                             ui.label(crate::i18n::t("Own text of the networks in the legend"));
                         }
-                        for (i, n) in nets.iter().enumerate() {
-                            let key = n.key();
+                        for (i, (key, usual)) in nets.into_iter().enumerate() {
                             let mut own = v.row_texts.get(&key).cloned().unwrap_or_default();
-                            let usual = n.legend();
                             if ui
                                 .push_id(("legend-net", i), |ui| {
                                     ui.add(

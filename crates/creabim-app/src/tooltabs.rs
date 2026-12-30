@@ -346,6 +346,12 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
                 hint: "Basins, WCs, baths, showers, floor drains, taps and water heaters from the catalogue, and the legend of the fixtures placed",
             },
             act(
+                "zti:site",
+                "Site plan ZTI",
+                "zti-site",
+                "The plumbing's site plan (gas with it) and its sheet: the architect's site plan without its dimensions, to dimension by hand, with a legend of the public networks, the connections, the pipes on the plot and the shafts, gas cabinet and soakaways on them. Made if missing, then opened",
+            ),
+            act(
                 "bill:ZTI",
                 "Bill of materials ZTI",
                 "bill",

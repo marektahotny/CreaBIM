@@ -260,6 +260,32 @@ pub fn legend_spot(model: &Model, sheet: ElementId, legend: ElementId) -> DVec2 
     DVec2::new(left + half.x, s.height - MARGIN - 8.0 - half.y)
 }
 
+/// Where the legend `legend` goes on `sheet`, a sheet laid out as `like`:
+/// its top left corner where the legends and tables of `like` start; the
+/// first free spot where that sheet has none.
+pub fn legend_like(model: &Model, like: ElementId, sheet: ElementId, legend: ElementId) -> DVec2 {
+    let tables: Vec<(DVec2, DVec2)> = placed_views(model, like, &mut |v| view_drawing(model, v))
+        .iter()
+        .filter(|p| {
+            matches!(
+                view_of(model, p.view).map(|v| &v.kind),
+                Some(ViewKind::Schedule { .. })
+            )
+        })
+        .map(|p| p.bounds)
+        .collect();
+    let (Some(left), Some(top), Some(v), Some((lo, hi))) = (
+        tables.iter().map(|b| b.0.x).reduce(f64::min),
+        tables.iter().map(|b| b.1.y).reduce(f64::max),
+        view_of(model, legend),
+        crate::turn::paper_drawing(model, legend).and_then(|d| d.bounds()),
+    ) else {
+        return free_spot(model, sheet, legend);
+    };
+    let half = (hi - lo) * 1000.0 / v.paper_scale() / 2.0;
+    DVec2::new(left + half.x, top - half.y)
+}
+
 /// What the views on `sheet` (with room for their titles) and its title
 /// block cover, on paper.
 fn taken_on(model: &Model, sheet: ElementId, s: &Sheet) -> Vec<(DVec2, DVec2)> {

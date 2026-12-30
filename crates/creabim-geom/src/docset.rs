@@ -234,6 +234,10 @@ pub fn view_part(model: &Model, view: ElementId) -> Option<&'static str> {
             return Some(code);
         }
     }
+    // the plumbing's own site plan and its legend (George 2026-12-30)
+    if crate::ztisite::is_plan(v) || crate::ztisite::is_legend(v) {
+        return Some("ZTI");
+    }
     // the site plan and its legend: the site drawings; the structural
     // drawings: the structure
     if v.graphics.range.is_site() || v.site_legend {
@@ -1193,11 +1197,13 @@ fn site_part(b: &mut Builder, bottom: ElementId) -> ElementId {
     // its legend, always: the map's lines, the building, the networks
     // drawn now or later (George 2026-11-29: a site plan made before its
     // networks never got one)
-    let legend = b.find(|_, v| v.site_legend).unwrap_or_else(|| {
-        let mut v = View::schedule(ScheduleCategory::ServicesLegend);
-        v.site_legend = true;
-        b.view(tr("Site plan legend"), v)
-    });
+    let legend = b
+        .find(|_, v| v.site_legend && v.trade.is_none())
+        .unwrap_or_else(|| {
+            let mut v = View::schedule(ScheduleCategory::ServicesLegend);
+            v.site_legend = true;
+            b.view(tr("Site plan legend"), v)
+        });
     // beside it the area data and the identification of the construction
     let schedule = |b: &mut Builder, c: ScheduleCategory, name: &str| {
         b.find(|_, v| matches!(v.kind, ViewKind::Schedule { category, .. } if category == c))
@@ -1264,6 +1270,216 @@ pub fn site_plan_sheet(model: &Model) -> Option<(Transaction, ElementId)> {
     let site = site_part(&mut b, bottom);
     let sheet = sheet_with(&b.m, site)?;
     Some((b.tx, sheet))
+}
+
+/// The plumbing's site plan (gas with it), its legend and its sheet
+/// `S01_ZTI_00n_SIT` (George 2026-12-30: made from the architect's site
+/// plan without its dimensions, as he dimensions other things in it by
+/// hand): what is missing is made, and the sheet. The plan shows the
+/// ground, the map, the networks and the objects as the architect's
+/// does, now and later; what is written and drafted in the architect's
+/// is copied, the plumber's own from then on; its dimensions stay its
+/// own. The transaction is empty when nothing is missing; none for a
+/// project with no level.
+pub fn zti_site_sheet(model: &Model) -> Option<(Transaction, ElementId)> {
+    let mut b = Builder {
+        m: model.clone(),
+        tx: Transaction::new("Site plan ZTI"),
+        made: Made::default(),
+        fixed: false,
+    };
+    let sheet = zti_site_part(&mut b)?;
+    Some((b.tx, sheet))
+}
+
+fn zti_site_part(b: &mut Builder) -> Option<ElementId> {
+    use creabim_core::visibility::Category;
+    let there = b.find(|_, v| crate::ztisite::is_plan(v));
+    if let Some(sheet) = there.and_then(|v| sheet_with(&b.m, v)) {
+        // its legend beside it, unless it is there or was taken off
+        if b.find(|_, v| crate::ztisite::is_legend(v)).is_none() {
+            let legend = zti_site_legend(b, None);
+            let at = crate::sheet::free_spot(&b.m, sheet, legend);
+            lay_on(b, sheet, legend, at);
+        }
+        return Some(sheet);
+    }
+    // the architect's site plan and its sheet first
+    if site_view(b, ElementId::NIL).is_none() {
+        let (tx, _) = site_plan_sheet(&b.m)?;
+        for op in tx.ops {
+            let mut one = Transaction::new("one");
+            one.ops.push(op.clone());
+            if one.apply(&mut b.m).is_ok() {
+                b.tx.ops.push(op);
+            }
+        }
+    }
+    let from = site_view(b, ElementId::NIL)?;
+    let plan = match there {
+        Some(v) => v,
+        None => {
+            let Some(ElementKind::View(v)) = b.m.get(from).map(|e| e.kind.clone()) else {
+                return None;
+            };
+            let mut v = v;
+            v.browser_order = None;
+            v.trade = Some(creabim_core::viewmodes::Trade::Plumbing);
+            // its networks, pipes and own dimensions, whatever the
+            // architect hides in his
+            for c in [
+                Category::Pipes,
+                Category::Networks,
+                Category::Sketches,
+                Category::Dimensions,
+                Category::Tags,
+                Category::Notes,
+            ] {
+                v.hidden.set_category(c, false);
+            }
+            let id = b.view(format!("{} ZTI", tr("Site plan")), v);
+            shown_as_in(b, from, id);
+            id
+        }
+    };
+    let arch_legend = b.find(|_, v| v.site_legend && v.trade.is_none());
+    let legend = b
+        .find(|_, v| crate::ztisite::is_legend(v))
+        .unwrap_or_else(|| zti_site_legend(b, arch_legend));
+    let mut n = 0;
+    let part = "S01_ZTI";
+    let number = loop {
+        n += 1;
+        let key = format!("{part}_{n:03}_");
+        let taken =
+            b.m.iter()
+                .any(|e| matches!(&e.kind, ElementKind::Sheet(s) if s.number.starts_with(&key)));
+        if !taken {
+            break format!("{key}SIT");
+        }
+    };
+    let title = tr("Site plan");
+    // laid out as the architect's sheet: the paper, the plan's place and
+    // its crop; the legend where his legend and tables are
+    let laid = b.m.iter().find_map(|e| match &e.kind {
+        ElementKind::Viewport(vp) if vp.view == from => Some(vp.clone()),
+        _ => None,
+    });
+    let like = laid
+        .as_ref()
+        .and_then(|vp| match b.m.get(vp.sheet).map(|e| &e.kind) {
+            Some(ElementKind::Sheet(s)) => Some(s.clone()),
+            _ => None,
+        });
+    let (Some(laid), Some(mut like)) = (laid, like) else {
+        b.sheet(number, title, &[plan, legend]);
+        return sheet_with(&b.m, plan);
+    };
+    let old = laid.sheet;
+    like.number = number;
+    // its part's profession, not the architect's
+    like.fields.remove("profession");
+    let sheet = b.add(Element::new(title, ElementKind::Sheet(like)));
+    b.made.sheets += 1;
+    let vp = creabim_core::Viewport {
+        sheet,
+        view: plan,
+        ..laid
+    };
+    b.add(Element::new("Viewport", ElementKind::Viewport(vp)));
+    let at = crate::sheet::legend_like(&b.m, old, sheet, legend);
+    let vp = crate::sheet::new_viewport(&b.m, sheet, legend, at);
+    b.add(Element::new("Viewport", ElementKind::Viewport(vp)));
+    // and its north arrow
+    let arrows: Vec<Element> =
+        b.m.iter()
+            .filter(|e| {
+                matches!(&e.kind, ElementKind::PaperMark(p) if p.sheet == old
+                    && matches!(p.kind, creabim_core::PaperMarkKind::NorthArrow { .. }))
+            })
+            .cloned()
+            .collect();
+    for a in arrows {
+        copy_to(b, &a, |k| {
+            if let ElementKind::PaperMark(p) = k {
+                p.sheet = sheet;
+            }
+        });
+    }
+    Some(sheet)
+}
+
+/// The plumbing's site legend, its columns as wide as the architect's.
+fn zti_site_legend(b: &mut Builder, like: Option<ElementId>) -> ElementId {
+    let mut v = View::schedule(ScheduleCategory::ServicesLegend);
+    v.site_legend = true;
+    v.trade = Some(creabim_core::viewmodes::Trade::Plumbing);
+    if let Some(ElementKind::View(a)) = like.and_then(|l| b.m.get(l)).map(|e| &e.kind) {
+        v.column_widths = a.column_widths.clone();
+    }
+    b.view(format!("{} ZTI", tr("Site plan legend")), v)
+}
+
+/// A copy of `e`, changed by `f`, added.
+fn copy_to(b: &mut Builder, e: &Element, f: impl Fn(&mut ElementKind)) -> ElementId {
+    let mut c = Element::new(e.name.clone(), e.kind.clone());
+    let id = c.id;
+    f(&mut c.kind);
+    c = Element {
+        id,
+        kind: c.kind,
+        source: None,
+        ..e.clone()
+    };
+    b.add(c)
+}
+
+/// What the site plan `from` shows of what is chosen drawing by drawing,
+/// shown in `to` too: the references and the site objects told to be in
+/// it; the texts, tags and drafted lines it draws copied (not the tags
+/// of rooms and heating a site plan leaves out), its dimensions left out.
+fn shown_as_in(b: &mut Builder, from: ElementId, to: ElementId) {
+    let drawn: std::collections::HashSet<ElementId> = view_drawing(&b.m, from)
+        .map(|d| d.items.iter().map(|i| i.id()).collect())
+        .unwrap_or_default();
+    let all: Vec<Element> = b.m.iter().cloned().collect();
+    for e in &all {
+        match &e.kind {
+            ElementKind::Reference(r) if r.shown_in.contains(&from) => b.edit(e.id, |e| {
+                if let ElementKind::Reference(r) = &mut e.kind {
+                    r.shown_in.push(to);
+                }
+            }),
+            ElementKind::Object(o) if o.drawings.as_ref().is_some_and(|d| d.contains(&from)) => b
+                .edit(e.id, |e| {
+                    if let ElementKind::Object(o) = &mut e.kind {
+                        o.drawings.get_or_insert_with(Vec::new).push(to);
+                    }
+                }),
+            ElementKind::Note(n) if n.view == from && drawn.contains(&e.id) => {
+                copy_to(b, e, |k| {
+                    if let ElementKind::Note(n) = k {
+                        n.view = to;
+                    }
+                });
+            }
+            ElementKind::Tag(t) if t.view == from && drawn.contains(&e.id) => {
+                copy_to(b, e, |k| {
+                    if let ElementKind::Tag(t) = k {
+                        t.view = to;
+                    }
+                });
+            }
+            ElementKind::Detail(d) if d.view == from && drawn.contains(&e.id) => {
+                copy_to(b, e, |k| {
+                    if let ElementKind::Detail(d) = k {
+                        d.view = to;
+                    }
+                });
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The house a new project's sections and elevations are set round, m.
@@ -1891,6 +2107,15 @@ fn set(model: &Model, frame: bool) -> Option<(Transaction, Made)> {
                     b.sheet(number(&part, "PP", &mut n), name, &[d]);
                 }
             }
+        }
+        // the plumbing's own site plan, where the plot has networks or
+        // objects on them (George 2026-12-30)
+        if trade == Trade::Plumbing
+            && b.find(|_, v| crate::ztisite::is_plan(v)).is_none()
+            && !(crate::ztisite::networks(&b.m).is_empty()
+                && crate::ztisite::objects(&b.m, None).is_empty())
+        {
+            zti_site_part(&mut b);
         }
         // the electrician's board diagram on a sheet of its own
         if trade == Trade::Electrical && !creabim_core::electrical::circuits(&b.m).is_empty() {

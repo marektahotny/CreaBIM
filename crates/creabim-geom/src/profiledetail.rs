@@ -153,7 +153,7 @@ fn m2(v: f64) -> String {
 }
 
 /// The network lines of the site plan, their points in plan.
-fn lines(model: &Model) -> Vec<(UtilityLine, Vec<DVec2>)> {
+pub(crate) fn lines(model: &Model) -> Vec<(UtilityLine, Vec<DVec2>)> {
     model
         .iter()
         .filter_map(|e| match &e.kind {
@@ -168,7 +168,7 @@ fn lines(model: &Model) -> Vec<(UtilityLine, Vec<DVec2>)> {
 }
 
 /// The nearest point of polyline `pts` to `p` and how far it is.
-fn nearest(pts: &[DVec2], p: DVec2) -> (DVec2, f64) {
+pub(crate) fn nearest(pts: &[DVec2], p: DVec2) -> (DVec2, f64) {
     let mut best = (pts[0], f64::INFINITY);
     for w in pts.windows(2) {
         let (a, b) = (w[0], w[1]);
@@ -483,7 +483,7 @@ fn shaft_box(model: &Model, e: &Element, mark: &str) -> Option<Shaft> {
 
 /// The inspection chambers placed: the element, its axis in plan and
 /// radius, m.
-fn chambers(model: &Model) -> Vec<(&Element, DVec2, f64)> {
+pub(crate) fn chambers(model: &Model) -> Vec<(&Element, DVec2, f64)> {
     model
         .iter()
         .filter_map(|e| {
