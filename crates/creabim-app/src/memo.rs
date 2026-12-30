@@ -107,9 +107,9 @@ impl<K, V> Default for Later<K, V> {
 }
 
 impl<K: Copy + PartialEq + Send + 'static, V: Send + 'static> Later<K, V> {
-    /// Has any result come yet?
-    pub fn started(&self) -> bool {
-        self.have.is_some()
+    /// What the result there now is of.
+    pub fn of(&self) -> Option<K> {
+        self.have.as_ref().map(|(k, _)| *k)
     }
 
     /// The result for `key`, or the one before it while `work` runs; none

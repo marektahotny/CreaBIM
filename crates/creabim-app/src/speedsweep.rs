@@ -36,6 +36,9 @@ struct Cost {
     spans: String,
 }
 
+/// Something done to the app within a frame.
+type Act<'a> = &'a dyn Fn(&mut CreaBimApp, &egui::Context);
+
 struct Desk {
     app: CreaBimApp,
     ctx: egui::Context,
@@ -95,11 +98,7 @@ impl Desk {
     }
 
     /// One frame of the whole window; its time in ms.
-    fn frame(
-        &mut self,
-        events: Vec<egui::Event>,
-        act: Option<&dyn Fn(&mut CreaBimApp, &egui::Context)>,
-    ) -> f64 {
+    fn frame(&mut self, events: Vec<egui::Event>, act: Option<Act<'_>>) -> f64 {
         self.now += 1.0 / 60.0;
         for e in &events {
             if let egui::Event::PointerMoved(p) = e {
@@ -147,11 +146,7 @@ impl Desk {
 
     /// The frames of a step: `events` one list a frame, then frames till the
     /// workers are done and nothing changes.
-    fn step(
-        &mut self,
-        events: Vec<Vec<egui::Event>>,
-        act: Option<&dyn Fn(&mut CreaBimApp, &egui::Context)>,
-    ) -> Cost {
+    fn step(&mut self, events: Vec<Vec<egui::Event>>, act: Option<Act<'_>>) -> Cost {
         let _ = crate::actlog::take_slow();
         let t = Instant::now();
         let mut c = Cost::default();
@@ -236,7 +231,15 @@ impl Desk {
 
     /// The first plan of the kind asked for, by what its name holds.
     fn view_named(&self, has: &[&str]) -> Option<ElementId> {
-        let v = self.views();
+        let model = self.app.doc.model();
+        let v: Vec<_> = self
+            .views()
+            .into_iter()
+            .filter(|(id, _)| {
+                matches!(model.get(*id).map(|e| &e.kind),
+                    Some(ElementKind::View(v)) if matches!(v.kind, ViewKind::Plan { .. }))
+            })
+            .collect();
         has.iter()
             .find_map(|h| v.iter().find(|(_, n)| n.to_lowercase().contains(h)))
             .map(|x| x.0)
@@ -772,8 +775,8 @@ fn edits(d: &mut Desk) -> usize {
             continue;
         }
         for (id, name) in list {
-            type Act = Box<dyn Fn(&mut CreaBimApp, &egui::Context)>;
-            let acts: Vec<(&str, Act)> = vec![
+            type Boxed = Box<dyn Fn(&mut CreaBimApp, &egui::Context)>;
+            let acts: Vec<(&str, Boxed)> = vec![
                 ("výber", Box::new(move |app, _| app.selection.only(id))),
                 (
                     "posun myšou",

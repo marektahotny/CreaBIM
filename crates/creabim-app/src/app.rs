@@ -30,6 +30,7 @@ use eframe::egui::{self, Color32, Rect, Sense, Vec2};
 use eframe::egui_wgpu;
 use glam::{DVec2, DVec3, Vec2 as GVec2, Vec3 as GVec3};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 #[path = "actionbar.rs"]
 mod actionbar;
@@ -272,6 +273,15 @@ enum PlanPlacement {
     Hidden,
 }
 
+/// See [`CreaBimApp::placed_views_live`].
+struct PlacedKept {
+    sheet: ElementId,
+    revision: u64,
+    /// The drawings its views were put together from.
+    of: Vec<Option<Arc<Drawing>>>,
+    views: Arc<Vec<PlacedView>>,
+}
+
 pub struct CreaBimApp {
     doc: Document,
     selection: Selection,
@@ -286,7 +296,9 @@ pub struct CreaBimApp {
     /// The area being drawn now.
     pub(super) area_now: usize,
     /// Generated drawings by view, with the model revision they were made at.
-    drawings: HashMap<ElementId, (u64, Drawing)>,
+    drawings: HashMap<ElementId, (u64, Arc<Drawing>)>,
+    /// The sheet on the screen, put together.
+    placed_kept: Option<PlacedKept>,
     /// Drawings and the 3D scene being built off the UI thread.
     builds: crate::builds::Builds,
     /// Each view's looks on sheets, with the model revision they are for.
@@ -299,7 +311,7 @@ pub struct CreaBimApp {
     waited: HashMap<crate::builds::Key, u64>,
     /// How long this frame may still wait for drawings, ms.
     frame_waits: f64,
-    xray_drawings: HashMap<ElementId, (u64, Drawing)>,
+    xray_drawings: HashMap<ElementId, (u64, Arc<Drawing>)>,
     /// What stands beside each legend drawn last (the views on its
     /// sheets): placing or taking away a section or plan there redraws
     /// it, though only paper changed.
@@ -788,6 +800,7 @@ impl CreaBimApp {
             sheets: HashMap::new(),
             area_now: 0,
             drawings: HashMap::new(),
+            placed_kept: None,
             builds: Default::default(),
             looks: HashMap::new(),
             xray_drawings: HashMap::new(),
@@ -1487,32 +1500,68 @@ impl CreaBimApp {
     /// A sheet's views with their (cached) drawings, all up to date, to
     /// print or export.
     fn placed_views(&mut self, sheet: ElementId) -> Vec<PlacedView> {
-        self.placed(sheet, false)
+        for id in self.views_placed(sheet) {
+            self.drawing_as(id, false);
+        }
+        self.placed(sheet)
     }
 
     /// A sheet's views to show now: as [`Self::drawing_live`], what is
     /// still being drawn as it was, or left out till it comes.
-    fn placed_views_live(&mut self, sheet: ElementId) -> Vec<PlacedView> {
-        self.placed(sheet, true)
+    /// Kept while neither the model nor any of its drawings changes: they
+    /// were put together again on every frame.
+    fn placed_views_live(&mut self, sheet: ElementId) -> Arc<Vec<PlacedView>> {
+        let ids = self.views_placed(sheet);
+        for id in &ids {
+            self.freshen((*id, false));
+        }
+        let of: Vec<Option<Arc<Drawing>>> = ids
+            .iter()
+            .map(|id| self.drawings.get(id).map(|(_, d)| d.clone()))
+            .collect();
+        let model = self.doc.model();
+        let revision = model.revision();
+        if let Some(k) = &self.placed_kept {
+            let same = |a: &Option<Arc<Drawing>>, b: &Option<Arc<Drawing>>| match (a, b) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            };
+            if (k.sheet, k.revision) == (sheet, revision)
+                && k.of.len() == of.len()
+                && k.of.iter().zip(&of).all(|(a, b)| same(a, b))
+            {
+                return k.views.clone();
+            }
+        }
+        // a map under a drawing may be read after the drawing is made
+        let maps = ids
+            .iter()
+            .any(|id| !creabim_core::reference::in_view(model, *id).is_empty());
+        let views = Arc::new(self.placed(sheet));
+        self.placed_kept = (!maps).then(|| PlacedKept {
+            sheet,
+            revision,
+            of,
+            views: views.clone(),
+        });
+        views
     }
 
-    fn placed(&mut self, sheet: ElementId, live: bool) -> Vec<PlacedView> {
-        let ids: Vec<ElementId> = self
-            .doc
+    /// The views on a sheet, in model order.
+    fn views_placed(&self, sheet: ElementId) -> Vec<ElementId> {
+        self.doc
             .model()
             .iter()
             .filter_map(|e| match &e.kind {
                 ElementKind::Viewport(vp) if vp.sheet == sheet => Some(vp.view),
                 _ => None,
             })
-            .collect();
-        for id in ids {
-            if live {
-                self.freshen((id, false));
-            } else {
-                self.drawing_as(id, false);
-            }
-        }
+            .collect()
+    }
+
+    /// A sheet's views with the drawings there are.
+    fn placed(&mut self, sheet: ElementId) -> Vec<PlacedView> {
         let cache = &self.drawings;
         let model = self.doc.model();
         let rev = model.drawing_revision();
@@ -1520,7 +1569,7 @@ impl CreaBimApp {
         sheets::placed_views_with(
             model,
             sheet,
-            &mut |v| cache.get(&v).map(|(_, d)| d.clone()),
+            &mut |v| cache.get(&v).map(|(_, d)| (**d).clone()),
             &mut |id, v| match looks.get(&id) {
                 Some((r, l)) if *r == rev => l.clone(),
                 _ => {
@@ -1613,9 +1662,10 @@ impl CreaBimApp {
     /// The drawing of a view, regenerated only when the model has changed.
     fn drawing(&mut self, id: ElementId) -> Option<Drawing> {
         self.drawing_as(id, self.plan.xray.contains(&id))
+            .map(|d| (*d).clone())
     }
 
-    fn drawing_as(&mut self, id: ElementId, xray: bool) -> Option<Drawing> {
+    fn drawing_as(&mut self, id: ElementId, xray: bool) -> Option<Arc<Drawing>> {
         self.forget_if_neighbours_changed(id);
         let revision = self.doc.model().drawing_revision();
         let cache = if xray {
@@ -1629,7 +1679,11 @@ impl CreaBimApp {
             }
         }
         let t = std::time::Instant::now();
-        let d = creabim_geom::section::view_drawing_with(self.doc.model(), id, xray)?;
+        let d = Arc::new(creabim_geom::section::view_drawing_with(
+            self.doc.model(),
+            id,
+            xray,
+        )?);
         cache.insert(id, (revision, d.clone()));
         self.builds
             .record((id, xray), t.elapsed().as_secs_f64() * 1000.0);
@@ -1641,14 +1695,14 @@ impl CreaBimApp {
     /// worker builds the new one (see [`crate::builds`]); none while the
     /// first is being built. Exports and anything measured from a drawing
     /// use [`Self::drawing`].
-    fn drawing_live(&mut self, id: ElementId) -> Option<Drawing> {
+    fn drawing_live(&mut self, id: ElementId) -> Option<Arc<Drawing>> {
         let xray = self.plan.xray.contains(&id);
         self.freshen((id, xray));
         self.held(xray).get(&id).map(|(_, d)| d.clone())
     }
 
     /// The drawings kept, as they are or in X-ray.
-    fn held(&self, xray: bool) -> &HashMap<ElementId, (u64, Drawing)> {
+    fn held(&self, xray: bool) -> &HashMap<ElementId, (u64, Arc<Drawing>)> {
         if xray {
             &self.xray_drawings
         } else {
@@ -1676,7 +1730,7 @@ impl CreaBimApp {
                 // a drawing older than the one held (built on the spot meanwhile) is dropped
                 Some(d) => {
                     if cache.get(&b.key.0).is_none_or(|(r, _)| *r < b.revision) {
-                        cache.insert(b.key.0, (b.revision, d));
+                        cache.insert(b.key.0, (b.revision, Arc::new(d)));
                     }
                 }
                 // nothing to draw, or it failed: not asked for again
@@ -3666,7 +3720,7 @@ impl CreaBimApp {
                     kind,
                     ViewKind::Axonometric { .. } | ViewKind::Schedule { .. }
                 ) {
-                    Drawing::default()
+                    Arc::default()
                 } else {
                     plan
                 };
@@ -7923,20 +7977,23 @@ impl CreaBimApp {
             self.plan.drawing_behind = self.behind((view, self.plan.xray.contains(&view)));
             drop(_pp);
             let _pr = Perf::new("show_plan: hidden and guides");
-            if !self.hidden.is_empty() {
-                drawing.items.retain(|it| !self.hidden.contains(&it.id()));
-            }
-            if self.shell.settings.guides_hidden {
-                // kept in the model, left out of every view (and so not snapped to)
-                drawing.items.retain(|it| {
-                    !matches!(
-                        it,
-                        PlanItem::Line {
-                            pen: Pen::Guide,
-                            ..
-                        }
-                    )
-                });
+            // guides are kept in the model, left out of every view (and so
+            // not snapped to)
+            let guides = !self.shell.settings.guides_hidden;
+            let stays = |it: &PlanItem| {
+                !self.hidden.contains(&it.id())
+                    && (guides
+                        || !matches!(
+                            it,
+                            PlanItem::Line {
+                                pen: Pen::Guide,
+                                ..
+                            }
+                        ))
+            };
+            // copied only when something is left out (every frame)
+            if !drawing.items.iter().all(stays) {
+                Arc::make_mut(&mut drawing).items.retain(stays);
             }
             drop(_pr);
             let style = PaneStyle {
@@ -13226,13 +13283,13 @@ crate::props::row(ui, "File names", |ui| {
                         .drawing_live(d.view)
                         .map(|dr| {
                             dr.items
-                                .into_iter()
+                                .iter()
                                 .filter_map(|i| match i {
-                                    PlanItem::Dimension { id: i, text, .. } if i == id => {
-                                        Some(text)
+                                    PlanItem::Dimension { id: i, text, .. } if *i == id => {
+                                        Some(text.clone())
                                     }
-                                    PlanItem::Annotation { id: i, item } if i == id => {
-                                        Some(item.text)
+                                    PlanItem::Annotation { id: i, item } if *i == id => {
+                                        Some(item.text.clone())
                                     }
                                     _ => None,
                                 })

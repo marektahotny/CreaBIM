@@ -2705,7 +2705,7 @@ fn show_pane(
         // the box the selected element's body covers, for elements
         // measured by their sides (equipment, stairs…)
         let foot = selection.active.and_then(|id| {
-            let scene = cached_pick_scene(state, doc, view);
+            let (scene, _) = cached_pick_scene(state, doc, view);
             let (lo, hi) = scene
                 .iter()
                 .filter(|it| it.id == id)
@@ -5186,7 +5186,7 @@ fn pane_centre_lines(
         _ => return Arc::new(vec![]),
     };
     let drawn: HashSet<ElementId> = plan.items.iter().map(|i| i.id()).collect();
-    let scene = cached_pick_scene(state, doc, view);
+    let (scene, current) = cached_pick_scene(state, doc, view);
     let to_pane = |p: DVec3| model_to_pane(space, p);
     let lines: Vec<crate::aligntool::CentreLine> =
         crate::centres::all(doc.model(), &scene, &|id| drawn.contains(&id))
@@ -5197,7 +5197,9 @@ fn pane_centre_lines(
             })
             .collect();
     let lines = Arc::new(lines);
-    state.centre_lines.insert(view, (rev, lines.clone()));
+    if current {
+        state.centre_lines.insert(view, (rev, lines.clone()));
+    }
     lines
 }
 
@@ -5224,11 +5226,13 @@ fn axo_frame_snaps(
     };
     let frame = creabim_geom::section::AxoFrame::new(doc.model(), *azimuth, *altitude);
     let hidden = hidden.hidden_set(doc.model());
-    let scene = cached_pick_scene(state, doc, view);
+    let (scene, current) = cached_pick_scene(state, doc, view);
     let mut snapper = Snapper::from_scene(&scene, &[]);
     snapper.add_grids(doc.model(), &hidden);
     let fs = Arc::new((frame, snapper));
-    state.axo_snaps.insert(view, (rev, fs.clone()));
+    if current {
+        state.axo_snaps.insert(view, (rev, fs.clone()));
+    }
     Some(fs)
 }
 
@@ -5250,7 +5254,7 @@ fn axo_align_under(
         .levels()
         .map(|(e, l)| (e.id, l.elevation))
         .min_by(|a, b| a.1.abs().total_cmp(&b.1.abs()));
-    let scene = cached_pick_scene(state, doc, view);
+    let (scene, _) = cached_pick_scene(state, doc, view);
     let (frame, snapper) = (&fs.0, &fs.1);
     let (o, d) = frame.ray(xf.to_world(p));
     let chosen = state.hover.as_ref().and_then(|h| h.at(Pane::View(view), p));
@@ -5316,23 +5320,24 @@ fn pick_scene(model: &creabim_core::Model, view: ElementId) -> Arc<Vec<SceneItem
 
 /// [`pick_scene`], kept until the model changes. After a change a worker
 /// makes the next one, and the last one picks meanwhile: the pointer over
-/// a drawing never waits for the whole model (George 2026-12-30).
+/// a drawing never waits for the whole model (George 2026-12-30). Also
+/// whether it is of the model as it stands.
 fn cached_pick_scene(
     state: &mut PlanState,
     doc: &Document,
     view: ElementId,
-) -> Arc<Vec<SceneItem>> {
+) -> (Arc<Vec<SceneItem>>, bool) {
     let workers = state.workers.clone();
     let model = doc.model();
     let slot = state.pick_scenes.entry(view).or_default();
-    // the first one is waited for: nothing could be picked without
-    let workers = workers.filter(|_| slot.started());
-    slot.get(workers.as_ref(), model.revision(), || {
-        let model = model.clone();
-        move || pick_scene(&model, view)
-    })
-    .cloned()
-    .unwrap_or_default()
+    let scene = slot
+        .get(workers.as_ref(), model.revision(), || {
+            let model = model.clone();
+            move || pick_scene(&model, view)
+        })
+        .cloned()
+        .unwrap_or_default();
+    (scene, slot.of() == Some(model.revision()))
 }
 
 /// Every element the viewing ray through drawing point `p` passes, nearest
@@ -5448,7 +5453,7 @@ fn under_pointer(
             }
         }
     }
-    let scene = cached_pick_scene(state, doc, view);
+    let (scene, _) = cached_pick_scene(state, doc, view);
     let drawn: HashSet<ElementId> = match kind {
         PaneKind::Plan { .. } => plan.items.iter().map(|i| i.id()).collect(),
         _ => HashSet::new(),
@@ -8292,8 +8297,8 @@ pub fn draw_item_with(
             // the view turns it off
             if !dense && !o.hatch_off {
                 let stroke = Stroke::new(0.6, grey(70));
-                for (a, b) in creabim_geom::plan::hatch_lines(*pattern, points, hatch) {
-                    painter.line_segment([xf.to_screen(a), xf.to_screen(b)], stroke);
+                for (a, b) in creabim_geom::plan::hatch_lines_kept(*pattern, points, hatch).iter() {
+                    painter.line_segment([xf.to_screen(*a), xf.to_screen(*b)], stroke);
                 }
             }
         }
@@ -11309,25 +11314,65 @@ fn slab_at(slabs: &[(ElementId, Vec<DVec2>)], p: DVec2) -> Option<ElementId> {
         .map(|(id, _)| *id)
 }
 
+/// The triangles filling an outline: by its own corners, or as bands
+/// where it crosses itself.
+enum Filled {
+    Corners(Vec<[usize; 3]>),
+    Bands(Vec<[DVec2; 3]>),
+}
+
+/// [`Filled`] of `points`, kept: the same fills are painted every frame.
+fn filled(points: &[DVec2]) -> std::rc::Rc<Filled> {
+    use std::hash::{Hash, Hasher};
+    const KEPT: usize = 40_000;
+    thread_local! {
+        static FILLS: std::cell::RefCell<HashMap<u64, std::rc::Rc<Filled>>> =
+            std::cell::RefCell::new(HashMap::new());
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for p in points {
+        (p.x.to_bits(), p.y.to_bits()).hash(&mut h);
+    }
+    let key = h.finish();
+    FILLS.with_borrow_mut(|m| {
+        if let Some(f) = m.get(&key) {
+            return f.clone();
+        }
+        let tris = triangulate(points);
+        let f = std::rc::Rc::new(if creabim_core::polygon::covers(points, &tris) {
+            Filled::Corners(tris)
+        } else {
+            Filled::Bands(creabim_core::polygon::banded(points))
+        });
+        if m.len() >= KEPT {
+            m.clear();
+        }
+        m.insert(key, f.clone());
+        f
+    })
+}
+
 pub fn fill_polygon(painter: &egui::Painter, xf: &Xf, points: &[DVec2], fill: Color32) {
     // filled whole even where its outline crosses itself (an elevation's
     // roof round a hood, George 2026-12-05)
     let mut mesh = egui::Mesh::default();
-    let tris = triangulate(points);
-    if creabim_core::polygon::covers(points, &tris) {
-        for p in points {
-            mesh.colored_vertex(xf.to_screen(*p), fill);
-        }
-        for [a, b, c] in tris {
-            mesh.add_triangle(a as u32, b as u32, c as u32);
-        }
-    } else {
-        for t in creabim_core::polygon::banded(points) {
-            let at = mesh.vertices.len() as u32;
-            for p in t {
-                mesh.colored_vertex(xf.to_screen(p), fill);
+    match &*filled(points) {
+        Filled::Corners(tris) => {
+            for p in points {
+                mesh.colored_vertex(xf.to_screen(*p), fill);
             }
-            mesh.add_triangle(at, at + 1, at + 2);
+            for [a, b, c] in tris {
+                mesh.add_triangle(*a as u32, *b as u32, *c as u32);
+            }
+        }
+        Filled::Bands(bands) => {
+            for t in bands {
+                let at = mesh.vertices.len() as u32;
+                for p in t {
+                    mesh.colored_vertex(xf.to_screen(*p), fill);
+                }
+                mesh.add_triangle(at, at + 1, at + 2);
+            }
         }
     }
     painter.add(egui::Shape::mesh(mesh));
