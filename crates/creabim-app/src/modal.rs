@@ -41,6 +41,10 @@ pub struct LiveEdit {
     deferred: bool,
     /// What the deferred edit would commit, the last good one.
     pending: Option<Transaction>,
+    /// What was last shown, with the model's revision it left: the same
+    /// again changes nothing (the pointer held still made every drawing
+    /// anew on every frame).
+    shown: Option<(Vec<Element>, bool, u64)>,
 }
 
 thread_local! {
@@ -106,6 +110,7 @@ impl LiveEdit {
             free: false,
             deferred: false,
             pending: None,
+            shown: None,
         }
     }
 
@@ -133,7 +138,15 @@ impl LiveEdit {
     /// Show `changed` (the originals edited, same ids) in place of the
     /// previous frame's version.
     pub fn update(&mut self, doc: &mut Document, changed: Vec<Element>) -> Result<(), ModelError> {
+        if self.applied
+            && self.shown.as_ref().is_some_and(|(c, free, rev)| {
+                *rev == doc.model().revision() && *free == self.free && *c == changed
+            })
+        {
+            return Ok(());
+        }
         self.cancel(doc);
+        let asked = changed.clone();
         // a decentral room unit keeps to the building's outer wall, turned
         // to it, as it is dragged (George 2026-12-06)
         let mut changed: Vec<Element> = changed
@@ -174,10 +187,12 @@ impl LiveEdit {
             );
             self.pending = Some(tx);
             self.applied = true;
+            self.shown = Some((asked, self.free, doc.model().revision()));
             return Ok(());
         }
         doc.commit(tx)?;
         self.applied = true;
+        self.shown = Some((asked, self.free, doc.model().revision()));
         Ok(())
     }
 
@@ -189,6 +204,7 @@ impl LiveEdit {
             doc.discard_last();
         }
         self.applied = false;
+        self.shown = None;
     }
 
     /// Commit what a deferred edit previewed, as one undo step (nothing to
@@ -457,6 +473,8 @@ struct CopyPreview {
     /// Which copies move (a door in a copied wall goes with its wall).
     moves: Vec<bool>,
     applied: bool,
+    /// The model's revision once they were shown.
+    revision: u64,
 }
 
 impl CopyPreview {
@@ -507,10 +525,22 @@ impl CopyPreview {
             copies,
             moves,
             applied: false,
+            revision: 0,
         })
     }
 
     fn update(&mut self, doc: &mut Document, f: &Change) -> Result<(), String> {
+        // where they are already: nothing to change
+        if self.applied
+            && self.revision == doc.model().revision()
+            && self
+                .copies
+                .iter()
+                .zip(&self.moves)
+                .all(|(c, moves)| !*moves || f(doc.model(), c).as_ref() == doc.model().get(c.id))
+        {
+            return Ok(());
+        }
         self.cancel(doc);
         let mut tx = Transaction::new(self.label.clone());
         for (c, moves) in self.copies.iter().zip(&self.moves) {
@@ -523,6 +553,7 @@ impl CopyPreview {
         }
         doc.commit(tx).map_err(|e| e.to_string())?;
         self.applied = true;
+        self.revision = doc.model().revision();
         Ok(())
     }
 

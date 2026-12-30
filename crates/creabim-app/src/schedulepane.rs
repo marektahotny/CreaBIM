@@ -44,38 +44,157 @@ fn paper_visuals() -> egui::Visuals {
 /// A pending change to one element.
 type Edit = (ElementId, Box<dyn FnOnce(&mut creabim_core::Element)>);
 
-/// The tables measured off the whole building, kept until the model or
-/// the parcels of its map change: they were worked out at every frame, on
-/// a real project over a second each (2026-12-30).
-fn measured(
-    model: &creabim_core::Model,
+/// A schedule's table, and the rows of a legend of surface finishes.
+type Worked = (schedule::Schedule, Vec<creabim_geom::finishlegend::Finish>);
+
+/// A table being kept: what it was worked out from, and the worker on the
+/// next one.
+struct Kept {
     view: ElementId,
-    category: ScheduleCategory,
-    by_type: bool,
-) -> schedule::Schedule {
+    /// The revision, language and norm tables it is of, and its settings.
+    stamp: crate::app::memo::Stamp,
+    /// Its category, by type or not, and the parcels of the map.
+    asked: (ScheduleCategory, bool, u64),
+    worked: Option<std::rc::Rc<Worked>>,
+    /// How long it last took, ms.
+    cost: f64,
+    coming: Option<std::sync::mpsc::Receiver<(crate::app::memo::Stamp, Worked, f64)>>,
+}
+
+/// The parcels the areas are measured on: a map read, not in the model.
+fn parcels(model: &creabim_core::Model, category: ScheduleCategory) -> u64 {
     use std::hash::{Hash, Hasher};
-    thread_local! {
-        static KEPT: std::cell::RefCell<Option<(u64, schedule::Schedule)>> =
-            const { std::cell::RefCell::new(None) };
+    if !matches!(
+        category,
+        ScheduleCategory::BuildingFigures | ScheduleCategory::EnclosedVolume
+    ) {
+        return 0;
     }
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (model.revision(), view, by_type, category as u8).hash(&mut h);
-    crate::i18n::tr("Built-up area").hash(&mut h);
     for (name, ring) in creabim_geom::parcels::of_model(model) {
         name.hash(&mut h);
         for p in ring {
             (p.x.to_bits(), p.y.to_bits()).hash(&mut h);
         }
     }
-    let key = h.finish();
-    let hit = KEPT.with_borrow(|k| k.as_ref().filter(|k| k.0 == key).map(|k| k.1.clone()));
-    if let Some(t) = hit.filter(|_| model.revision() != 0) {
-        return t;
+    h.finish()
+}
+
+/// What the schedule `view` shows, kept while nothing it depends on
+/// changes: the table as it was while a worker does a long one, none while
+/// it does the first. The last few are kept: two panes may show two.
+fn worked_out(
+    ctx: &egui::Context,
+    model: &creabim_core::Model,
+    view: ElementId,
+    category: ScheduleCategory,
+    by_type: bool,
+) -> Option<std::rc::Rc<Worked>> {
+    const KEPT: usize = 4;
+    /// Worked out on the spot when it takes less, ms.
+    const CHEAP_MS: f64 = 20.0;
+    /// What a frame waits for a worker at most, ms.
+    const WAITS_MS: u64 = 40;
+    thread_local! {
+        static KEEP: std::cell::RefCell<Vec<Kept>> = const { std::cell::RefCell::new(Vec::new()) };
     }
-    let t = schedule::view_table(model, view)
-        .unwrap_or_else(|| schedule::schedule_by(model, category, by_type));
-    KEPT.with_borrow_mut(|k| *k = Some((key, t.clone())));
-    t
+    let work = move |model: &creabim_core::Model| -> Worked {
+        if category == ScheduleCategory::FinishLegend {
+            (
+                creabim_geom::finishlegend::schedule(model, Some(view)),
+                creabim_geom::finishlegend::rows(model, view),
+            )
+        } else {
+            (
+                schedule::view_table(model, view)
+                    .unwrap_or_else(|| schedule::schedule_by(model, category, by_type)),
+                vec![],
+            )
+        }
+    };
+    let workers = crate::app::memo::workers(ctx).is_some();
+    let stamp = crate::app::memo::Stamp::now(model);
+    let asked = (category, by_type, parcels(model, category));
+    KEEP.with(|m| {
+        let mut m = m.borrow_mut();
+        let at = m.iter().position(|k| k.view == view && k.asked == asked);
+        let mut kept = match at {
+            Some(i) => m.remove(i),
+            None => Kept {
+                view,
+                stamp,
+                asked,
+                worked: None,
+                cost: f64::MAX,
+                coming: None,
+            },
+        };
+        let mut waited = false;
+        while kept.worked.is_none() || kept.stamp != stamp {
+            if !workers || kept.cost < CHEAP_MS {
+                let t = std::time::Instant::now();
+                kept.worked = Some(std::rc::Rc::new(work(model)));
+                kept.cost = t.elapsed().as_secs_f64() * 1000.0;
+                kept.stamp = stamp;
+                kept.coming = None;
+                break;
+            }
+            let fresh = kept.coming.is_none();
+            let rx = kept.coming.take().unwrap_or_else(|| {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let (model, ctx) = (model.clone(), ctx.clone());
+                std::thread::spawn(move || {
+                    creabim_geom::prio::background();
+                    let t = std::time::Instant::now();
+                    // a table that fails is empty, not the app closed
+                    let done =
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&model)))
+                            .unwrap_or_else(|_| {
+                                crate::actlog::line(format!("worker: schedule {view:?} failed"));
+                                (
+                                    schedule::Schedule {
+                                        category,
+                                        columns: vec![],
+                                        rows: vec![],
+                                        totals: vec![],
+                                        listed: 0,
+                                        above_totals: vec![],
+                                    },
+                                    vec![],
+                                )
+                            });
+                    let _ = tx.send((stamp, done, t.elapsed().as_secs_f64() * 1000.0));
+                    ctx.request_repaint();
+                });
+                rx
+            });
+            // waited for once, when it starts and may be quick
+            let wait = if fresh && !waited && (kept.cost == f64::MAX || kept.cost < 100.0) {
+                waited = true;
+                WAITS_MS
+            } else {
+                0
+            };
+            match rx.recv_timeout(std::time::Duration::from_millis(wait)) {
+                Ok((of, done, ms)) => {
+                    kept.worked = Some(std::rc::Rc::new(done));
+                    kept.stamp = of;
+                    // a worker is slower than the window's own thread
+                    kept.cost = ms;
+                }
+                Err(_) => {
+                    kept.coming = Some(rx);
+                    break;
+                }
+            }
+        }
+        let out = kept.worked.clone();
+        m.push(kept);
+        if m.len() > KEPT {
+            m.remove(0);
+        }
+        out
+    })
 }
 
 /// Show the schedule `view` of `category` (grouped by type with
@@ -124,23 +243,21 @@ pub fn show(
         return m.or(message);
     }
     // as the view lays it out (a room schedule's perimeter switched off);
-    // the surface finishes as the legend on the sheet numbers them
-    let table = if category == ScheduleCategory::FinishLegend {
-        creabim_geom::finishlegend::schedule(doc.model(), Some(view))
-    } else if matches!(
-        category,
-        ScheduleCategory::BuildingFigures | ScheduleCategory::EnclosedVolume
-    ) {
-        measured(doc.model(), view, category, by_type)
-    } else {
-        schedule::view_table(doc.model(), view)
-            .unwrap_or_else(|| schedule::schedule_by(doc.model(), category, by_type))
+    // the surface finishes as the legend on the sheet numbers them. Worked
+    // out once a change, not on every move of the mouse (George
+    // 2026-12-30: the area data took 0.4 s a frame)
+    let Some(worked) = worked_out(ui.ctx(), doc.model(), view, category, by_type) else {
+        ui.painter().rect_filled(rect, 0.0, PAPER);
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            crate::i18n::tr("Calculating the table…"),
+            egui::FontId::proportional(14.0),
+            MUTED,
+        );
+        return None;
     };
-    let finishes = if category == ScheduleCategory::FinishLegend {
-        creabim_geom::finishlegend::rows(doc.model(), view)
-    } else {
-        vec![]
-    };
+    let (table, finishes) = (&worked.0, &worked.1);
     let listed = table.listed;
     let materials: Vec<(ElementId, String)> = doc
         .model()
@@ -201,7 +318,7 @@ pub fn show(
             });
         }
         Some("csv") => {
-            let r = std::fs::write(csv_path, schedule::to_csv(&table));
+            let r = std::fs::write(csv_path, schedule::to_csv(table));
             message = Some(match r {
                 Ok(()) => format!("{} {csv_path}", crate::i18n::tr("Exported")),
                 Err(e) => format!("{} {csv_path}: {e}", crate::i18n::tr("Couldn't export")),

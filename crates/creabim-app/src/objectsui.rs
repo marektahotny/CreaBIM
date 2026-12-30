@@ -25,7 +25,10 @@ pub(super) struct CatalogueUi {
     filter: String,
     /// The user's own objects, read from their folder when first needed.
     user: Option<Vec<CatalogueObject>>,
-    /// Pictures by catalogue key (and, for the project's types, revision).
+    /// The program's, the library's and the user's own objects as the
+    /// window lists them; empty: to be listed again.
+    shown: std::rc::Rc<Vec<Shown>>,
+    /// Pictures by catalogue key (the project's types' has their looks).
     thumbs: HashMap<String, egui::TextureHandle>,
     /// The name the selection is saved under.
     save_name: String,
@@ -33,6 +36,29 @@ pub(super) struct CatalogueUi {
     /// (from a maker's IFC file): shown with the library's own till the
     /// next start reads them from their files.
     pub added: Vec<CatalogueObject>,
+}
+
+/// An object listed: with its type in the project, or the user's own.
+/// Last, the key its picture is kept under.
+type Shown = (CatalogueObject, Option<ElementId>, bool, String);
+
+/// An object with no type in the project, its picture under its own key.
+fn listed(c: CatalogueObject, own: Option<ElementId>, user: bool) -> Shown {
+    let key = c.key.clone();
+    (c, own, user, key)
+}
+
+/// How long a frame may draw pictures not drawn yet, ms.
+const THUMBS_MS: u128 = 12;
+
+/// A number that changes when what an object looks like does.
+fn looks_of(c: &CatalogueObject) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    serde_json::to_string(&c.object)
+        .unwrap_or_default()
+        .hash(&mut h);
+    h.finish()
 }
 
 /// What a click in the window asks for.
@@ -1109,6 +1135,7 @@ impl CreaBimApp {
     /// catalogue (with the library's own) till the next start reads it.
     pub(super) fn library_object_added(&mut self, c: CatalogueObject) {
         self.catalogue.thumbs.remove(&c.key);
+        self.catalogue.shown = Default::default();
         match self.catalogue.added.iter_mut().find(|a| a.key == c.key) {
             Some(a) => *a = c,
             None => self.catalogue.added.push(c),
@@ -1176,54 +1203,93 @@ impl CreaBimApp {
         if !self.catalogue.open {
             return;
         }
-        // pictures of the starters, the user's own and the project's types
-        let mut shown: Vec<(CatalogueObject, Option<ElementId>, bool)> =
-            creabim_core::catalogue::starters()
+        // pictures of the starters, the user's own and the project's types,
+        // listed again only when they change: with the window open every
+        // move of the mouse copied them all (George 2026-12-30)
+        self.user_catalogue();
+        if self.catalogue.shown.is_empty() {
+            let mut shown: Vec<Shown> = creabim_core::catalogue::starters()
                 .into_iter()
-                .map(|c| (c, None, false))
+                .map(|c| listed(c, None, false))
                 .collect();
-        for a in &self.catalogue.added {
-            match shown.iter_mut().find(|s| s.0.key == a.key) {
-                Some(s) => s.0 = a.clone(),
-                None => shown.push((a.clone(), None, false)),
+            for a in &self.catalogue.added {
+                match shown.iter_mut().find(|s| s.0.key == a.key) {
+                    Some(s) => s.0 = a.clone(),
+                    None => shown.push(listed(a.clone(), None, false)),
+                }
             }
+            let user = self.catalogue.user.iter().flatten().cloned();
+            shown.extend(user.map(|c| listed(c, None, true)));
+            self.catalogue.shown = std::rc::Rc::new(shown);
         }
-        let user: Vec<CatalogueObject> = self.user_catalogue().to_vec();
-        shown.extend(user.into_iter().map(|c| (c, None, true)));
+        let shown = self.catalogue.shown.clone();
         let model = self.doc.model();
-        let project: Vec<(CatalogueObject, Option<ElementId>, bool)> =
+        let project = self.memo.get("catalogue_project", model, (), || {
             creabim_core::types::types(model)
                 .into_iter()
                 .filter(|(_, _, t)| matches!(t.params, creabim_core::TypeParams::Object(_)))
                 .filter_map(|(id, name, _)| {
+                    // its picture goes by what it looks like, so an edit
+                    // elsewhere draws none again
                     let mut c = objects::from_type(model, id, &format!("project/{}", id.0))?;
+                    let picture = format!("{}@{:x}", c.key, looks_of(&c));
                     c.name = name.to_string();
-                    Some((c, Some(id), false))
+                    Some((c, Some(id), false, picture))
                 })
-                .collect();
+                .collect::<Vec<Shown>>()
+        });
         // Midea M thermal Arctic split as one block (George 2026-11-25):
         // two tiles whose type follows the heat loss (or the heat source
         // window), each with the range to pick another from
-        let (midea_kw, midea_auto) = self.midea_size();
+        // (the heat loss it goes by worked out once a change)
+        let by = format!(
+            "{:?} {:?} {:?}",
+            self.midea_out,
+            self.heat_source.as_ref().map(|c| (c.kind, c.size, c.input)),
+            self.heat_opts(),
+        );
+        let (midea_kw, midea_auto) = match self.midea_out {
+            Some(_) => self.midea_size(),
+            None => {
+                let mut memo = std::mem::take(&mut self.memo);
+                let size = memo.get("catalogue_midea", self.doc.model(), by, || {
+                    self.midea_size()
+                });
+                self.memo = memo;
+                *size
+            }
+        };
         let midea_kind = self.midea_indoor(midea_kw);
         let (mut pick_out, mut pick_in) = (self.midea_out, self.midea_in);
-        let midea: Vec<(CatalogueObject, Option<ElementId>, bool)> = [
+        let midea: Vec<Shown> = [
             heat::unit(HeatKind::HpOutdoorMidea, midea_kw),
             heat::unit(midea_kind, midea_kw),
         ]
         .into_iter()
-        .map(|c| (c, None, false))
+        .map(|c| listed(c, None, false))
         .collect();
-        let rev = self.doc.model().revision();
-        for (c, own, _) in shown.iter().chain(&project).chain(&midea) {
-            let key = match own {
-                Some(_) => format!("{}@{rev}", c.key),
-                None => c.key.clone(),
-            };
-            self.catalogue.thumbs.entry(key).or_insert_with_key(|key| {
-                ctx.load_texture(key, thumbnail(c, THUMB), egui::TextureOptions::LINEAR)
-            });
+        // the pictures not drawn yet, a few a frame: the window opens at
+        // once and fills
+        let from = std::time::Instant::now();
+        for (c, _, _, picture) in shown.iter().chain(project.iter()).chain(&midea) {
+            if self.catalogue.thumbs.contains_key(picture) {
+                continue;
+            }
+            if from.elapsed().as_millis() > THUMBS_MS {
+                ctx.request_repaint();
+                break;
+            }
+            let t = ctx.load_texture(
+                picture.clone(),
+                thumbnail(c, THUMB),
+                egui::TextureOptions::LINEAR,
+            );
+            self.catalogue.thumbs.insert(picture.clone(), t);
         }
+        // those of types gone or changed are let go
+        self.catalogue
+            .thumbs
+            .retain(|k, _| !k.starts_with("project/") || project.iter().any(|p| p.3 == *k));
         let selected = self.selection.all();
         let mut open = true;
         let mut asks = vec![];
@@ -1277,17 +1343,11 @@ impl CreaBimApp {
                             || c.description.to_lowercase().contains(&filter))
                 };
                 let tile = |ui: &mut egui::Ui,
-                            c: &CatalogueObject,
-                            own: Option<ElementId>,
-                            user: bool,
+                            (c, own, user, picture): &Shown,
                             asks: &mut Vec<CatAsk>| {
-                    let key = match own {
-                        Some(_) => format!("{}@{rev}", c.key),
-                        None => c.key.clone(),
-                    };
-                    let tex = cat.thumbs.get(&key);
+                    let (own, user) = (*own, *user);
+                    let tex = cat.thumbs.get(picture);
                     let picked = current.as_deref() == Some(c.key.as_str());
-                    let s = c.object.size();
                     ui.vertical(|ui| {
                         ui.set_width(THUMB as f32 + 16.0);
                         let r = match tex {
@@ -1300,20 +1360,24 @@ impl CreaBimApp {
                             ),
                             None => ui.add(egui::Button::new(crate::i18n::tr(&c.name)).selected(picked)),
                         };
-                        let r = r.on_hover_text(crate::i18n::tr(&format!(
-                            "{}\n{} × {} × {}\n{} {}\n{}",
-                            crate::i18n::tr(&c.name),
-                            crate::units::len(s.x),
-                            crate::units::len(s.y),
-                            crate::units::len(s.z),
-                            c.object.ifc.class,
-                            c.object.ifc.predefined,
-                            if c.description.is_empty() {
-                                crate::i18n::tr("Click to place it")
-                            } else {
-                                crate::i18n::tr(&c.description)
-                            }
-                        )));
+                        // its words are put together only when shown
+                        let r = r.on_hover_ui(|ui| {
+                            let s = c.object.size();
+                            ui.label(crate::i18n::tr(&format!(
+                                "{}\n{} × {} × {}\n{} {}\n{}",
+                                crate::i18n::tr(&c.name),
+                                crate::units::len(s.x),
+                                crate::units::len(s.y),
+                                crate::units::len(s.z),
+                                c.object.ifc.class,
+                                c.object.ifc.predefined,
+                                if c.description.is_empty() {
+                                    crate::i18n::tr("Click to place it")
+                                } else {
+                                    crate::i18n::tr(&c.description)
+                                }
+                            )));
+                        });
                         if r.clicked() {
                             asks.push(CatAsk::Place(Box::new(c.clone()), own));
                         }
@@ -1335,7 +1399,7 @@ impl CreaBimApp {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         // the element library's own objects apart from the built-in ones
-                        let lib = |r: &&(CatalogueObject, Option<ElementId>, bool)| {
+                        let lib = |r: &&Shown| {
                             r.0.key.starts_with(creabim_services::extlib::OBJECT_PREFIX)
                         };
                         for (heading, rows) in [
@@ -1371,8 +1435,8 @@ impl CreaBimApp {
                             let per = ((ui.available_width() / (THUMB as f32 + 26.0)) as usize).max(1);
                             for chunk in rows.chunks(per) {
                                 ui.horizontal_top(|ui| {
-                                    for (c, own, user) in chunk {
-                                        tile(ui, c, *own, *user, &mut asks);
+                                    for one in chunk {
+                                        tile(ui, one, &mut asks);
                                     }
                                 });
                             }
@@ -1389,7 +1453,7 @@ impl CreaBimApp {
                             ui.horizontal_top(|ui| {
                                 ui.vertical(|ui| {
                                     ui.weak(t("1. Outdoor unit"));
-                                    tile(ui, &midea[0].0, None, false, &mut asks);
+                                    tile(ui, &midea[0], &mut asks);
                                     let auto = format!(
                                         "{} ({midea_kw} kW)",
                                         t(if midea_auto { "By the heat loss" } else { "Not sized yet" })
@@ -1415,7 +1479,7 @@ impl CreaBimApp {
                                 ui.add_space(12.0);
                                 ui.vertical(|ui| {
                                     ui.weak(t("2. Indoor unit"));
-                                    tile(ui, &midea[1].0, None, false, &mut asks);
+                                    tile(ui, &midea[1], &mut asks);
                                     let label = |k: HeatKind| match k {
                                         HeatKind::HpIndoorMideaTank190 => t("with a 190 l DHW tank"),
                                         HeatKind::HpIndoorMideaTank240 => t("with a 240 l DHW tank"),
@@ -1558,6 +1622,7 @@ impl CreaBimApp {
                     Ok(_) => {
                         self.status = format!("Saved {} to your catalogue.", c.name);
                         self.catalogue.user = None;
+                        self.catalogue.shown = Default::default();
                         self.catalogue.open = true;
                         self.catalogue.save_name.clear();
                     }
@@ -1575,6 +1640,7 @@ impl CreaBimApp {
                     }
                 }
                 self.catalogue.user = None;
+                self.catalogue.shown = Default::default();
                 self.catalogue.thumbs.remove(&key);
             }
             CatAsk::Reveal => {
@@ -1612,6 +1678,7 @@ impl CreaBimApp {
                         c.object.ifc.class
                     );
                     self.catalogue.user = None;
+                    self.catalogue.shown = Default::default();
                     self.catalogue.open = true;
                     self.catalogue.category = None;
                 }

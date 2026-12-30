@@ -48,5 +48,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphic
 winresource = "0.1"
 
 [dev-dependencies]
+# the 3D view's graphics device for the speed sweep (speedsweep.rs)
+pollster = "0.4"
 # the 3D view's shader checked in tests (the version wgpu uses)
 naga = { version = "30", features = ["wgsl-in"] }
