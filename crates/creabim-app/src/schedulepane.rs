@@ -153,23 +153,22 @@ fn worked_out(
                     creabim_geom::prio::background();
                     let t = std::time::Instant::now();
                     // a table that fails is empty, not the app closed
-                    let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        work(&model)
-                    }))
-                    .unwrap_or_else(|_| {
-                        crate::actlog::line(format!("worker: schedule {view:?} failed"));
-                        (
-                            schedule::Schedule {
-                                category,
-                                columns: vec![],
-                                rows: vec![],
-                                totals: vec![],
-                                listed: 0,
-                                above_totals: vec![],
-                            },
-                            vec![],
-                        )
-                    });
+                    let done =
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&model)))
+                            .unwrap_or_else(|_| {
+                                crate::actlog::line(format!("worker: schedule {view:?} failed"));
+                                (
+                                    schedule::Schedule {
+                                        category,
+                                        columns: vec![],
+                                        rows: vec![],
+                                        totals: vec![],
+                                        listed: 0,
+                                        above_totals: vec![],
+                                    },
+                                    vec![],
+                                )
+                            });
                     let _ = tx.send((stamp, done, t.elapsed().as_secs_f64() * 1000.0));
                     ctx.request_repaint();
                 });

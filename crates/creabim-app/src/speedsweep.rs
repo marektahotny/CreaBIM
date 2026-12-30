@@ -73,7 +73,10 @@ impl Desk {
         app.shell.classic = true;
         app.shell.settings.autosave_minutes = 0;
         app.live_reload = false;
-        if let Some(w) = crate::areas::built_in().into_iter().find(|w| w.name == "Drawing") {
+        if let Some(w) = crate::areas::built_in()
+            .into_iter()
+            .find(|w| w.name == "Drawing")
+        {
             app.areas.root = w.root;
         }
         app.open_path(src);
@@ -92,7 +95,11 @@ impl Desk {
     }
 
     /// One frame of the whole window; its time in ms.
-    fn frame(&mut self, events: Vec<egui::Event>, act: Option<&dyn Fn(&mut CreaBimApp, &egui::Context)>) -> f64 {
+    fn frame(
+        &mut self,
+        events: Vec<egui::Event>,
+        act: Option<&dyn Fn(&mut CreaBimApp, &egui::Context)>,
+    ) -> f64 {
         self.now += 1.0 / 60.0;
         for e in &events {
             if let egui::Event::PointerMoved(p) = e {
@@ -100,7 +107,10 @@ impl Desk {
             }
         }
         let mut raw = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1040.0))),
+            screen_rect: Some(Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1920.0, 1040.0),
+            )),
             max_texture_side: Some(8192),
             time: Some(self.now),
             events,
@@ -128,7 +138,9 @@ impl Desk {
         let ms = t.elapsed().as_secs_f64() * 1000.0;
         // the software graphics card catches up off the clock
         if let Some(rs) = self.frame.wgpu_render_state() {
-            let _ = rs.device.poll(egui_wgpu::wgpu::PollType::wait_indefinitely());
+            let _ = rs
+                .device
+                .poll(egui_wgpu::wgpu::PollType::wait_indefinitely());
         }
         ms
     }
@@ -240,7 +252,13 @@ impl Desk {
             .iter()
             .position(|s| *s == crate::areas::Shows::View(view))
             .unwrap_or(0);
-        let rect = self.app.areas.rects.get(i).copied().unwrap_or(Rect::NOTHING);
+        let rect = self
+            .app
+            .areas
+            .rects
+            .get(i)
+            .copied()
+            .unwrap_or(Rect::NOTHING);
         let (c, k) = self
             .app
             .plan
@@ -251,10 +269,7 @@ impl Desk {
             .unwrap_or((DVec2::ZERO, 20.0));
         let turn = creabim_geom::turn::view_turn(self.app.doc.model(), view).to_radians();
         let d = DVec2::from_angle(turn).rotate(p - c) * k as f64;
-        egui::pos2(
-            rect.center().x + d.x as f32,
-            rect.center().y - d.y as f32,
-        )
+        egui::pos2(rect.center().x + d.x as f32, rect.center().y - d.y as f32)
     }
 
     /// The drawing in front looks at `c`, `k` pixels a metre.
@@ -433,7 +448,15 @@ fn flatten(path: &str, items: Vec<crate::ui_model::Item>, out: &mut Vec<(String,
 
 fn menu_list(app: &CreaBimApp) -> Vec<(String, String)> {
     let mut list = vec![];
-    for m in ["CreaBIM", "File", "Edit", "View", "Create", "Materials", "Help"] {
+    for m in [
+        "CreaBIM",
+        "File",
+        "Edit",
+        "View",
+        "Create",
+        "Materials",
+        "Help",
+    ] {
         flatten(m, app.menu_items(&format!("menu:{m}")), &mut list);
     }
     for tab in 0..crate::tooltabs::TABS.len() {
@@ -471,11 +494,20 @@ fn menu(d: &mut Desk) -> usize {
             d.app.status.clear();
             let rev = d.app.doc.model().revision();
             eprintln!("» {label} [{id}]");
-            let c = d.step(vec![], Some(&|app: &mut CreaBimApp, ctx: &egui::Context| app.run_action(ctx, &id)));
+            let c = d.step(
+                vec![],
+                Some(&|app: &mut CreaBimApp, ctx: &egui::Context| app.run_action(ctx, &id)),
+            );
             // with its window open and the mouse moving
             let p = egui::pos2(900.0, 500.0);
             let live = d.step(
-                (0..5).map(|k| vec![egui::Event::PointerMoved(p + egui::vec2(9.0 * k as f32, 5.0))]).collect(),
+                (0..5)
+                    .map(|k| {
+                        vec![egui::Event::PointerMoved(
+                            p + egui::vec2(9.0 * k as f32, 5.0),
+                        )]
+                    })
+                    .collect(),
                 None,
             );
             let changed = d.app.doc.model().revision() != rev;
@@ -483,7 +515,11 @@ fn menu(d: &mut Desk) -> usize {
         }));
         match r {
             Ok((c, live, changed, status)) => {
-                t.row(&format!("{label} [{id}]"), &format!("{}{status}", if changed { "ZMENA " } else { "" }), &c);
+                t.row(
+                    &format!("{label} [{id}]"),
+                    &format!("{}{status}", if changed { "ZMENA " } else { "" }),
+                    &c,
+                );
                 if live.worst > 50.0 {
                     t.row(&format!("{label} [{id}] › potom myš"), "", &live);
                 }
@@ -557,7 +593,10 @@ fn ways(d: &Desk, plan: ElementId) -> Vec<(&'static str, Vec<DVec2>)> {
     let mid = (lo + hi) / 2.0;
     let v = |x: f64, y: f64| DVec2::new(x, y);
     let mut out = vec![
-        ("obrys vonku", vec![o, o + v(5.0, 0.0), o + v(5.0, 4.0), o + v(0.0, 4.0)]),
+        (
+            "obrys vonku",
+            vec![o, o + v(5.0, 0.0), o + v(5.0, 4.0), o + v(0.0, 4.0)],
+        ),
         ("dva body vonku", vec![o, o + v(4.0, 0.0)]),
         ("tri body vonku", vec![o, o + v(4.0, 0.0), o + v(4.0, 2.0)]),
         ("bod v dome", vec![mid + v(0.37, 0.41)]),
@@ -583,9 +622,38 @@ fn tools(d: &mut Desk) -> usize {
         if tool == Tool::Select || !mine(i, &format!("{tool:?}")) {
             continue;
         }
-        let on_site = matches!(tool, Tool::Existing | Tool::Fence | Tool::Gate | Tool::Paving | Tool::Planting | Tool::Terrain | Tool::Mass);
-        let on_roof = matches!(tool, Tool::Gutter | Tool::Downpipe | Tool::Soffit | Tool::RoofWindow | Tool::Rooflight | Tool::SunTunnel | Tool::Dormer | Tool::Capping | Tool::ChimneyFlashing | Tool::RoofOutlet);
-        let Some(view) = (if on_site { site } else if on_roof { roof } else { plan }) else { continue };
+        let on_site = matches!(
+            tool,
+            Tool::Existing
+                | Tool::Fence
+                | Tool::Gate
+                | Tool::Paving
+                | Tool::Planting
+                | Tool::Terrain
+                | Tool::Mass
+        );
+        let on_roof = matches!(
+            tool,
+            Tool::Gutter
+                | Tool::Downpipe
+                | Tool::Soffit
+                | Tool::RoofWindow
+                | Tool::Rooflight
+                | Tool::SunTunnel
+                | Tool::Dormer
+                | Tool::Capping
+                | Tool::ChimneyFlashing
+                | Tool::RoofOutlet
+        );
+        let Some(view) = (if on_site {
+            site
+        } else if on_roof {
+            roof
+        } else {
+            plan
+        }) else {
+            continue;
+        };
         let ways = ways(d, plan.unwrap_or(view));
         let mut made = 0;
         for (way, points) in ways {
@@ -601,7 +669,10 @@ fn tools(d: &mut Desk) -> usize {
                 d.show(Some(view));
                 let c = points.iter().sum::<DVec2>() / points.len() as f64;
                 d.look(view, c, 45.0);
-                let armed = d.step(vec![], Some(&move |app: &mut CreaBimApp, _: &egui::Context| app.plan.tool = tool));
+                let armed = d.step(
+                    vec![],
+                    Some(&move |app: &mut CreaBimApp, _: &egui::Context| app.plan.tool = tool),
+                );
                 let rev = d.app.doc.model().revision();
                 let mut worst = armed.clone();
                 let mut last;
@@ -611,7 +682,13 @@ fn tools(d: &mut Desk) -> usize {
                     let to = d.at(view, *p);
                     let from = d.pointer;
                     let c = d.step(
-                        (1..=6).map(|j| vec![egui::Event::PointerMoved(from + (to - from) * (j as f32 / 6.0))]).collect(),
+                        (1..=6)
+                            .map(|j| {
+                                vec![egui::Event::PointerMoved(
+                                    from + (to - from) * (j as f32 / 6.0),
+                                )]
+                            })
+                            .collect(),
                         None,
                     );
                     hover = hover.max(c.worst);
@@ -637,7 +714,12 @@ fn tools(d: &mut Desk) -> usize {
                 let mut back = None;
                 if changed {
                     d.app.plan.tool = Tool::Select;
-                    back = Some(d.step(vec![], Some(&|app: &mut CreaBimApp, ctx: &egui::Context| app.run_command(ctx, Command::Undo, None))));
+                    back = Some(d.step(
+                        vec![],
+                        Some(&|app: &mut CreaBimApp, ctx: &egui::Context| {
+                            app.run_command(ctx, Command::Undo, None)
+                        }),
+                    ));
                 }
                 (worst, hover, changed, status, back)
             }));
@@ -646,7 +728,14 @@ fn tools(d: &mut Desk) -> usize {
                     if changed {
                         made += 1;
                     }
-                    t.row(&what, &format!("{} myš {hover:.0} ms; {status}", if changed { "VYTVORENÉ" } else { "nič" }), &c);
+                    t.row(
+                        &what,
+                        &format!(
+                            "{} myš {hover:.0} ms; {status}",
+                            if changed { "VYTVORENÉ" } else { "nič" }
+                        ),
+                        &c,
+                    );
                     if let Some(b) = back {
                         t.row(&format!("{what} › Späť"), "", &b);
                     }
@@ -668,7 +757,8 @@ fn edits(d: &mut Desk) -> usize {
     let mut t = Table::new("upravy");
     let plan = d.view_named(&["1. np", "1.np", "1np", "ground"]);
     // two of each kind of element
-    let mut kinds: std::collections::BTreeMap<String, Vec<(ElementId, String)>> = Default::default();
+    let mut kinds: std::collections::BTreeMap<String, Vec<(ElementId, String)>> =
+        Default::default();
     for e in d.app.doc.model().iter() {
         let k = format!("{:?}", e.kind);
         let k = k.split(['(', ' ', '{']).next().unwrap_or("").to_string();
@@ -685,25 +775,46 @@ fn edits(d: &mut Desk) -> usize {
             type Act = Box<dyn Fn(&mut CreaBimApp, &egui::Context)>;
             let acts: Vec<(&str, Act)> = vec![
                 ("výber", Box::new(move |app, _| app.selection.only(id))),
-                ("posun myšou", Box::new(|app, ctx| app.run_command(ctx, Command::Move, None))),
-                ("Späť", Box::new(|app, ctx| app.run_command(ctx, Command::Undo, None))),
-                ("Znova", Box::new(|app, ctx| app.run_command(ctx, Command::Redo, None))),
-                ("duplikovať", Box::new(move |app, ctx| {
-                    app.selection.only(id);
-                    app.run_command(ctx, Command::Duplicate, None)
-                })),
-                ("kopírovať a vložiť", Box::new(move |app, ctx| {
-                    app.plan.modal = None;
-                    app.selection.only(id);
-                    app.run_command(ctx, Command::Copy, None);
-                    app.run_command(ctx, Command::Paste, None);
-                })),
-                ("vymazať", Box::new(move |app, ctx| {
-                    app.plan.modal = None;
-                    app.selection.only(id);
-                    app.run_command(ctx, Command::Delete, None)
-                })),
-                ("Späť po vymazaní", Box::new(|app, ctx| app.run_command(ctx, Command::Undo, None))),
+                (
+                    "posun myšou",
+                    Box::new(|app, ctx| app.run_command(ctx, Command::Move, None)),
+                ),
+                (
+                    "Späť",
+                    Box::new(|app, ctx| app.run_command(ctx, Command::Undo, None)),
+                ),
+                (
+                    "Znova",
+                    Box::new(|app, ctx| app.run_command(ctx, Command::Redo, None)),
+                ),
+                (
+                    "duplikovať",
+                    Box::new(move |app, ctx| {
+                        app.selection.only(id);
+                        app.run_command(ctx, Command::Duplicate, None)
+                    }),
+                ),
+                (
+                    "kopírovať a vložiť",
+                    Box::new(move |app, ctx| {
+                        app.plan.modal = None;
+                        app.selection.only(id);
+                        app.run_command(ctx, Command::Copy, None);
+                        app.run_command(ctx, Command::Paste, None);
+                    }),
+                ),
+                (
+                    "vymazať",
+                    Box::new(move |app, ctx| {
+                        app.plan.modal = None;
+                        app.selection.only(id);
+                        app.run_command(ctx, Command::Delete, None)
+                    }),
+                ),
+                (
+                    "Späť po vymazaní",
+                    Box::new(|app, ctx| app.run_command(ctx, Command::Undo, None)),
+                ),
             ];
             d.restore();
             d.show(plan);
@@ -715,13 +826,22 @@ fn edits(d: &mut Desk) -> usize {
                         return d.step(vec![], Some(&*act));
                     }
                     // taken by the pointer over the drawing, carried, set down
-                    let at = d.app.areas.rects.last().copied().unwrap_or(Rect::NOTHING).center();
+                    let at = d
+                        .app
+                        .areas
+                        .rects
+                        .last()
+                        .copied()
+                        .unwrap_or(Rect::NOTHING)
+                        .center();
                     d.step(vec![vec![egui::Event::PointerMoved(at)]], None);
                     let mut c = d.step(vec![], Some(&*act));
                     let to = |k: usize| at + egui::vec2(6.0 * k as f32, 0.0);
                     for part in [
                         click(at),
-                        (1..=10).map(|k| vec![egui::Event::PointerMoved(to(k))]).collect(),
+                        (1..=10)
+                            .map(|k| vec![egui::Event::PointerMoved(to(k))])
+                            .collect(),
                         click(to(10)),
                     ] {
                         d.now += 0.6;
@@ -739,7 +859,11 @@ fn edits(d: &mut Desk) -> usize {
                     Ok(c) => {
                         let ch = d.app.doc.model().revision() != rev;
                         let s = d.app.status.clone();
-                        t.row(&label, &format!("{}{s}", if ch { "ZMENA " } else { "" }), &c)
+                        t.row(
+                            &label,
+                            &format!("{}{s}", if ch { "ZMENA " } else { "" }),
+                            &c,
+                        )
                     }
                     Err(_) => {
                         t.crash(&label);

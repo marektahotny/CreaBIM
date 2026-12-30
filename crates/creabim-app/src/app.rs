@@ -1716,10 +1716,7 @@ impl CreaBimApp {
         // is dragged in 3D, comes when it comes
         let beside = Some(id) != self.active_view
             && !(self.plan.grip.is_some()
-                && matches!(
-                    self.view(id).map(|v| &v.kind),
-                    Some(ViewKind::Plan { .. })
-                ));
+                && matches!(self.view(id).map(|v| &v.kind), Some(ViewKind::Plan { .. })));
         let known = self.held(xray).contains_key(&id);
         if known && (self.handle_drag.is_some() || beside) {
             return;
@@ -16161,7 +16158,14 @@ impl eframe::App for CreaBimApp {
         // very last state in every pane
         let carried = self.dragging()
             || (self.plan.modal.as_ref()).is_some_and(|m| m.stage() == crate::modal::Stage::Follow);
-        self.frame_waits = if carried { FRAME_WAITS / 2.0 } else { FRAME_WAITS };
+        // a frame laid out twice waits once
+        if ui.ctx().current_pass_index() == 0 {
+            self.frame_waits = if carried {
+                FRAME_WAITS / 2.0
+            } else {
+                FRAME_WAITS
+            };
+        }
         self.memo.hold = carried;
         // also what no view on screen asks for any more
         self.builds.poll();

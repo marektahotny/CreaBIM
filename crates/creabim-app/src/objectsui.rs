@@ -1252,7 +1252,9 @@ impl CreaBimApp {
             Some(_) => self.midea_size(),
             None => {
                 let mut memo = std::mem::take(&mut self.memo);
-                let size = memo.get("catalogue_midea", self.doc.model(), by, || self.midea_size());
+                let size = memo.get("catalogue_midea", self.doc.model(), by, || {
+                    self.midea_size()
+                });
                 self.memo = memo;
                 *size
             }
@@ -1285,9 +1287,9 @@ impl CreaBimApp {
             self.catalogue.thumbs.insert(picture.clone(), t);
         }
         // those of types gone or changed are let go
-        self.catalogue.thumbs.retain(|k, _| {
-            !k.starts_with("project/") || project.iter().any(|p| p.3 == *k)
-        });
+        self.catalogue
+            .thumbs
+            .retain(|k, _| !k.starts_with("project/") || project.iter().any(|p| p.3 == *k));
         let selected = self.selection.all();
         let mut open = true;
         let mut asks = vec![];
@@ -1620,7 +1622,7 @@ impl CreaBimApp {
                     Ok(_) => {
                         self.status = format!("Saved {} to your catalogue.", c.name);
                         self.catalogue.user = None;
-                self.catalogue.shown = Default::default();
+                        self.catalogue.shown = Default::default();
                         self.catalogue.open = true;
                         self.catalogue.save_name.clear();
                     }
@@ -1676,7 +1678,7 @@ impl CreaBimApp {
                         c.object.ifc.class
                     );
                     self.catalogue.user = None;
-                self.catalogue.shown = Default::default();
+                    self.catalogue.shown = Default::default();
                     self.catalogue.open = true;
                     self.catalogue.category = None;
                 }

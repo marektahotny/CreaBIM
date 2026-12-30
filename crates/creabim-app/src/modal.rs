@@ -533,9 +533,11 @@ impl CopyPreview {
         // where they are already: nothing to change
         if self.applied
             && self.revision == doc.model().revision()
-            && self.copies.iter().zip(&self.moves).all(|(c, moves)| {
-                !*moves || f(doc.model(), c).as_ref() == doc.model().get(c.id)
-            })
+            && self
+                .copies
+                .iter()
+                .zip(&self.moves)
+                .all(|(c, moves)| !*moves || f(doc.model(), c).as_ref() == doc.model().get(c.id))
         {
             return Ok(());
         }

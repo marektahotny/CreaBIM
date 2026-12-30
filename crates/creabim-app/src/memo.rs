@@ -78,6 +78,74 @@ impl Memo {
     }
 }
 
+/// A result a worker works out: the last one stands meanwhile, so nothing
+/// drawn waits for it.
+pub struct Later<K, V> {
+    have: Option<(K, V)>,
+    coming: Option<std::sync::mpsc::Receiver<(K, V)>>,
+}
+
+impl<K, V> Default for Later<K, V> {
+    fn default() -> Self {
+        Self {
+            have: None,
+            coming: None,
+        }
+    }
+}
+
+impl<K: Copy + PartialEq + Send + 'static, V: Send + 'static> Later<K, V> {
+    /// Has any result come yet?
+    pub fn started(&self) -> bool {
+        self.have.is_some()
+    }
+
+    /// The result for `key`, or the one before it while `work` runs; none
+    /// before the first. Without `workers` (tests) it is worked out here.
+    pub fn get<W>(
+        &mut self,
+        workers: Option<&eframe::egui::Context>,
+        key: K,
+        work: impl FnOnce() -> W,
+    ) -> Option<&V>
+    where
+        W: FnOnce() -> V + Send + 'static,
+    {
+        use std::sync::mpsc::{channel, TryRecvError};
+        let mut failed = false;
+        if let Some(rx) = &self.coming {
+            match rx.try_recv() {
+                Ok(made) => {
+                    self.have = Some(made);
+                    self.coming = None;
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {
+                    self.coming = None;
+                    failed = true;
+                }
+            }
+        }
+        let there = self.have.as_ref().is_some_and(|(k, _)| *k == key);
+        if !there && self.coming.is_none() {
+            match workers {
+                Some(ctx) if !failed => {
+                    let (tx, rx) = channel();
+                    let (work, ctx) = (work(), ctx.clone());
+                    self.coming = Some(rx);
+                    std::thread::spawn(move || {
+                        creabim_geom::prio::background();
+                        let _ = tx.send((key, work()));
+                        ctx.request_repaint();
+                    });
+                }
+                _ => self.have = Some((key, work()())),
+            }
+        }
+        self.have.as_ref().map(|(_, v)| v)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,5 +168,26 @@ mod tests {
         assert_eq!(*memo.get("b", &model, 2u8, work), 4, "another window");
         memo.forget("a");
         assert_eq!(*memo.get("a", &model, 2u8, work), 5, "forgotten");
+    }
+
+    #[test]
+    fn the_last_result_stands_while_a_worker_makes_the_next() {
+        let ctx = eframe::egui::Context::default();
+        let mut l = Later::default();
+        assert_eq!(l.get(None, 1, || || 10), Some(&10), "on the spot");
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let slow = || {
+            move || {
+                let _ = wait.recv();
+                20
+            }
+        };
+        assert_eq!(l.get(Some(&ctx), 2, slow), Some(&10), "the last one");
+        go.send(()).unwrap();
+        let t = std::time::Instant::now();
+        while l.get(Some(&ctx), 2, || || unreachable!()) != Some(&20) {
+            assert!(t.elapsed().as_secs() < 20, "the next one comes");
+            std::thread::yield_now();
+        }
     }
 }

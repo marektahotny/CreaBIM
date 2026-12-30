@@ -2,6 +2,7 @@
 //! drawing tools. Edits made here are ordinary model edits, so the 3D view
 //! and any other open view update at once.
 
+use crate::app::memo::Later;
 use crate::boxsel;
 use crate::commands::Command;
 use crate::handles::{self, PaneInput};
@@ -787,13 +788,7 @@ pub struct PlanState {
     pub xray: HashSet<ElementId>,
     /// Each view's model as its view rays pick from, with the revision it
     /// was built at.
-    pick_scenes: HashMap<ElementId, (u64, Arc<Vec<SceneItem>>)>,
-    /// The next of them, being made by a worker.
-    #[allow(clippy::type_complexity)]
-    pick_coming: HashMap<
-        ElementId,
-        (u64, std::sync::mpsc::Receiver<(u64, Arc<Vec<SceneItem>>)>),
-    >,
+    pick_scenes: HashMap<ElementId, Later<u64, Arc<Vec<SceneItem>>>>,
     /// The window, when work may go to a worker (none in tests).
     pub workers: Option<egui::Context>,
     /// Each 3D view's frame and snaps for the Align tool, with the
@@ -1019,7 +1014,6 @@ impl Default for PlanState {
             hover: None,
             xray: HashSet::new(),
             pick_scenes: HashMap::new(),
-            pick_coming: HashMap::new(),
             workers: None,
             axo_snaps: HashMap::new(),
             centre_lines: HashMap::new(),
@@ -1992,14 +1986,22 @@ fn show_pane(
             Some(ElementKind::View(v)) if v.fire_distances
         );
         if !shown {
-            for id in selection.active.iter().chain(&selection.others) {
-                if matches!(
-                    doc.model().get(*id).map(|e| &e.kind),
-                    Some(ElementKind::Opening(_))
-                ) {
-                    for item in selected_pnp(doc.model(), level, *id, mm) {
-                        draw_item(&painter, &xf, &item, false, mm);
-                    }
+            let openings: Vec<ElementId> = selection
+                .active
+                .iter()
+                .chain(&selection.others)
+                .copied()
+                .filter(|id| {
+                    matches!(
+                        doc.model().get(*id).map(|e| &e.kind),
+                        Some(ElementKind::Opening(_))
+                    )
+                })
+                .collect();
+            if !openings.is_empty() {
+                let workers = state.workers.clone();
+                for item in selected_pnps(workers.as_ref(), doc.model(), level, &openings, mm) {
+                    draw_item(&painter, &xf, &item, false, mm);
                 }
             }
         }
@@ -5320,43 +5322,17 @@ fn cached_pick_scene(
     doc: &Document,
     view: ElementId,
 ) -> Arc<Vec<SceneItem>> {
-    use std::sync::mpsc::{channel, TryRecvError};
-    let rev = doc.model().revision();
-    if let Some((_, rx)) = state.pick_coming.get(&view) {
-        match rx.try_recv() {
-            Ok(made) => {
-                state.pick_scenes.insert(view, made);
-                state.pick_coming.remove(&view);
-            }
-            Err(TryRecvError::Empty) => {}
-            // it failed: made here instead
-            Err(TryRecvError::Disconnected) => {
-                state.pick_coming.remove(&view);
-                state.pick_scenes.remove(&view);
-            }
-        }
-    }
-    let last = state.pick_scenes.get(&view);
-    if let Some((_, s)) = last.filter(|(r, _)| *r == rev) {
-        return s.clone();
-    }
-    if let (Some((_, last)), Some(ctx)) = (last, state.workers.clone()) {
-        let last = last.clone();
-        if !state.pick_coming.contains_key(&view) {
-            let (tx, rx) = channel();
-            let model = doc.model().clone();
-            state.pick_coming.insert(view, (rev, rx));
-            std::thread::spawn(move || {
-                creabim_geom::prio::background();
-                let _ = tx.send((rev, pick_scene(&model, view)));
-                ctx.request_repaint();
-            });
-        }
-        return last;
-    }
-    let s = pick_scene(doc.model(), view);
-    state.pick_scenes.insert(view, (rev, s.clone()));
-    s
+    let workers = state.workers.clone();
+    let model = doc.model();
+    let slot = state.pick_scenes.entry(view).or_default();
+    // the first one is waited for: nothing could be picked without
+    let workers = workers.filter(|_| slot.started());
+    slot.get(workers.as_ref(), model.revision(), || {
+        let model = model.clone();
+        move || pick_scene(&model, view)
+    })
+    .cloned()
+    .unwrap_or_default()
 }
 
 /// Every element the viewing ray through drawing point `p` passes, nearest
@@ -8010,29 +7986,34 @@ pub fn view_overrides(model: &creabim_core::Model, view: ElementId) -> HashMap<E
     out
 }
 
-/// The fire-dangerous space of a selected opening, kept while the model
-/// stands as it is.
-fn selected_pnp(
+/// The fire-dangerous spaces of the openings selected on `level`. Those
+/// of the whole storey are worked out together by a worker (each opening
+/// on its own took as long as all of them).
+fn selected_pnps(
+    workers: Option<&egui::Context>,
     model: &creabim_core::Model,
     level: ElementId,
-    id: ElementId,
+    openings: &[ElementId],
     mm: f64,
 ) -> Vec<PlanItem> {
-    type Key = (u64, ElementId, ElementId, u64);
+    use creabim_geom::firedistance::{items_of, spaces, Pnp};
     thread_local! {
-        static CACHE: std::cell::RefCell<Vec<(Key, Vec<PlanItem>)>> =
-            const { std::cell::RefCell::new(Vec::new()) };
+        static KEPT: std::cell::RefCell<HashMap<ElementId, Later<u64, Vec<Pnp>>>> =
+            std::cell::RefCell::new(HashMap::new());
     }
-    let key = (model.revision(), level, id, mm.to_bits());
-    CACHE.with(|c| {
-        let mut c = c.borrow_mut();
-        if let Some(hit) = c.iter().find(|(k, _)| *k == key) {
-            return hit.1.clone();
-        }
-        let items = creabim_geom::firedistance::items(model, level, Some(id), mm);
-        c.retain(|(k, _)| k.0 == key.0);
-        c.push((key, items.clone()));
-        items
+    KEPT.with_borrow_mut(|k| {
+        let all = k
+            .entry(level)
+            .or_default()
+            .get(workers, model.revision(), || {
+                let model = model.clone();
+                move || spaces(&model, Some(level), None)
+            });
+        all.into_iter()
+            .flatten()
+            .filter(|p| openings.iter().any(|id| p.members.contains(id)))
+            .flat_map(|p| items_of(p, mm))
+            .collect()
     })
 }
 
