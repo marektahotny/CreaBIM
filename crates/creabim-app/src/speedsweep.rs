@@ -298,7 +298,12 @@ fn key(k: egui::Key) -> Vec<Vec<egui::Event>> {
 
 /// Is the `i`-th thing of a part in this run? `SWEEP_SHARD=k/n` splits a
 /// part over n runs (at once to look for crashes, one by one to time).
-fn mine(i: usize) -> bool {
+///
+/// `SWEEP_NAME` takes only what is named so.
+fn mine(i: usize, name: &str) -> bool {
+    if std::env::var("SWEEP_NAME").is_ok_and(|n| !name.to_lowercase().contains(&n.to_lowercase())) {
+        return false;
+    }
     let Ok(s) = std::env::var("SWEEP_SHARD") else {
         return true;
     };
@@ -360,7 +365,7 @@ fn views(d: &mut Desk) -> usize {
     let c = d.settle();
     t.row("nečinnosť", "", &c);
     for (i, (id, name)) in d.views().into_iter().enumerate() {
-        if !mine(i) {
+        if !mine(i, &name) {
             continue;
         }
         let r = catch_unwind(AssertUnwindSafe(|| {
@@ -447,7 +452,7 @@ fn menu(d: &mut Desk) -> usize {
     let mut t = Table::new("prikazy");
     let front = d.view_named(&["1. np", "1.np", "1np", "ground"]);
     for (i, (label, id)) in menu_list(&d.app).into_iter().enumerate() {
-        if !mine(i) {
+        if !mine(i, &format!("{label} [{id}]")) {
             continue;
         }
         let r = catch_unwind(AssertUnwindSafe(|| {
@@ -564,7 +569,7 @@ fn tools(d: &mut Desk) -> usize {
     let site = d.view_named(&["situ", "site"]).or(plan);
     let roof = d.view_named(&["strech", "roof"]).or(plan);
     for (i, tool) in Tool::ALL.into_iter().enumerate() {
-        if tool == Tool::Select || !mine(i) {
+        if tool == Tool::Select || !mine(i, &format!("{tool:?}")) {
             continue;
         }
         let on_site = matches!(tool, Tool::Existing | Tool::Fence | Tool::Gate | Tool::Paving | Tool::Planting | Tool::Terrain | Tool::Mass);
@@ -580,6 +585,7 @@ fn tools(d: &mut Desk) -> usize {
             let what = format!("{tool:?} › {way}");
             eprintln!("… {what}");
             let r = catch_unwind(AssertUnwindSafe(|| {
+                d.app.catalogue.open = false;
                 d.restore();
                 d.show(Some(view));
                 let c = points.iter().sum::<DVec2>() / points.len() as f64;
@@ -661,7 +667,7 @@ fn edits(d: &mut Desk) -> usize {
         }
     }
     for (i, (kind, list)) in kinds.into_iter().enumerate() {
-        if !mine(i) {
+        if !mine(i, &kind) {
             continue;
         }
         for (id, name) in list {

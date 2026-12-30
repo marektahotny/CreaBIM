@@ -1041,10 +1041,10 @@ impl Snapper {
             if exclude.contains(&item.id) {
                 continue;
             }
-            for (a, b) in feature_edges(&item.mesh) {
+            for &(a, b) in feature_edges_cached(&item.mesh).iter() {
                 s.add_segment(a, b, Source::Edge, Some(item.id));
             }
-            for c in face_centres(&item.mesh) {
+            for &c in face_centres_cached(&item.mesh).iter() {
                 s.point(c, SnapKind::Center, Source::Edge, Some(item.id));
             }
         }
@@ -2052,24 +2052,39 @@ thread_local! {
 
 /// A mesh's feature edges, shared.
 pub type Edges = std::rc::Rc<Vec<(DVec3, DVec3)>>;
+type Centres = std::rc::Rc<Vec<DVec3>>;
+
+/// Most meshes remembered at once: past it (many edits with no 3D view
+/// open, which drops the unused ones) all are forgotten.
+const MESHES_KEPT: usize = 20_000;
 
 #[derive(Default)]
 struct EdgeMemo {
     /// Edges by mesh fingerprint, with the round each was last used in.
     edges: HashMap<u64, (Edges, u64)>,
+    centres: HashMap<u64, (Centres, u64)>,
     round: u64,
 }
 
+/// A mesh told from any other by its corners and triangles (two numbers a
+/// step, mixed as the FxHash and SplitMix hashes are: the whole house is
+/// read on every edit).
 fn fingerprint(mesh: &creabim_geom::mesh::TriMesh) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    mesh.indices.hash(&mut h);
-    for p in &mesh.positions {
-        for c in p {
-            c.to_bits().hash(&mut h);
-        }
+    let mut h = (mesh.positions.len() as u64) << 32 | mesh.indices.len() as u64;
+    let mut mix = |a: u32, b: u32| {
+        h ^= (a as u64) << 32 | b as u64;
+        h = h.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        h ^= h >> 29;
+    };
+    for t in mesh.indices.chunks(3) {
+        mix(t[0], t.get(1).copied().unwrap_or(0));
+        mix(t.get(2).copied().unwrap_or(0), 1);
     }
-    h.finish()
+    for p in &mesh.positions {
+        mix(p[0].to_bits(), p[1].to_bits());
+        mix(p[2].to_bits(), 2);
+    }
+    h
 }
 
 /// Start a round of [`feature_edges_cached`] calls (one 3D rebuild):
@@ -2079,6 +2094,8 @@ pub fn begin_edge_round() {
         let mut m = m.borrow_mut();
         let keep = m.round;
         m.edges.retain(|_, (_, used)| *used >= keep);
+        // asked for only where the pointer snaps in 3D, not every round
+        m.centres.retain(|_, (_, used)| *used + 20 >= keep);
         m.round += 1;
     });
 }
@@ -2096,8 +2113,30 @@ pub fn feature_edges_cached(mesh: &creabim_geom::mesh::TriMesh) -> Edges {
             return e.clone();
         }
         let e = std::rc::Rc::new(feature_edges(mesh));
+        if m.edges.len() >= MESHES_KEPT {
+            m.edges.clear();
+        }
         m.edges.insert(key, (e.clone(), round));
         e
+    })
+}
+
+/// [`face_centres`], kept as [`feature_edges_cached`] keeps the edges.
+fn face_centres_cached(mesh: &creabim_geom::mesh::TriMesh) -> Centres {
+    let key = fingerprint(mesh);
+    EDGES.with(|m| {
+        let mut m = m.borrow_mut();
+        let round = m.round;
+        if let Some((c, used)) = m.centres.get_mut(&key) {
+            *used = round;
+            return c.clone();
+        }
+        let c = std::rc::Rc::new(face_centres(mesh));
+        if m.centres.len() >= MESHES_KEPT {
+            m.centres.clear();
+        }
+        m.centres.insert(key, (c.clone(), round));
+        c
     })
 }
 

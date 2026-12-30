@@ -514,6 +514,9 @@ pub struct PlanState {
     pub in_view: Option<ElementId>,
     /// Pan and zoom per view: centre in drawing units, pixels per metre.
     pub cameras: HashMap<ElementId, (DVec2, f32)>,
+    /// The drawing shown is older than the model: a worker builds the new
+    /// one.
+    pub drawing_behind: bool,
     /// While Divide is open: where it will divide (model lines; true: plans
     /// show it), and each part's size at its middle (MU38).
     pub divide_marks: Vec<(DVec3, DVec3, bool)>,
@@ -898,6 +901,7 @@ impl Default for PlanState {
         Self {
             in_view: None,
             cameras: HashMap::new(),
+            drawing_behind: false,
             divide_marks: vec![],
             divide_labels: vec![],
             divide_guides: false,
@@ -2252,7 +2256,22 @@ fn show_pane(
         _ => vec![],
     };
     if matches!(kind, PaneKind::Plan { .. } | PaneKind::Section { .. }) {
-        refresh_snaps(state, doc.model(), view, plan, &exclude);
+        // only where the pointer works: a drawing beside the one drawn in
+        // gets its snaps when the pointer comes to it
+        let works = ui.rect_contains_pointer(rect)
+            || response.hovered()
+            || response.dragged()
+            || response.clicked()
+            || state.grip.is_some()
+            || state.modal.as_ref().is_some_and(|m| m.pane == Some(view));
+        if works {
+            refresh_snaps(state, doc.model(), view, plan, &exclude);
+        } else {
+            state
+                .snaps
+                .entry(view)
+                .or_insert_with(|| (0, vec![], Snapper::new()));
+        }
         // the drawings' lines near the pointer, to snap to
         if let (Some(h), Some((_, _, s))) = (response.hover_pos(), state.snaps.get_mut(&view)) {
             s.focus(
@@ -6732,10 +6751,12 @@ fn refresh_snaps(
             .is_some_and(|m| m.pane == Some(view) && m.freezes_snaps());
     // built once per model change with everything in it; what is left out
     // (the selection) is only hidden, so selecting builds nothing (MU39)
+    // (nor from a drawing older than the model, while the new one is built)
     let fresh = state
         .snaps
         .get(&view)
-        .is_some_and(|(r, _, _)| *r == revision || dragging);
+        .is_some_and(|(r, _, _)| *r == revision || dragging || state.drawing_behind);
+    let revision = if state.drawing_behind { 0 } else { revision };
     if !fresh {
         let _p = crate::app::Perf::new("plan snaps: build");
         // a valve's symbol is no snap: its strokes crowd the fixtures'
@@ -7578,6 +7599,11 @@ fn draw_metric_grid(painter: &egui::Painter, xf: &Xf) {
         25.0
     };
     let (lo, hi) = xf.world_bounds();
+    // a camera gone out of the world (a point typed with a slip) would
+    // step for ever: past 2^53 adding a metre changes nothing
+    if !(lo.is_finite() && hi.is_finite()) || lo.abs().max(hi.abs()).max_element() > 1e9 {
+        return;
+    }
     let stroke = Stroke::new(1.0, Color32::from_gray(236));
     let mut x = (lo.x / step).floor() * step;
     while x <= hi.x {

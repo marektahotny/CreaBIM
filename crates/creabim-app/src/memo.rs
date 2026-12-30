@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 /// What the result was worked out from besides the window's own inputs.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Stamp {
+pub struct Stamp {
     revision: u64,
     lang: crate::i18n::Lang,
     /// The application's norm tables: a new set is a new slice.
@@ -18,7 +18,7 @@ struct Stamp {
 }
 
 impl Stamp {
-    fn now(model: &Model) -> Self {
+    pub fn now(model: &Model) -> Self {
         Stamp {
             revision: model.revision(),
             lang: crate::i18n::lang(),

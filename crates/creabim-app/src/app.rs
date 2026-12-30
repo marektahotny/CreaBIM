@@ -146,7 +146,7 @@ mod materials;
 #[path = "medunitui.rs"]
 mod medunitui;
 #[path = "memo.rs"]
-mod memo;
+pub(crate) mod memo;
 #[path = "normtablesui.rs"]
 mod normtablesui;
 #[path = "objectsui.rs"]
@@ -292,6 +292,13 @@ pub struct CreaBimApp {
     /// Each view's looks on sheets, with the model revision they are for.
     looks: HashMap<ElementId, (u64, std::sync::Arc<creabim_geom::looks::Looks>)>,
     /// The same for views seen in X-ray, which their sheets don't follow.
+    /// Views with nothing to draw (or whose drawing failed), at which
+    /// revision.
+    undrawn: HashMap<crate::builds::Key, u64>,
+    /// The revision each drawing was last waited for at.
+    waited: HashMap<crate::builds::Key, u64>,
+    /// How long this frame may still wait for drawings, ms.
+    frame_waits: f64,
     xray_drawings: HashMap<ElementId, (u64, Drawing)>,
     /// What stands beside each legend drawn last (the views on its
     /// sheets): placing or taking away a section or plan there redraws
@@ -408,6 +415,8 @@ pub struct CreaBimApp {
     /// Snaps for the 3D view: built from the scene without the listed
     /// elements, at a model revision.
     snaps_3d: Option<(u64, Vec<ElementId>, Snapper)>,
+    /// The pointer works in the 3D view, so its snaps are wanted.
+    pointer_in_3d: bool,
     /// First click of a two-click tool in the 3D view, on a level.
     pending_3d: Option<(DVec2, ElementId)>,
     /// A beam drawn on a face (MU40): its first point, the face's plane
@@ -732,6 +741,7 @@ impl CreaBimApp {
         }
         crate::actlog::line(format!("system: {}", reportui::os_version()));
         app.builds.set_context(cc.egui_ctx.clone());
+        crate::schedulepane::use_workers(&cc.egui_ctx);
         app.shell.theme = theme;
         app.vis3d.categories = settings.hidden_3d.clone();
         // grid snap always starts off; its spacing and the distance marks
@@ -780,6 +790,9 @@ impl CreaBimApp {
             builds: Default::default(),
             looks: HashMap::new(),
             xray_drawings: HashMap::new(),
+            undrawn: HashMap::new(),
+            waited: HashMap::new(),
+            frame_waits: FRAME_WAITS,
             beside_keys: HashMap::new(),
             dark_3d: true,
             divide: Default::default(),
@@ -835,6 +848,7 @@ impl CreaBimApp {
             box_armed: false,
             box_3d: None,
             snaps_3d: None,
+            pointer_in_3d: false,
             pending_3d: None,
             beam_face: None,
             rested_3d: (vec![], None),
@@ -1029,6 +1043,7 @@ impl CreaBimApp {
         self.sheet = SheetState::default();
         self.sheets.clear();
         self.drawings.clear();
+        self.builds.drop_running();
         self.looks.clear();
         self.xray_drawings.clear();
         self.plan.xray.clear();
@@ -1343,6 +1358,7 @@ impl CreaBimApp {
                 let r = self.doc.commit(tx);
                 self.watch.mark(&full);
                 self.drawings.clear();
+                self.builds.drop_running();
                 self.frame_all();
                 self.report(
                     r,
@@ -1467,8 +1483,19 @@ impl CreaBimApp {
         }
     }
 
-    /// A sheet's views with their (cached) drawings.
+    /// A sheet's views with their (cached) drawings, all up to date, to
+    /// print or export.
     fn placed_views(&mut self, sheet: ElementId) -> Vec<PlacedView> {
+        self.placed(sheet, false)
+    }
+
+    /// A sheet's views to show now: as [`Self::drawing_live`], what is
+    /// still being drawn as it was, or left out till it comes.
+    fn placed_views_live(&mut self, sheet: ElementId) -> Vec<PlacedView> {
+        self.placed(sheet, true)
+    }
+
+    fn placed(&mut self, sheet: ElementId, live: bool) -> Vec<PlacedView> {
         let ids: Vec<ElementId> = self
             .doc
             .model()
@@ -1479,7 +1506,11 @@ impl CreaBimApp {
             })
             .collect();
         for id in ids {
-            self.drawing(id);
+            if live {
+                self.freshen((id, false));
+            } else {
+                self.drawing_as(id, false);
+            }
         }
         let cache = &self.drawings;
         let model = self.doc.model();
@@ -1580,9 +1611,12 @@ impl CreaBimApp {
 
     /// The drawing of a view, regenerated only when the model has changed.
     fn drawing(&mut self, id: ElementId) -> Option<Drawing> {
+        self.drawing_as(id, self.plan.xray.contains(&id))
+    }
+
+    fn drawing_as(&mut self, id: ElementId, xray: bool) -> Option<Drawing> {
         self.forget_if_neighbours_changed(id);
         let revision = self.doc.model().drawing_revision();
-        let xray = self.plan.xray.contains(&id);
         let cache = if xray {
             &mut self.xray_drawings
         } else {
@@ -1601,15 +1635,37 @@ impl CreaBimApp {
         Some(d)
     }
 
-    /// The drawing of a view to show now: as [`Self::drawing`] when it is
-    /// up to date or cheap to build, else the last one finished while a
-    /// worker builds the new one (see [`crate::builds`]). Exports and
-    /// anything measured from a drawing use [`Self::drawing`].
+    /// The drawing of a view to show now: up to date when it can be had
+    /// within a moment ([`FRAME_WAITS`]), else the last one finished while a
+    /// worker builds the new one (see [`crate::builds`]); none while the
+    /// first is being built. Exports and anything measured from a drawing
+    /// use [`Self::drawing`].
     fn drawing_live(&mut self, id: ElementId) -> Option<Drawing> {
-        let _pf = Perf::new("drawing_live: take finished");
-        let finished = self.builds.finished();
-        drop(_pf);
-        for b in finished {
+        let xray = self.plan.xray.contains(&id);
+        self.freshen((id, xray));
+        self.held(xray).get(&id).map(|(_, d)| d.clone())
+    }
+
+    /// The drawings kept, as they are or in X-ray.
+    fn held(&self, xray: bool) -> &HashMap<ElementId, (u64, Drawing)> {
+        if xray {
+            &self.xray_drawings
+        } else {
+            &self.drawings
+        }
+    }
+
+    /// Is the drawing kept of `key` older than the model?
+    fn behind(&self, key: crate::builds::Key) -> bool {
+        let revision = self.doc.model().drawing_revision();
+        self.held(key.1)
+            .get(&key.0)
+            .is_some_and(|(r, _)| *r != revision)
+    }
+
+    /// Put the drawings the workers finished in their caches.
+    fn take_drawings(&mut self) {
+        for b in self.builds.finished() {
             let cache = if b.key.1 {
                 &mut self.xray_drawings
             } else {
@@ -1617,48 +1673,82 @@ impl CreaBimApp {
             };
             match b.drawing {
                 // a drawing older than the one held (built on the spot meanwhile) is dropped
-                Some(d) if cache.get(&b.key.0).is_none_or(|(r, _)| *r < b.revision) => {
-                    cache.insert(b.key.0, (b.revision, d));
+                Some(d) => {
+                    if cache.get(&b.key.0).is_none_or(|(r, _)| *r < b.revision) {
+                        cache.insert(b.key.0, (b.revision, d));
+                    }
                 }
-                _ => {}
+                // nothing to draw, or it failed: not asked for again
+                // until the model changes
+                None => {
+                    self.undrawn.insert(b.key, b.revision);
+                }
             }
         }
+    }
+
+    /// Bring the drawing kept of `key` up to date, holding the window for
+    /// a moment at most: a cheap one is built on the spot; a worker builds
+    /// any other, and the frame waits for it only as long as a frame may
+    /// (George 2026-12-30: the program froze after every edit).
+    fn freshen(&mut self, key: crate::builds::Key) {
+        let (id, xray) = key;
+        self.take_drawings();
         self.forget_if_neighbours_changed(id);
         let revision = self.doc.model().drawing_revision();
-        let xray = self.plan.xray.contains(&id);
-        let key = (id, xray);
-        let held = if xray {
-            self.xray_drawings.get(&id)
-        } else {
-            self.drawings.get(&id)
+        let there = |app: &Self| {
+            app.held(xray).get(&id).is_some_and(|(r, _)| *r == revision)
+                || app.undrawn.get(&key) == Some(&revision)
         };
-        match held {
-            Some((r, d)) if *r == revision => Some(d.clone()),
-            // the view being worked in, and every plan while a plan grip
-            // is dragged, are built on the spot: their lines must follow a
-            // drag frame by frame. A plan (about 15 ms) beside a 3D drag
-            // goes to a worker, which kept 3D drags at 60-80 ms a frame
-            Some((_, d))
-                if self.builds.enabled()
-                    && !self.builds.cheap(key)
-                    // a drag in 3D: every drawing, the one in front too
-                    && (self.handle_drag.is_some()
-                        || (Some(id) != self.active_view
-                            && !(self.plan.grip.is_some()
-                                && matches!(
-                                    self.view(id).map(|v| &v.kind),
-                                    Some(ViewKind::Plan { .. })
-                                )))) =>
-            {
-                let d = d.clone();
-                self.builds.start(self.doc.model(), key);
-                Some(d)
-            }
-            _ => {
-                let _pb = Perf::new("drawing_live: build here");
-                self.drawing(id)
-            }
+        if there(self) {
+            return;
         }
+        // a dev shot is of the finished drawing
+        let shot = std::env::var_os("CREABIM_SHOT").is_some();
+        if !self.builds.enabled() || shot || self.builds.cheap(key) {
+            let _pb = Perf::new("drawing_live: build here");
+            self.drawing_as(id, xray);
+            return;
+        }
+        self.builds.start(self.doc.model(), key);
+        // a drawing beside the one worked in, and every one while something
+        // is dragged in 3D, comes when it comes
+        let beside = Some(id) != self.active_view
+            && !(self.plan.grip.is_some()
+                && matches!(
+                    self.view(id).map(|v| &v.kind),
+                    Some(ViewKind::Plan { .. })
+                ));
+        let known = self.held(xray).contains_key(&id);
+        if known && (self.handle_drag.is_some() || beside) {
+            return;
+        }
+        // one that takes far longer than a frame waits is not waited for,
+        // nor any twice
+        let slow = self
+            .builds
+            .cost(key)
+            .is_some_and(|ms| ms > 4.0 * FRAME_WAITS);
+        if slow || self.waited.insert(key, revision) == Some(revision) {
+            return;
+        }
+        let _pw = Perf::new("drawing_live: wait");
+        let from = std::time::Instant::now();
+        loop {
+            let left = self.frame_waits - from.elapsed().as_secs_f64() * 1000.0;
+            if left <= 0.0 {
+                break;
+            }
+            self.builds
+                .wait(std::time::Duration::from_secs_f64(left / 1000.0));
+            self.take_drawings();
+            if there(self) {
+                break;
+            }
+            // the one that came was begun before the last edit
+            self.builds.start(self.doc.model(), key);
+        }
+        self.frame_waits -= from.elapsed().as_secs_f64() * 1000.0;
     }
 
     /// A grip is being dragged, in 3D or in a drawing.
@@ -3878,6 +3968,11 @@ impl CreaBimApp {
             return;
         };
         let modal_here = self.plan.modal.as_ref().is_some_and(|m| m.pane.is_none());
+        self.pointer_in_3d = modal_here
+            || response.dragged()
+            || response.contains_pointer()
+            || response.clicked()
+            || response.secondary_clicked();
         // a drag turns the view about the surface it began on, which shows
         // as a dot while it turns
         if response.drag_started() {
@@ -5010,7 +5105,14 @@ impl CreaBimApp {
         // from it, not left out of a new one (MU39: 60 ms a click)
         // and not while a drag runs anywhere (a grip dragged in a plan
         // changes the model every frame: MU39, 60 ms a frame here)
-        let frozen = frozen || crate::trace::held();
+        // nor while the pointer is elsewhere: nothing snaps here then, and
+        // every edit in a plan paid for the 3D view's points (George
+        // 2026-12-30)
+        let frozen = frozen || crate::trace::held() || !self.pointer_in_3d;
+        if self.snaps_3d.is_none() && !self.pointer_in_3d {
+            // none yet: an empty one, older than any model
+            self.snaps_3d = Some((0, vec![], Snapper::new()));
+        }
         let fresh = self
             .snaps_3d
             .as_ref()
@@ -7776,7 +7878,7 @@ impl CreaBimApp {
             }
             None
         } else if self.is_sheet(view) {
-            let views = self.placed_views(view);
+            let views = self.placed_views_live(view);
             let info = self.sheet_info();
             // a sheet follows dark paper while you work on it; Print
             // preview shows it as it prints, on white (MU21)
@@ -7804,8 +7906,23 @@ impl CreaBimApp {
             };
             let _pp = Perf::new("drawing_live");
             let Some(mut drawing) = self.drawing_live(view) else {
+                // its first drawing is on its way
+                ui.painter().rect_filled(rect, 0.0, background);
+                if self.dark_paper(ui.ctx()) {
+                    ui.painter().rect_filled(rect, 0.0, paper_dark(background));
+                }
+                if self.builds.busy() > 0 {
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        crate::i18n::tr("Calculating the drawing…"),
+                        egui::FontId::proportional(14.0),
+                        Color32::from_gray(130),
+                    );
+                }
                 return;
             };
+            self.plan.drawing_behind = self.behind((view, self.plan.xray.contains(&view)));
             drop(_pp);
             let _pr = Perf::new("show_plan: hidden and guides");
             if !self.hidden.is_empty() {
@@ -13108,7 +13225,7 @@ crate::props::row(ui, "File names", |ui| {
                 ElementKind::Dimension(d) => {
                     // a chain reads every stretch, in order along its line
                     let measured = self
-                        .drawing(d.view)
+                        .drawing_live(d.view)
                         .map(|dr| {
                             dr.items
                                 .into_iter()
@@ -16039,6 +16156,7 @@ impl eframe::App for CreaBimApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let _perf = Perf::new("frame");
+        self.frame_waits = FRAME_WAITS;
         crate::files::remember_main_window(frame);
         // started by an update: say from which version (and tell the
         // version that closed that this one is up)
@@ -16678,6 +16796,11 @@ impl eframe::App for CreaBimApp {
         }
     }
 }
+
+/// How long one frame may wait for a worker to finish the drawings it
+/// shows, ms: a drawing that comes sooner shows at once with the edit, a
+/// slower one a moment later, the window alive meanwhile.
+const FRAME_WAITS: f64 = 50.0;
 
 /// The spacings the 3D ground grid offers, in metres.
 const GROUND_SPACINGS: [f64; 6] = [0.25, 0.5, 1.0, 2.0, 5.0, 10.0];
