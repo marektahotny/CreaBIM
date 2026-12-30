@@ -1714,42 +1714,20 @@ fn apply_joins(model: &Model, items: &mut [SceneItem]) {
     // the cutters' shapes before any join cuts them
     let originals: Vec<TriMesh> = items.iter().map(|i| i.mesh.clone()).collect();
     for (t, c) in pairs {
-        let key = (mesh_key(&items[t].mesh), mesh_key(&originals[c]));
-        let done = JOIN_CACHE.with(|m| m.borrow().get(&key).cloned());
-        let mesh = match done {
-            Some(m) => m,
-            None => {
-                let before = &items[t].mesh;
-                let cut = boolean_mesh(before, &originals[c], BoolOp::Difference);
-                // where the boxes meet but the solids don't (a mitred
-                // corner), the shape stays as it was, not split up for
-                // nothing; a cut that came out broken (more than it was,
-                // or less than nothing) is left undone, and an element
-                // wholly inside the one that wins (a beam set to stay
-                // buried in its wall) stays as it is, for X-ray to show
-                let (v0, v1) = (closed_volume(before), closed_volume(&cut));
-                let m = if v1 >= v0 - 1e-7 || v1 < 1e-6 || v1 > v0 + 1e-7 {
-                    before.clone()
-                } else {
-                    cut
-                };
-                JOIN_CACHE.with(|cache| {
-                    let mut cache = cache.borrow_mut();
-                    if cache.len() > 4000 {
-                        cache.clear();
-                    }
-                    cache.insert(key, m.clone());
-                });
-                m
-            }
-        };
-        items[t].mesh = mesh;
+        let before = &items[t].mesh;
+        let cut = boolean_mesh(before, &originals[c], BoolOp::Difference);
+        // where the boxes meet but the solids don't (a mitred
+        // corner), the shape stays as it was, not split up for
+        // nothing; a cut that came out broken (more than it was,
+        // or less than nothing) is left undone, and an element
+        // wholly inside the one that wins (a beam set to stay
+        // buried in its wall) stays as it is, for X-ray to show
+        let (v0, v1) = (closed_volume(before), closed_volume(&cut));
+        if v1 >= v0 - 1e-7 || v1 < 1e-6 {
+            continue;
+        }
+        items[t].mesh = cut;
     }
-}
-
-thread_local! {
-    static JOIN_CACHE: std::cell::RefCell<std::collections::HashMap<(u64, u64), TriMesh>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
 /// The volume a closed mesh holds, measured about its first corner so
@@ -1768,21 +1746,67 @@ pub fn closed_volume(m: &TriMesh) -> f64 {
         .sum()
 }
 
-/// A fingerprint of a mesh's shape.
-pub(crate) fn mesh_key(m: &TriMesh) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    m.indices.hash(&mut h);
-    for p in &m.positions {
-        for v in p {
-            v.to_bits().hash(&mut h);
-        }
-    }
-    h.finish()
+/// A fingerprint of a mesh's shape: 128 bits, a word at a time (a big
+/// terrain's is taken at every rebuild).
+pub(crate) fn mesh_key(m: &TriMesh) -> u128 {
+    let (mut a, mut b) = (0x9E37_79B9_7F4A_7C15_u64, 0xC2B2_AE3D_27D4_EB4F_u64);
+    let mut word = |v: u32| {
+        a = (a ^ v as u64)
+            .wrapping_mul(0xFF51_AFD7_ED55_8CCD)
+            .rotate_left(29);
+        b = (b.rotate_left(23) ^ v as u64).wrapping_mul(0xC4CE_B9FE_1A85_EC53);
+    };
+    word(m.indices.len() as u32);
+    word(m.positions.len() as u32);
+    m.indices.iter().for_each(|i| word(*i));
+    m.positions.iter().flatten().for_each(|v| word(v.to_bits()));
+    let mix = |x: u64| {
+        let x = (x ^ (x >> 33)).wrapping_mul(0xFF51_AFD7_ED55_8CCD);
+        x ^ (x >> 33)
+    };
+    (mix(a) as u128) << 64 | mix(b) as u128
 }
 
-/// `a op b` for two closed triangle meshes.
+/// The booleans done, whichever thread did them: after each edit a new
+/// worker builds the scene, and every cut but the edited element's is one
+/// done before (George 2026-12-30: the program froze for a moment after
+/// each outline, all of them being cut again while the window waited).
+#[derive(Default)]
+struct Booleans {
+    done: std::collections::HashMap<(u128, u128, u8), std::sync::Arc<TriMesh>>,
+    /// The corners held, for a bound on the memory.
+    size: usize,
+}
+
+/// About 100 MB of meshes.
+const BOOLEANS_MAX: usize = 2_000_000;
+
+static BOOLEANS: std::sync::LazyLock<std::sync::Mutex<Booleans>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// `a op b` for two closed triangle meshes, worked out once.
 pub fn boolean_mesh(a: &TriMesh, b: &TriMesh, op: BoolOp) -> TriMesh {
+    let key = (mesh_key(a), mesh_key(b), op as u8);
+    let hit = BOOLEANS.lock().ok().and_then(|c| c.done.get(&key).cloned());
+    if let Some(m) = hit {
+        return (*m).clone();
+    }
+    let m = boolean_mesh_anew(a, b, op);
+    if let Ok(mut c) = BOOLEANS.lock() {
+        let size = m.positions.len() + 16;
+        if c.size + size > BOOLEANS_MAX {
+            *c = Booleans::default();
+        }
+        if c.done.insert(key, std::sync::Arc::new(m.clone())).is_none() {
+            c.size += size;
+        }
+    }
+    m
+}
+
+/// [`boolean_mesh`] without keeping it, for steps whose outcome is kept
+/// whole elsewhere.
+pub(crate) fn boolean_mesh_anew(a: &TriMesh, b: &TriMesh, op: BoolOp) -> TriMesh {
     let polys = |m: &TriMesh| -> Vec<csg::Polygon> {
         m.indices
             .chunks_exact(3)

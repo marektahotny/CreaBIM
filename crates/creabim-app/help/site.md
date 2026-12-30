@@ -76,7 +76,7 @@ An area counts in the plot's figures only where it lies on a parcel the building
 
 Two tools on the *Cadastre* tab outline buildings that stand there already, like a slab:
 
-- **Existing building on the plot**: a heavy outline. It counts in the plot's built-up area and its index.
+- **Existing building on the plot**: a heavy outline. What of it stands on the plot's parcels counts in the built-up area and its index; what stands on another parcel is only drawn.
 - **Existing building next door**: a thin outline with a light hatch. It counts nowhere.
 
 Both are in the site plan's legend. *Properties* change the pen, line type, colour and hatch, and which of the two it is. A house already modelled as a [mass](masses) is switched the same way under **In the site plan**.

@@ -67,6 +67,7 @@ pub mod fragmentplace;
 pub mod framing;
 pub mod freeform;
 pub mod gbxml;
+pub mod groundprint;
 pub mod heatplan;
 pub mod heatscheme;
 pub mod infill;

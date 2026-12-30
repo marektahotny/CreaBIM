@@ -4,7 +4,7 @@
 //! so a section shows the ground stopping at the area's layers and no
 //! terrain line running through it. The ground under the area stays.
 
-use crate::scene::{boolean_mesh, closed_volume, mesh_key, slab_mesh_with_holes, SceneItem};
+use crate::scene::{boolean_mesh, closed_volume, slab_mesh_with_holes, SceneItem};
 use crate::TriMesh;
 use creabim_core::site::{Site, SiteForm};
 use creabim_core::{members, BoolOp, ElementId, ElementKind, Model};
@@ -56,11 +56,6 @@ fn areas(model: &Model) -> Vec<(Vec<glam::DVec2>, Vec<Vec<glam::DVec2>>, f64)> {
         .collect()
 }
 
-thread_local! {
-    static CACHE: std::cell::RefCell<std::collections::HashMap<u64, TriMesh>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
-}
-
 /// Cut every area's place out of the ground's items in `items`.
 pub fn apply(model: &Model, items: &mut [SceneItem]) {
     let areas = areas(model);
@@ -87,17 +82,6 @@ pub fn apply(model: &Model, items: &mut [SceneItem]) {
         if cutters.is_empty() {
             continue;
         }
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        mesh_key(&it.mesh).hash(&mut h);
-        for c in &cutters {
-            mesh_key(c).hash(&mut h);
-        }
-        let key = h.finish();
-        if let Some(m) = CACHE.with(|c| c.borrow().get(&key).cloned()) {
-            it.mesh = m;
-            continue;
-        }
         let mut m = it.mesh.clone();
         for c in &cutters {
             let v0 = closed_volume(&m);
@@ -109,13 +93,6 @@ pub fn apply(model: &Model, items: &mut [SceneItem]) {
                 m = cut;
             }
         }
-        CACHE.with(|c| {
-            let mut c = c.borrow_mut();
-            if c.len() > 64 {
-                c.clear();
-            }
-            c.insert(key, m.clone());
-        });
         it.mesh = m;
     }
 }

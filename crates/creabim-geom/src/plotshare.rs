@@ -138,6 +138,18 @@ impl Plot {
         !self.ours.is_empty()
     }
 
+    /// The parcels that say what lies on the plot, and whether that is
+    /// what lies in them (else what lies out of them); none without a map.
+    pub(crate) fn limits(&self) -> (Vec<&[DVec2]>, bool) {
+        if self.whole {
+            (self.ours.iter().map(|p| p.1.as_slice()).collect(), true)
+        } else if self.known() {
+            (self.others.iter().map(|p| p.1.as_slice()).collect(), false)
+        } else {
+            (vec![], false)
+        }
+    }
+
     /// The parcels of the map `boundary` lies on: number, whether of the
     /// plot, m².
     pub fn parcels_of(&self, boundary: &[DVec2], holes: &[Ring]) -> Vec<(String, bool, f64)> {
@@ -204,13 +216,8 @@ impl Plot {
         if near.is_empty() || how == OnPlot::No {
             return 0.0;
         }
-        let (parcels, inside): (Vec<&[DVec2]>, bool) = match how {
-            OnPlot::Auto if self.whole => {
-                (self.ours.iter().map(|p| p.1.as_slice()).collect(), true)
-            }
-            OnPlot::Auto if self.known() => {
-                (self.others.iter().map(|p| p.1.as_slice()).collect(), false)
-            }
+        let (parcels, inside) = match how {
+            OnPlot::Auto => self.limits(),
             _ => (vec![], false),
         };
         let mut polys: Vec<&[DVec2]> = vec![boundary];

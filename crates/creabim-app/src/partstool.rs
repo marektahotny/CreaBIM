@@ -2180,9 +2180,17 @@ pub fn standing_note(
 ) {
     let t = crate::i18n::tr;
     let of = |p: &[DVec2]| creabim_core::polygon::signed_area2(p).abs() / 2.0;
+    let plot = Plot::of(model);
     let area: f64 = parts
         .iter()
-        .map(|(b, h)| of(b) - h.iter().map(|h| of(h)).sum::<f64>())
+        .map(|(b, h)| {
+            if x.neighbour {
+                of(b) - h.iter().map(|h| of(h)).sum::<f64>()
+            } else {
+                // only what stands on the plot's own parcels
+                plot.share(b, h, creabim_core::site::OnPlot::Auto).counted
+            }
+        })
         .sum();
     weak(
         ui,
@@ -2196,7 +2204,7 @@ pub fn standing_note(
             m2(area)
         ),
     );
-    if let Some(on) = parcels_text(&Plot::of(model), parts) {
+    if let Some(on) = parcels_text(&plot, parts) {
         weak(ui, format!("{} {on}", t("Lies on plot no.")));
     }
 }
