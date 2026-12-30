@@ -587,10 +587,10 @@ pub fn maximize_main_window() -> (bool, bool) {
     }
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 struct Owner(std::num::NonZeroIsize);
 
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 impl raw_window_handle::HasWindowHandle for Owner {
     fn window_handle(
         &self,
@@ -603,7 +603,7 @@ impl raw_window_handle::HasWindowHandle for Owner {
     }
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 impl raw_window_handle::HasDisplayHandle for Owner {
     fn display_handle(
         &self,
@@ -717,7 +717,7 @@ pub fn pick_save_path(current: &str, title: &str, ext: &str) -> Option<String> {
     pick_save_path_in(&abs, &crate::i18n::tr(title), ext)
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 fn pick_save_path_in(p: &Path, title: &str, ext: &str) -> Option<String> {
     win_save::pick(p, title, ext)
 }
@@ -728,7 +728,7 @@ pub fn ask_overwrite(path: &str) -> bool {
     cfg!(windows) && Path::new(path).exists()
 }
 
-#[cfg(not(windows))]
+#[cfg(any(test, not(windows)))]
 fn pick_save_path_in(p: &Path, title: &str, ext: &str) -> Option<String> {
     let mut d = file_dialog()
         .set_title(title)
@@ -748,7 +748,7 @@ fn pick_save_path_in(p: &Path, title: &str, ext: &str) -> Option<String> {
 /// held everything, and so did a topmost message box. CreaBIM asks in its
 /// own window. (GetSaveFileNameW kept the question on, whatever its flags
 /// said.)
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 mod win_save {
     use std::ffi::c_void;
     use std::path::Path;
