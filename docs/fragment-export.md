@@ -241,16 +241,47 @@ energie z Fragmentu a rozdelí ju podľa zdroja tepla:
   príkon × hodiny prevádzky / A_b (príkon sa predvyplní z jednotiek v modeli),
 - **fotovoltika** vyrobená na mieste a spotrebovaná v budove (kWh/a,
   mesačná bilancia) sa odpočíta od elektriny riadkov vykurovanie, teplá
-  voda, vetranie (vyhl. 364/2012, príloha 1, pozn. x)); prebytok do siete
-  dáva len podtriedu A0+. Vo Fragmente sa FV nezadáva aj ako „sekundárny
+  voda, vetranie (príloha 3, pozn. z)); prebytok do siete primárnu
+  energiu neznižuje. Vo Fragmente sa FV nezadáva aj ako „sekundárny
   zdroj“ (Q_sek), inak by bola započítaná dvakrát,
-- pod tabuľkou je výsledná primárna energia qp = 2,2 × elektrina a pri
-  rodinnom dome porovnanie s A0 ≤ 54 kWh/(m²·a).
+- **piecka na tuhé palivo** popri zdroji tepla: teplo z piecky = potreba ×
+  podiel, energia v dreve (stĺpec „Drevo“) = teplo / účinnosť, tepelné
+  čerpadlo dostane zvyšok. Mimo zabudovaného vykurovania sa počíta len na
+  plochu, ktorú vykuruje, najviac 20 % ročnej potreby (príloha 3, pozn. g);
+  poznámka menuje teplovzdušný krb, piecka sa berie rovnako). Predvolí sa
+  z komína na tuhé palivo, ktorý má v modeli zadaný menovitý príkon,
+- pod tabuľkou je celková primárna energia = 2,756 × elektrina + 1,001 ×
+  drevo a neobnoviteľná = 2,104 × elektrina, obe s triedou.
 
-Faktory sú z tabuľky Fragmentu „Transformačné koeficienty“ (TČ vzduch–voda
-radiátory 2,6 / nízkoteplotné 2,9, vzduch–vzduch 2,9, zem–voda 2,9 / 3,4,
+### Vyhláška 385/2026 Z. z. (mení 364/2012, účinná od 1. 1. 2027)
+
+Prečítané 30. 12. 2026 z príloh (slov-lex, 20270101_5925396-2.pdf):
+
+- faktory (príloha 2, celkový / neobnoviteľný): elektrina 2,756 / 2,104,
+  kusové drevo, štiepka, pelety 1,001 / 0; účinnosť kotla kusové drevo
+  0,70, pelety 0,86; výhrevnosť 3,19 a 4,72 kWh/kg,
+- horné hranice tried (príloha 3, tab. F): rodinné domy A0+ 39, A0 49,
+  A 54, A1 108, B 216, C 324, D 432, E 540; ostatné druhy v `rating()`,
+- energia prostredia tepelného čerpadla sa neráta: primárna energia ide
+  z upravenej dodanej energie, bez OZE na mieste (príloha 4, kroky 11
+  a 13, tab. 8 riadok 12); tepelné čerpadlo je obnoviteľný zdroj na výrobu
+  tepla (vysvetlivky k prílohe 9, bod 12),
+- **rozpor vo vyhláške**: ukazovateľ je podľa § 2 ods. 1 celková primárna
+  energia, ale príloha 4 (krok 14) a príloha 5 (pozn. 14) porovnávajú so
+  škálou neobnoviteľnú. Program ukáže obe, farba ide podľa celkovej,
+- A0+ žiada aj o 20 % viac OZE na mieste, ako budova potrebuje (príloha 5,
+  pozn. 15), preto ho program z čísla sám neurčí.
+
+Fragment môže ešte počítať s elektrinou 2,2 a starými hranicami.
+
+Faktory sú z prílohy 2 vyhlášky (TČ vzduch–voda
+radiátory 2,6 / nízkoteplotné 2,9, vzduch–vzduch 4,0, zem–voda 2,9 / 3,4,
 voda–voda 3,4 / 3,9, elektrické vykurovanie a ohrev vody 0,99); dajú sa
-prepísať SCOP výrobcu. Zdroj sa predvolí z modelu: vonkajšia jednotka TČ
+prepísať SCOP výrobcu. Ak je v modeli alebo v okne Zdroj tepla navrhnuté
+tepelné čerpadlo, doplnia sa jeho vlastné sezónne faktory z katalógu
+(príloha 2, pozn. j)): vykurovanie SCOP podľa EN 14825, priemerná klíma,
+pri prívode do 35 °C hodnota W35, nad 35 °C W55; teplá voda COP podľa
+EN 16147 pri vnútornej jednotke so zásobníkom, inak priemer vyhlášky. Zdroj sa predvolí z modelu: vonkajšia jednotka TČ
 vzduch–voda, pri podlahovom vykurovaní v niektorej miestnosti nízkoteplotné;
 teplú vodu ohrieva TČ, ak je v modeli jej jednotka so zásobníkom alebo
 zásobník TV, inak elektricky.

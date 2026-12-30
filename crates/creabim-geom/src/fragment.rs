@@ -1977,9 +1977,132 @@ fn outside(obec: Option<&fragmentplace::Obec>) -> Ordered {
     v
 }
 
-/// Fragment's primary energy factor of electricity (its table
-/// "Transformačné koeficienty").
-pub const PRIMARY_ELECTRICITY: f64 = 2.2;
+/// Primary energy factors of vyhl. 364/2012 Z. z. as amended by 385/2026
+/// Z. z. (in force from 1. 1. 2027), príloha 2: the total one
+/// and its non-renewable part. The indicator is the total primary energy (§ 2
+/// ods. 1), yet príloha 4 (step 14) and príloha 5 (note 14) compare the
+/// non-renewable one with the classes: both are shown, the total one leads.
+/// Ambient energy a heat pump takes counts in neither: it is renewable
+/// energy made on site, which the adjusted delivered energy leaves out
+/// (príloha 4, steps 11 and 13, table 8 row 12).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PrimaryFactor {
+    pub total: f64,
+    pub non_renewable: f64,
+}
+
+/// Electricity from the grid.
+pub const PRIMARY_ELECTRICITY: PrimaryFactor = PrimaryFactor {
+    total: 2.756,
+    non_renewable: 2.104,
+};
+
+/// Wood: logs, chips, pellets.
+pub const PRIMARY_WOOD: PrimaryFactor = PrimaryFactor {
+    total: 1.001,
+    non_renewable: 0.0,
+};
+
+/// The most of the yearly heating need a warm-air fireplace outside the
+/// built-in heating may cover (príloha 3, pozn. g)).
+pub const STOVE_MAX_SHARE: f64 = 0.2;
+
+/// What a stove burns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoveFuel {
+    Logs,
+    Pellets,
+}
+
+impl StoveFuel {
+    pub const ALL: [StoveFuel; 2] = [StoveFuel::Logs, StoveFuel::Pellets];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            StoveFuel::Logs => "kusové drevo",
+            StoveFuel::Pellets => "drevené pelety",
+        }
+    }
+
+    /// Príloha 2's calorific value, kWh/kg.
+    pub fn calorific(self) -> f64 {
+        match self {
+            StoveFuel::Logs => 3.19,
+            StoveFuel::Pellets => 4.72,
+        }
+    }
+
+    /// Príloha 2's efficiency of transformation and distribution, used
+    /// where the maker's data sheet of the stove gives none.
+    pub fn efficiency(self) -> f64 {
+        match self {
+            StoveFuel::Logs => 0.70,
+            StoveFuel::Pellets => 0.86,
+        }
+    }
+}
+
+/// A stove beside the main heat source.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stove {
+    pub fuel: StoveFuel,
+    /// Heat input in the fuel, kW.
+    pub input_kw: f64,
+    /// Efficiency 0–1.
+    pub efficiency: f64,
+    /// Share of the yearly heating need it is meant to cover, 0–1.
+    pub share: f64,
+    /// Heated floor area of the rooms it heats, m².
+    pub area: f64,
+    /// Part of the built-in heating (a water jacket into the radiators):
+    /// pozn. g) does not limit it.
+    pub built_in: bool,
+}
+
+impl Stove {
+    /// A wood stove of 6 kW outside the built-in heating, at the most it
+    /// may count.
+    pub fn new(building_area: f64) -> Self {
+        Self {
+            fuel: StoveFuel::Logs,
+            input_kw: 6.0,
+            efficiency: StoveFuel::Logs.efficiency(),
+            share: STOVE_MAX_SHARE,
+            area: building_area,
+            built_in: false,
+        }
+    }
+
+    /// The share that counts: outside the built-in heating at most 20 %,
+    /// and no more than the part of the building it heats.
+    pub fn counted_share(&self, building_area: f64) -> f64 {
+        let share = self.share.clamp(0.0, 1.0);
+        if self.built_in {
+            return share;
+        }
+        let part = if building_area > 0.0 {
+            (self.area / building_area).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        share.min(STOVE_MAX_SHARE).min(part)
+    }
+
+    /// Of a heating need, kWh/(m²·a): what the stove covers and the energy
+    /// in the wood that takes.
+    pub fn split(&self, need: f64, building_area: f64) -> (f64, f64) {
+        if need <= 0.0 || self.efficiency <= 0.0 {
+            return (0.0, 0.0);
+        }
+        let heat = need * self.counted_share(building_area);
+        (round3(heat), round3(heat / self.efficiency))
+    }
+
+    /// Hours a year at full input to burn `fuel` kWh/(m²·a).
+    pub fn hours(&self, fuel: f64, building_area: f64) -> Option<f64> {
+        (self.input_kw > 0.0).then_some(fuel * building_area / self.input_kw)
+    }
+}
 
 /// Fragment's normative air change rate n, 1/h ("normatívna z
 /// hygienického kritéria"; vyhl. 364/2012 Z. z. v znení 35/2020,
@@ -2086,7 +2209,7 @@ pub fn ventilation(volume: f64, kind: i64, rec: &recuperation::Recovery) -> (Ord
 }
 
 /// Whether a building kind rates forced ventilation and cooling (vyhl.
-/// 364/2012 Z. z. v znení 35/2020 Z. z., príloha 3, table C).
+/// 364/2012 Z. z. v znení 385/2026 Z. z., príloha 3, table C).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VentRating {
     /// "nehodnotí sa": the fans' and cooling's electricity count nowhere.
@@ -2098,59 +2221,102 @@ pub enum VentRating {
     Rated,
 }
 
-/// What vyhl. 364/2012 Z. z. (v znení 35/2020 Z. z.), príloha 3 rates for
+/// Energy classes of table F, best first; over E it is F. The first limit
+/// is A0+'s, which also asks for 20 % more renewable energy made on site
+/// than the building needs (príloha 5, note 15), so the number alone gives A0.
+pub const CLASSES: [&str; 9] = ["A0", "A0", "A", "A1", "B", "C", "D", "E", "F"];
+
+/// What vyhl. 364/2012 Z. z. (v znení 385/2026 Z. z.), príloha 3 rates for
 /// one of Fragment's building kinds ([`building_kind`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rating {
     /// Name as the decree's tables write it.
     pub name: &'static str,
-    /// Table F, globálny ukazovateľ – primárna energia: upper limits of
-    /// classes A0 and A1, kWh/(m²·a).
-    pub a0: f64,
-    pub a1: f64,
+    /// Table F, primárna energia: the upper limits of [`CLASSES`] but the
+    /// last, kWh/(m²·a).
+    pub limits: [f64; 8],
     /// Table C, nútené vetranie a chladenie.
     pub ventilation: VentRating,
     /// Table D, osvetlenie: rodinné and bytové domy "nehodnotí sa".
     pub lighting: bool,
 }
 
+impl Rating {
+    /// The class of a total primary energy, kWh/(m²·a).
+    pub fn class(&self, qp: f64) -> &'static str {
+        let at = self.limits.iter().position(|l| qp <= *l);
+        CLASSES[at.unwrap_or(self.limits.len())]
+    }
+
+    /// Upper limit of A0, the zero-emission building.
+    pub fn a0(&self) -> f64 {
+        self.limits[1]
+    }
+
+    /// Upper limit of A, the nearly zero-energy building.
+    pub fn a(&self) -> f64 {
+        self.limits[2]
+    }
+}
+
 /// [`Rating`] of a building kind 0–7 (other numbers: a family house).
 pub fn rating(kind: i64) -> Rating {
     use VentRating::*;
-    let r = |name, a0, a1, ventilation, lighting| Rating {
+    let r = |name, limits, ventilation, lighting| Rating {
         name,
-        a0,
-        a1,
+        limits,
         ventilation,
         lighting,
     };
     match kind {
-        1 => r("bytové domy", 32.0, 63.0, NotRated, false),
-        2 => r("administratívne budovy", 61.0, 122.0, Rated, true),
+        1 => r(
+            "bytové domy",
+            [23.0, 29.0, 32.0, 63.0, 126.0, 189.0, 252.0, 315.0],
+            NotRated,
+            false,
+        ),
+        2 => r(
+            "administratívne budovy",
+            [44.0, 55.0, 61.0, 122.0, 244.0, 366.0, 488.0, 610.0],
+            Rated,
+            true,
+        ),
         3 => r(
             "budovy škôl a školských zariadení",
-            34.0,
-            68.0,
+            [25.0, 31.0, 34.0, 68.0, 136.0, 204.0, 272.0, 340.0],
             NoScale,
             true,
         ),
-        4 => r("budovy nemocníc", 98.0, 196.0, Rated, true),
-        5 => r("budovy hotelov a reštaurácií", 82.0, 164.0, Rated, true),
+        4 => r(
+            "budovy nemocníc",
+            [70.0, 88.0, 98.0, 196.0, 392.0, 588.0, 784.0, 980.0],
+            Rated,
+            true,
+        ),
+        5 => r(
+            "budovy hotelov a reštaurácií",
+            [59.0, 74.0, 82.0, 164.0, 328.0, 492.0, 656.0, 820.0],
+            Rated,
+            true,
+        ),
         6 => r(
             "športové haly a iné budovy určené na šport",
-            46.0,
-            92.0,
+            [33.0, 41.0, 46.0, 92.0, 184.0, 276.0, 368.0, 460.0],
             NoScale,
             true,
         ),
         7 => r(
             "budovy pre veľkoobchodné a maloobchodné služby",
-            107.0,
-            214.0,
+            [77.0, 96.0, 107.0, 214.0, 428.0, 642.0, 856.0, 1070.0],
             Rated,
             true,
         ),
-        _ => r("rodinné domy", 54.0, 108.0, NotRated, false),
+        _ => r(
+            "rodinné domy",
+            [39.0, 49.0, 54.0, 108.0, 216.0, 324.0, 432.0, 540.0],
+            NotRated,
+            false,
+        ),
     }
 }
 
@@ -2169,11 +2335,12 @@ pub fn rating_note(kind: i64) -> String {
         rated.push("osvetlenie");
     }
     let mut out = format!(
-        "Druh budovy: {} – hodnotí sa {}; A0 ≤ {} kWh/(m²a), A1 ≤ {} (vyhl. 364/2012 Z. z., príloha 3).",
+        "Druh budovy: {} – hodnotí sa {}; A0 ≤ {} kWh/(m²a), A ≤ {}, A1 ≤ {} (celková primárna energia, vyhl. 364/2012 Z. z. v znení 385/2026 Z. z., príloha 3).",
         r.name,
         rated.join(", "),
-        fmt(r.a0),
-        fmt(r.a1)
+        fmt(r.a0()),
+        fmt(r.a()),
+        fmt(r.limits[3])
     );
     let mut not = vec![];
     if r.ventilation == VentRating::NotRated {
@@ -2223,7 +2390,7 @@ pub fn export(model: &Model) -> (String, Vec<String>) {
 
 /// How heat or hot water is made, by the rows of Fragment's own table
 /// "Transformačné koeficienty" (its factor of transformation and
-/// distribution, for electricity fp 2,2 and CO₂ 0,167 kg/kWh).
+/// distribution, for electricity).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Generator {
     HpAirWaterRadiators,
@@ -2267,13 +2434,14 @@ impl Generator {
         }
     }
 
-    /// Fragment's factor of transformation and distribution.
+    /// Efficiency of transformation and distribution, vyhl. 385/2026 Z. z.,
+    /// príloha 2 (Fragment's own table had 2,9 for air to air).
     pub fn factor(self) -> f64 {
         match self {
             Generator::HpAirWaterRadiators => 2.6,
-            Generator::HpAirWaterLowTemp | Generator::HpAirAir | Generator::HpGroundRadiators => {
-                2.9
-            }
+            Generator::HpAirWaterLowTemp | Generator::HpGroundRadiators => 2.9,
+            // SCOP, pozn. k)
+            Generator::HpAirAir => 4.0,
             Generator::HpGroundLowTemp | Generator::HpWaterRadiators => 3.4,
             Generator::HpWaterLowTemp => 3.9,
             Generator::Electric => 0.99,
@@ -2334,6 +2502,23 @@ pub fn generators(model: &Model) -> (Option<Generator>, Option<Generator>) {
         .any(|n| n.contains("so zásobníkom TV") || n.starts_with("Zásobník TV"))
         .then_some(Generator::HpAirWaterRadiators);
     (Some(heating), water)
+}
+
+/// The stove the model tells of: a chimney for solid fuel with the rated
+/// heat input of what is connected to it given. Its efficiency is
+/// príloha 2's until the maker's is typed; it heats `building_area` until
+/// the rooms' area is typed.
+pub fn stove(model: &Model, building_area: f64) -> Option<Stove> {
+    model.iter().find_map(|e| {
+        let ElementKind::Part(p) = &e.kind else {
+            return None;
+        };
+        let c = p.chimney.as_ref()?;
+        (c.fuel == creabim_core::chimney::Fuel::Solid && c.input_kw > 0).then(|| Stove {
+            input_kw: f64::from(c.input_kw),
+            ..Stove::new(building_area)
+        })
+    })
 }
 
 #[cfg(test)]
@@ -2708,19 +2893,43 @@ mod tests {
         assert!(env.surfaces[0].place.is_some());
     }
 
-    /// vyhl. 364/2012 Z. z. v znení 35/2020 Z. z., príloha 3: tables C, D
-    /// and F (read 2026-12-08 from slov-lex 20200310_5228660-2.pdf).
+    /// George 2026-12-30: a 6 kW wood stove beside the heat pump.
+    #[test]
+    fn a_stove_covers_a_limited_share_of_the_heating() {
+        let mut s = Stove {
+            fuel: StoveFuel::Logs,
+            input_kw: 6.0,
+            efficiency: 0.8,
+            share: 0.3,
+            area: 60.0,
+            built_in: false,
+        };
+        // 20 % of 70 = 14, 14 / 0,8 = 17,5 kWh/(m²·a) in the wood
+        assert_eq!(s.split(70.0, 150.0), (14.0, 17.5));
+        assert_eq!(s.hours(17.5, 150.0), Some(437.5));
+        // it heats only a tenth of the house
+        s.area = 15.0;
+        assert_eq!(s.split(70.0, 150.0).0, 7.0);
+        // a water jacket in the heating: no limit
+        s.built_in = true;
+        assert_eq!(s.split(70.0, 150.0).0, 21.0);
+        s.efficiency = 0.0;
+        assert_eq!(s.split(70.0, 150.0), (0.0, 0.0));
+    }
+
+    /// vyhl. 364/2012 Z. z. v znení 385/2026 Z. z., príloha 3: tables C, D
+    /// and F (slov-lex ZZ 2026/385, 20270101_5925396-2.pdf).
     #[test]
     fn building_kinds_rate_what_the_decree_rates() {
         let rd = rating(building_kind("Rodinný dom"));
         assert_eq!(
-            (rd.a0, rd.a1, rd.ventilation, rd.lighting),
-            (54.0, 108.0, VentRating::NotRated, false)
+            (rd.a0(), rd.a(), rd.ventilation, rd.lighting),
+            (49.0, 54.0, VentRating::NotRated, false)
         );
         let bd = rating(building_kind("Bytový dom"));
         assert_eq!(
-            (bd.a0, bd.ventilation, bd.lighting),
-            (32.0, VentRating::NotRated, false)
+            (bd.a0(), bd.ventilation, bd.lighting),
+            (29.0, VentRating::NotRated, false)
         );
         assert_eq!(
             rating(building_kind("administratívna budova")).ventilation,
@@ -2730,13 +2939,23 @@ mod tests {
             rating(building_kind("základná škola")).ventilation,
             VentRating::NoScale
         );
-        assert_eq!(rating(7).a0, 107.0);
+        assert_eq!(rating(7).a0(), 96.0);
+        assert_eq!(rd.class(39.0), "A0");
+        assert_eq!(rd.class(49.001), "A");
+        assert_eq!(rd.class(77.0), "A1");
+        assert_eq!(rd.class(541.0), "F");
+        // A0 is 10 % under A (§ 4 ods. 6), each limit over the last
+        for k in 0..8 {
+            let r = rating(k);
+            assert!((r.a0() - 0.9 * r.a()).abs() <= 0.5, "{r:?}");
+            assert!(r.limits.windows(2).all(|w| w[0] < w[1]), "{r:?}");
+        }
         let note = rating_note(0);
         assert!(
             note.contains("chladenie a vetranie a osvetlenie sa nehodnotia"),
             "{note}"
         );
-        assert!(note.contains("A0 ≤ 54"), "{note}");
+        assert!(note.contains("A0 ≤ 49"), "{note}");
         assert!(!rating_note(2).contains("nehodnotia"));
     }
 

@@ -1499,6 +1499,21 @@ pub fn with_tank(size: u32, litres: u32) -> &'static WithTank {
         })
 }
 
+/// COP of water heating, average climate, EN 16147 at the unit's tapping
+/// profile, of a unit with a tank of `litres` beside the outdoor unit of
+/// `size` kW ("M thermal Arctic Split Engineering Data Book", integrated
+/// tank, 1 Specifications, row "DHW … Average climate, COP").
+pub fn dhw_cop(size: u32, litres: u32) -> f64 {
+    let size = arctic(size).size;
+    match (with_tank(size, litres).litres, size) {
+        (_, 12..) => 3.00,
+        (190, ..=6) => 3.10,
+        (190, _) => 3.02,
+        (_, ..=6) => 3.34,
+        _ => 3.36,
+    }
+}
+
 /// The hydrobox's pump: available external static pressure, kPa, at the
 /// water flow, m³/h. Read off the curves "HB-A60(100)/CGN8-B2 hydronic
 /// performance" and "HB-A160/CGN8-B2 hydronic performance", Midea M
