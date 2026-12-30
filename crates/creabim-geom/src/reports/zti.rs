@@ -189,7 +189,9 @@ pub fn rain(cx: &Ctx, numbered: bool) -> Vec<Block> {
         .into_iter()
         .filter(|(_, _, t)| {
             let k = tzb::catalogue_key(*t);
-            k.starts_with("site-soakaway") || k.starts_with("site-retention")
+            // (a drilled well is not of the blocks sized)
+            (k.starts_with("site-soakaway") && !creabim_core::catalogue::soakwell::is_well(k))
+                || k.starts_with("site-retention")
         })
         .map(|(e, ..)| e)
         .collect();

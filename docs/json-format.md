@@ -1006,6 +1006,7 @@ What a schedule lists.
 - `"pipe_bedding"`
 - `"connection_profile"`
 - `"chamber_detail"`
+- `"well_detail"`
 
 ### Callout
 

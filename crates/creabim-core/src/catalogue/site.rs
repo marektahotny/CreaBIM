@@ -22,7 +22,7 @@ fn plastic(name: &str, rgb: [u8; 3]) -> Look {
 }
 
 /// A connection stub at `at` (its top), `r` round.
-fn connection(b: &mut Build, code: &str, dn: u32, at: DVec3) {
+pub(super) fn connection(b: &mut Build, code: &str, dn: u32, at: DVec3) {
     b.add(
         &format!("Connection {code} DN{dn}"),
         metal("Brass", [196, 160, 92], 0.3),
@@ -32,7 +32,7 @@ fn connection(b: &mut Build, code: &str, dn: u32, at: DVec3) {
 }
 
 /// A round wall from `r0` to `r1` about `c`, `z0` to `z1`, in `n` staves.
-fn ring(
+pub(super) fn ring(
     b: &mut Build,
     name: &str,
     l: &Look,
@@ -985,6 +985,9 @@ pub fn legend(catalogue: &str) -> Option<Cow<'static, str>> {
     if let Some((t, _)) = super::cesspit::of_key(catalogue) {
         return Some(super::cesspit::legend(&t, false).into());
     }
+    if let Some(w) = super::soakwell::of_key(catalogue) {
+        return Some(super::soakwell::legend(&w, false).into());
+    }
     Some(Cow::Borrowed(
         match catalogue.trim_start_matches("starter/") {
             "site-water-meter-shaft" | "site-water-meter-shaft-2" => {
@@ -1042,6 +1045,9 @@ pub fn numbered(a: &str) -> bool {
 pub fn legend_existing(catalogue: &str) -> Option<Cow<'static, str>> {
     if let Some((t, _)) = super::cesspit::of_key(catalogue) {
         return Some(super::cesspit::legend(&t, true).into());
+    }
+    if let Some(w) = super::soakwell::of_key(catalogue) {
+        return Some(super::soakwell::legend(&w, true).into());
     }
     Some(Cow::Borrowed(
         match catalogue.trim_start_matches("starter/") {

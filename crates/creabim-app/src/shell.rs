@@ -323,6 +323,7 @@ fn schedule_icon(c: ScheduleCategory) -> &'static str {
         ScheduleCategory::PipeBedding => "pipe",
         ScheduleCategory::ConnectionProfile => "pipe",
         ScheduleCategory::ChamberDetail => "cesspit",
+        ScheduleCategory::WellDetail => "soak-well",
         ScheduleCategory::Identification => "table-2",
         ScheduleCategory::Documents => "sheet-template",
         ScheduleCategory::MaterialLegend => "brick-wall",
@@ -773,6 +774,9 @@ impl CreaBimApp {
                 Item::new("site:soakaway", "Soakaway")
                     .icon("droplets")
                     .hint("A rainwater soakaway of DRENBLOK blocks in 1 to 5 layers with its filter shaft and overflow, sized after DWA-A 138 from the connected area, the ground's permeability and the rain series"),
+                Item::new("site:soakwell", "Drilled soakaway well")
+                    .icon("soak-well")
+                    .hint("A drilled rainwater soakaway well: a chamber D600 with a cast iron cover, the storm drain in, casing DN 200 with its perforated part and sump. Enter the depths of the hydrogeological survey and place it; its section goes on a ZTI sheet"),
                 Item::new("site:retention", "Retention tank")
                     .icon("retention-tank")
                     .hint("A rainwater retention tank of DRENBLOK blocks wrapped in foil (EKODREN RN), its filter shaft ahead and a throttled outlet to the recipient, sized after DWA-A 117 from the connected area, the allowed outflow and the rain series; with its parts list"),
@@ -2352,6 +2356,29 @@ impl CreaBimApp {
                         "Site plan drawing made: the site plan, its legend and tables on a sheet. Ctrl+Z to undo.",
                     );
                 }
+            }
+            // the plumbing's own site plan, made if missing, then its
+            // sheet opened (George 2026-12-30)
+            "zti" if arg == "site" => {
+                let Some((tx, sheet)) = creabim_geom::docset::zti_site_sheet(self.doc.model())
+                else {
+                    self.status =
+                        crate::i18n::tr("Add a level first: the site plan is made on it.");
+                    return;
+                };
+                let made = !tx.ops.is_empty();
+                if made {
+                    if let Err(e) = self.doc.commit(tx) {
+                        self.status = e.to_string();
+                        return;
+                    }
+                }
+                self.active_view = Some(sheet);
+                self.status = crate::i18n::tr(if made {
+                    "Site plan ZTI made from the architect's site plan, without its dimensions: dimension it in its own view, the architect's stays as it is. Ctrl+Z to undo."
+                } else {
+                    "The site plan ZTI is there already: its sheet is open."
+                });
             }
             // the site plan's legend, made and laid on the site plan's
             // sheet if missing, then that sheet opened (George 2026-11-29)

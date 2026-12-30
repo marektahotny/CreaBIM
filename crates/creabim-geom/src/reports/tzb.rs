@@ -514,7 +514,9 @@ pub fn rain_destination(model: &Model) -> Option<String> {
     let ground = "vyústené na terén (vyvedené nad rastlým terénom)";
     let placed = objects(model).into_iter().find_map(|(_, _, t)| {
         let k = catalogue_key(t);
-        if k.starts_with("site-retention") {
+        if creabim_core::catalogue::soakwell::is_well(k) {
+            Some("do vŕtanej vsakovacej studne")
+        } else if k.starts_with("site-retention") {
             Some("do retenčnej nádrže")
         } else if k.starts_with("site-soakaway") {
             Some("do vsakovacieho systému")

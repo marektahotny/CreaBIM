@@ -821,6 +821,7 @@ impl CreaBimApp {
                     || self.valve_box_action(head, arg)
                     || self.soakaway_action(head, arg)
                     || self.cesspit_action(head, arg)
+                    || self.well_action(head, arg)
                     || self.masonry_action(head, arg)
                     || self.heat_source_action(head, arg)
                     || self.heat_scheme_action(head, arg)

@@ -14,11 +14,11 @@ use creabim_core::{ElementId, ElementKind, Model};
 use glam::DVec2;
 
 const HEAD: f64 = 3.2;
-const TEXT: f64 = 2.2;
-const LINE: f64 = 3.6;
+pub(crate) const TEXT: f64 = 2.2;
+pub(crate) const LINE: f64 = 3.6;
 /// Where a row's text starts, after its line sample or its mark, mm.
 const INDENT: f64 = 26.0;
-const SAMPLE: f64 = 20.0;
+pub(crate) const SAMPLE: f64 = 20.0;
 const WIDTH: f64 = 150.0;
 /// The sample's and the words' columns as drawn by default, mm.
 pub const COLUMNS: (f64, f64) = (INDENT, WIDTH - INDENT);
@@ -517,6 +517,11 @@ pub fn notes(model: &Model, view: ElementId) -> Vec<String> {
     }
     // the site plan's legend: its own notes, not the trades'
     if matches!(model.get(view).map(|e| &e.kind),
+        Some(ElementKind::View(v)) if crate::ztisite::is_legend(v))
+    {
+        return crate::ztisite::notes();
+    }
+    if matches!(model.get(view).map(|e| &e.kind),
         Some(ElementKind::View(v)) if v.site_legend)
     {
         return site_notes(model);
@@ -686,7 +691,7 @@ pub fn net_text(model: &Model, view: ElementId, n: &creabim_core::utility::Utili
 /// A sample of a network's line from `a`, `len` long: its pattern (dash,
 /// gap, …; a dash of nothing a dot) in its colour and weight, crossed
 /// when cancelled.
-fn net_sample(
+pub(crate) fn net_sample(
     items: &mut Vec<PlanItem>,
     id: ElementId,
     n: &creabim_core::utility::UtilityLine,
@@ -720,6 +725,108 @@ pub fn site_marks(model: &Model) -> Vec<creabim_core::utility::SiteMark> {
         .collect()
 }
 
+/// How tall a site object's symbol is in the legend, mm.
+pub(crate) fn symbol_tall(row: &SiteRow) -> f64 {
+    symbol_height(&strokes_of(row))
+}
+
+fn strokes_of(row: &SiteRow) -> DeviceRow {
+    DeviceRow {
+        count: 1,
+        name: String::new(),
+        symbol: row.symbol.iter().flat_map(|s| s.segments()).collect(),
+    }
+}
+
+/// A site object's plan symbol in the samples' column, its middle at
+/// `mid_y`, in its network's colour and weight.
+pub(crate) fn site_symbol(items: &mut Vec<PlanItem>, view: ElementId, site: &SiteRow, mid_y: f64) {
+    let SiteRow {
+        symbol,
+        rgb: net_rgb,
+        weight,
+        ..
+    } = site;
+    let row = strokes_of(site);
+    if let Some((lo, hi, k)) = symbol_fit(&row) {
+        let mid = (lo + hi) / 2.0;
+        let centre = DVec2::new(SYMBOL_BOX.x / 2.0, mid_y);
+        let at = |p: DVec2| centre + (p - mid) * k;
+        for s in symbol {
+            match s {
+                creabim_core::objects::SymbolItem::Net {
+                    points,
+                    code,
+                    dashed,
+                } => {
+                    // in its network's colour and weight, as the plan
+                    // draws it (George 2026-11-29)
+                    let rgb = net_rgb
+                        .or_else(|| creabim_core::utility::NetKind::of_code(code).map(|n| n.rgb()))
+                        .unwrap_or([0.3, 0.3, 0.3]);
+                    let mut points: Vec<_> = points.iter().map(|p| at(*p)).collect();
+                    points.extend(points.first().copied());
+                    let pieces = if *dashed {
+                        crate::siteobjects::dash(&points, 2.0, 1.0)
+                    } else {
+                        vec![points]
+                    };
+                    let strokes = pieces
+                        .into_iter()
+                        .map(crate::netlines::Stroke::Line)
+                        .collect();
+                    items.extend(crate::netlines::paper_items(view, strokes, rgb, *weight));
+                }
+                creabim_core::objects::SymbolItem::Text { at: p, text: t } => {
+                    let rgb = net_rgb.or_else(|| {
+                        symbol.iter().find_map(|s| match s {
+                            creabim_core::objects::SymbolItem::Net { code, .. } => {
+                                creabim_core::utility::NetKind::of_code(code).map(|n| n.rgb())
+                            }
+                            _ => None,
+                        })
+                    });
+                    items.push(PlanItem::Text {
+                        id: view,
+                        at: at(*p),
+                        text: t.clone(),
+                        size: TEXT,
+                        align: Anchor::Start,
+                        mm: 1.0,
+                        rgb,
+                        bold: false,
+                    });
+                }
+                other => {
+                    let strokes = other
+                        .segments()
+                        .into_iter()
+                        .map(|(a, b)| crate::netlines::Stroke::Line(vec![at(a), at(b)]))
+                        .collect();
+                    let rgb = net_rgb.unwrap_or([0.0, 0.0, 0.0]);
+                    items.extend(crate::netlines::paper_items(view, strokes, rgb, *weight));
+                }
+            }
+        }
+    }
+}
+
+/// The row of a point symbol of the site plan; the next row's top.
+pub(crate) fn mark_row(
+    items: &mut Vec<PlanItem>,
+    view: ElementId,
+    m: creabim_core::utility::SiteMark,
+    y: f64,
+    ind: f64,
+    tw: f64,
+) -> f64 {
+    let x = SYMBOL_BOX.x / 2.0;
+    row(items, view, y, ind, tw, &m.legend(), 4.0, |items, a| {
+        let strokes = crate::netlines::mark(m, a + DVec2::X * x, DVec2::Y, 1.0);
+        items.extend(crate::netlines::paper_items(view, strokes, m.rgb(), 0.25));
+    })
+}
+
 /// The legend as a drawing in paper millimetres, its top left corner at
 /// the origin.
 pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
@@ -744,6 +851,9 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
     // the site plan's legend: its networks alone
     let site = matches!(model.get(view).map(|e| &e.kind),
         Some(ElementKind::View(v)) if v.site_legend);
+    // the plumbing's own site plan: the office's ZTI-01 (George
+    // 2026-12-30)
+    let zti = site && trade == Some(Trade::Plumbing);
     let of = |t: Trade| !site && trade.is_none_or(|x| x == t);
     let mut systems = systems(model);
     systems.retain(|(s, _)| trade.is_none_or(|t| t.shows(s.kind)));
@@ -832,13 +942,19 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
     };
     // the site plan's own lines: the building, its roof, the map's
     // layers, the paving and planting, the spot heights and coordinates
-    if site {
+    if zti {
+        y = crate::ztisite::rows(model, view, &mut items, y, ind, tw);
+    } else if site {
         y = site_rows(model, view, &mut items, y, ind, tw);
     }
     // the utility networks of the site: drawn in the site plan alone, so
     // in its legend alone, never in a storey's ZTI legend (George
     // 2026-12-01)
-    let nets = if site { networks(model) } else { vec![] };
+    let nets = if site && !zti {
+        networks(model)
+    } else {
+        vec![]
+    };
     if !nets.is_empty() {
         text(
             &mut items,
@@ -859,7 +975,11 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         y -= 3.0;
     }
     // the site plan's own symbols placed: each drawn and named
-    let marks = if site { site_marks(model) } else { vec![] };
+    let marks = if site && !zti {
+        site_marks(model)
+    } else {
+        vec![]
+    };
     if !marks.is_empty() {
         text(
             &mut items,
@@ -870,92 +990,22 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         );
         y -= HEAD + 3.0;
         for m in &marks {
-            let lines = wrap(&m.legend(), tw, TEXT);
-            let tall = (lines.len() as f64 * LINE).max(4.0);
-            let at = DVec2::new(SYMBOL_BOX.x / 2.0, y - tall / 2.0);
-            let strokes = crate::netlines::mark(*m, at, DVec2::Y, 1.0);
-            items.extend(crate::netlines::paper_items(view, strokes, m.rgb(), 0.25));
-            let mut ty = y - (tall - lines.len() as f64 * LINE) / 2.0;
-            for l in lines {
-                text(&mut items, DVec2::new(ind, ty - LINE / 2.0), &l, TEXT, None);
-                ty -= LINE;
-            }
-            y -= tall + 1.5;
+            y = mark_row(&mut items, view, *m, y, ind, tw);
         }
         y -= 3.0;
     }
     // the site plan's objects that have their own mark: a water meter
     // shaft, a pumping shaft
-    let marked = if site { site_objects(model) } else { vec![] };
-    for SiteRow {
-        symbol,
-        line,
-        rgb: net_rgb,
-        weight,
-    } in &marked
-    {
-        let lines = wrap(line, tw, TEXT);
+    let marked = if site && !zti {
+        site_objects(model)
+    } else {
+        vec![]
+    };
+    for row in &marked {
+        let lines = wrap(&row.line, tw, TEXT);
         let words = lines.len() as f64 * LINE;
-        let row = DeviceRow {
-            count: 1,
-            name: String::new(),
-            symbol: symbol.iter().flat_map(|s| s.segments()).collect(),
-        };
-        let tall = words.max(symbol_height(&row));
-        if let Some((lo, hi, k)) = symbol_fit(&row) {
-            let mid = (lo + hi) / 2.0;
-            let centre = DVec2::new(SYMBOL_BOX.x / 2.0, y - tall / 2.0);
-            let at = |p: DVec2| centre + (p - mid) * k;
-            for s in symbol {
-                match s {
-                    creabim_core::objects::SymbolItem::Net {
-                        points,
-                        code,
-                        dashed,
-                    } => {
-                        // in its network's colour and weight, as the plan
-                        // draws it (George 2026-11-29)
-                        let rgb = net_rgb
-                            .or_else(|| {
-                                creabim_core::utility::NetKind::of_code(code).map(|n| n.rgb())
-                            })
-                            .unwrap_or([0.3, 0.3, 0.3]);
-                        let mut points: Vec<_> = points.iter().map(|p| at(*p)).collect();
-                        points.extend(points.first().copied());
-                        let pieces = if *dashed {
-                            crate::siteobjects::dash(&points, 2.0, 1.0)
-                        } else {
-                            vec![points]
-                        };
-                        let strokes = pieces
-                            .into_iter()
-                            .map(crate::netlines::Stroke::Line)
-                            .collect();
-                        items.extend(crate::netlines::paper_items(view, strokes, rgb, *weight));
-                    }
-                    creabim_core::objects::SymbolItem::Text { at: p, text: t } => {
-                        let rgb = net_rgb.or_else(|| {
-                            symbol.iter().find_map(|s| match s {
-                                creabim_core::objects::SymbolItem::Net { code, .. } => {
-                                    creabim_core::utility::NetKind::of_code(code).map(|n| n.rgb())
-                                }
-                                _ => None,
-                            })
-                        });
-                        text(&mut items, at(*p), t, TEXT, rgb);
-                    }
-                    other => {
-                        let strokes = other
-                            .segments()
-                            .into_iter()
-                            .map(|(a, b)| crate::netlines::Stroke::Line(vec![at(a), at(b)]))
-                            .collect();
-                        let rgb = net_rgb.unwrap_or([0.0, 0.0, 0.0]);
-                        items.extend(crate::netlines::paper_items(view, strokes, rgb, *weight));
-                    }
-                }
-            }
-        }
+        let tall = words.max(symbol_tall(row));
+        site_symbol(&mut items, view, row, y - tall / 2.0);
         let mut ty = y - (tall - words) / 2.0;
         for l in lines {
             text(&mut items, DVec2::new(ind, ty - LINE / 2.0), &l, TEXT, None);
@@ -1444,7 +1494,7 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         for n in &notes {
             let n = format!("- {}", n.trim_start_matches("- "));
             // the site plan's notes keep their case (S-JTSK, Bpv)
-            let n = if site { n } else { n.to_uppercase() };
+            let n = if site && !zti { n } else { n.to_uppercase() };
             for l in wrap(&n, ind + tw, TEXT) {
                 text(&mut items, DVec2::new(0.0, y - LINE / 2.0), &l, TEXT, None);
                 y -= LINE;
@@ -1511,13 +1561,16 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
 /// The site plan the site legend `legend` explains: one on the same
 /// sheet, else one placed on a sheet, else the first.
 pub fn site_plan_of(model: &Model, legend: ElementId) -> Option<ElementId> {
+    // a trade's site plan has a legend of its own (George 2026-12-30)
+    let trade = trade_of(model, legend);
     let sites: Vec<ElementId> = model
         .iter()
         .filter_map(|e| match &e.kind {
             ElementKind::View(v)
                 if v.callout.is_none()
                     && matches!(v.kind, creabim_core::ViewKind::Plan { .. })
-                    && v.graphics.range.is_site() =>
+                    && v.graphics.range.is_site()
+                    && v.trade == trade =>
             {
                 Some(e.id)
             }
@@ -1548,7 +1601,7 @@ pub fn ensure_site_legend(model: &Model) -> Option<(creabim_core::Transaction, E
     let mut m = model.clone();
     let mut tx = Transaction::new("Site plan legend");
     let mut legend = model.iter().find_map(|e| match &e.kind {
-        ElementKind::View(v) if v.site_legend => Some(e.id),
+        ElementKind::View(v) if v.site_legend && v.trade.is_none() => Some(e.id),
         _ => None,
     });
     let site = site_plan_of(model, legend.unwrap_or_default())?;

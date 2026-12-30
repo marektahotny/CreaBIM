@@ -1204,6 +1204,7 @@ fn view(e: &Element, id: &str, v: &core::View, ids: &Ids) -> f::View {
                 core::ScheduleCategory::PipeBedding => f::ScheduleCategory::PipeBedding,
                 core::ScheduleCategory::ConnectionProfile => f::ScheduleCategory::ConnectionProfile,
                 core::ScheduleCategory::ChamberDetail => f::ScheduleCategory::ChamberDetail,
+                core::ScheduleCategory::WellDetail => f::ScheduleCategory::WellDetail,
             });
         }
     }

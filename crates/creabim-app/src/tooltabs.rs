@@ -274,7 +274,7 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
                 key: "tab:site.rain",
                 label: "Rainwater on the plot",
                 icon: "rain-soak",
-                hint: "A soakaway (DWA-A 138) or a retention tank (DWA-A 117) of DRENBLOK blocks, sized from the connected area and the rain series",
+                hint: "A soakaway (DWA-A 138) or a retention tank (DWA-A 117) of DRENBLOK blocks, sized from the connected area and the rain series, or a drilled soakaway well",
             },
             Sep,
             act(
@@ -345,6 +345,12 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
                 icon: "washbasin",
                 hint: "Basins, WCs, baths, showers, floor drains, taps and water heaters from the catalogue, and the legend of the fixtures placed",
             },
+            act(
+                "zti:site",
+                "Site plan ZTI",
+                "zti-site",
+                "The plumbing's site plan (gas with it) and its sheet: the architect's site plan without its dimensions, to dimension by hand, with a legend of the public networks, the connections, the pipes on the plot and the shafts, gas cabinet and soakaways on them. Made if missing, then opened",
+            ),
             act(
                 "bill:ZTI",
                 "Bill of materials ZTI",

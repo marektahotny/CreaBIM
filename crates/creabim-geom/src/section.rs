@@ -1855,6 +1855,9 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
             if *category == creabim_core::ScheduleCategory::ChamberDetail {
                 return Some(crate::tegradetail::drawing(view, model));
             }
+            if *category == creabim_core::ScheduleCategory::WellDetail {
+                return Some(crate::welldetail::drawing(view, model));
+            }
             if *category == creabim_core::ScheduleCategory::ConnectionProfile {
                 return Some(crate::profiledetail::drawing(view, model));
             }

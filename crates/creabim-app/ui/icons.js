@@ -424,6 +424,8 @@ window.ICONS = {
 "coord-mark": "<path d=\"M1.5 19h7M5 15.5v7\" /><path d=\"M5 19 11 12h11\" /><path d=\"M12 7.5h10\" />",
 "utility-line": "<path d=\"M1 12h4.5M10.5 12h3M18.5 12H23\" /><circle cx=\"8\" cy=\"12\" r=\"2.5\" /><circle cx=\"16\" cy=\"12\" r=\"2.5\" /><path d=\"M1 5h22\" stroke-dasharray=\"3 2\" />",
 "site-catalogue": "<rect x=\"2.5\" y=\"2.5\" width=\"19\" height=\"19\" rx=\"1.5\" /><circle cx=\"12\" cy=\"12\" r=\"6\" /><path d=\"M8 10h8M7 12h10M8 14h8\" />",
+"zti-site": "<path d=\"M2 16V2h20v14z\" stroke-dasharray=\"3 2\" /><path d=\"M8 5h8v7H8z\" /><path d=\"M1 20.5h22\" /><path d=\"M12 12v8.5\" /><circle cx=\"12\" cy=\"16\" r=\"1.6\" />",
+"soak-well": "<path d=\"M2 6h20\" /><path d=\"M7 3h10v8H7z\" /><path d=\"M10 11v11h4V11\" /><path d=\"M2 9h5\" /><path d=\"M10 15h2M10 18h2\" />",
 "rain-soak": "<path d=\"M6 8a3 3 0 0 1 .6-5.9A4.5 4.5 0 0 1 15 3.5a2.3 2.3 0 0 1 .2 4.5z\" /><path d=\"M8 10.5v2M12 10.5v2M16 10.5v2\" /><path d=\"M1 15h22\" /><rect x=\"6\" y=\"17\" width=\"12\" height=\"5\" /><path d=\"M10 17v5M14 17v5\" />",
 "ground-surface": "<path d=\"M5 22 9 2M15 2l4 20\" /><path d=\"M12 3v3M12 9.5v3M12 16v3.5\" /><path d=\"M1 20.5V4.5h2M23 20.5V4.5h-2\" stroke-dasharray=\"2 1.5\" />",
 "cesspit": "<path d=\"M1 6h7.5M16.5 6H23\" /><rect x=\"5\" y=\"9\" width=\"17\" height=\"12\" rx=\"1\" /><path d=\"M10.5 9V6h4v3\" /><path d=\"M9.5 5h6\" /><path d=\"M0.5 13h4.5M3 11l2 2-2 2\" /><path d=\"M8 16.5h11\" stroke-dasharray=\"2 1.5\" />",

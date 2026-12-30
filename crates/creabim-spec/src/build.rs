@@ -1900,6 +1900,7 @@ fn view(c: &mut Ctx, v: &f::View, at: &Path) {
                 f::ScheduleCategory::PipeBedding => core::ScheduleCategory::PipeBedding,
                 f::ScheduleCategory::ConnectionProfile => core::ScheduleCategory::ConnectionProfile,
                 f::ScheduleCategory::ChamberDetail => core::ScheduleCategory::ChamberDetail,
+                f::ScheduleCategory::WellDetail => core::ScheduleCategory::WellDetail,
             };
             let mut view = core::View::schedule(category);
             view.kind = core::ViewKind::Schedule {
