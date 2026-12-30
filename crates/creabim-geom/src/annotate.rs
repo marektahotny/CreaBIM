@@ -785,6 +785,63 @@ pub fn pump_text(v: &creabim_core::mep::Valve) -> String {
     s
 }
 
+/// The look tag `t` is drawn with, and what of its host sets it.
+pub(crate) struct TagLook {
+    pub look: TextLook,
+    /// A site object's abbreviation: its letters alone.
+    pub abbreviation: bool,
+    /// A radiator's label: its text alone.
+    pub radiator: bool,
+}
+
+/// The look of tag `t` in its drawing: its style's with its own settings
+/// over it, and what its kind of host changes.
+pub(crate) fn tag_look(model: &Model, t: &creabim_core::Tag) -> TagLook {
+    let own = t.is_custom();
+    let mut look = look_of(model, t.style, t.color);
+    look.leader_end = t.leader_end.or(look.leader_end);
+    look.back |= t.back;
+    if let Some(size) = t.size {
+        look.size = size;
+    }
+    // a site object's abbreviation (VŠ, RŠ): its letters alone, moved
+    // freely (George 2026-12-03), in its network's colour, as the samples
+    // write them
+    let abbreviation = model
+        .get(t.host)
+        .filter(|h| !t.material && !own && crate::siteobjects::abbreviation(model, h).is_some());
+    if let Some(h) = abbreviation {
+        look.shape = TagShape::TextOnly;
+        if t.color.is_none() {
+            if let Some(k) = crate::siteobjects::network(model, h) {
+                look.rgb = Some(k.rgb());
+            }
+        }
+    }
+    // a radiator's label is its text alone on an opaque background, moved
+    // freely with no line back to the radiator (George 2026-11-28)
+    let radiator = !t.material
+        && !own
+        && model
+            .get(t.host)
+            .is_some_and(|h| radiator_text(model, h).is_some());
+    if radiator {
+        look.shape = TagShape::TextOnly;
+        look.back = true;
+        // a radiator on the underfloor heating's manifold in its pipes'
+        // green (George 2026-11-30); one on radiator heating drawn by
+        // hand in the ink
+        if on_ufh_manifold(model, t.host) {
+            look.rgb = Some(crate::heatplan::RADIATOR);
+        }
+    }
+    TagLook {
+        look,
+        abbreviation: abbreviation.is_some(),
+        radiator,
+    }
+}
+
 /// What tag `t` reads: the parameters picked for it, its host's material,
 /// or its usual text; and whether it sits in a circle.
 pub fn tag_reads(model: &Model, t: &creabim_core::Tag) -> (String, bool) {
@@ -3283,44 +3340,11 @@ pub fn annotations_of(
                 } else {
                     tag_text(model, t.host)
                 };
-                let mut look = look_of(model, t.style, t.color);
-                look.leader_end = t.leader_end.or(look.leader_end);
-                look.back |= t.back;
-                if let Some(size) = t.size {
-                    look.size = size;
-                }
-                // a site object's abbreviation (VŠ, RŠ): its letters
-                // alone, moved freely (George 2026-12-03)
-                // in its network's colour, as the samples write them
-                let abbreviation = model.get(t.host).filter(|h| {
-                    !t.material && !own && crate::siteobjects::abbreviation(model, h).is_some()
-                });
-                if let Some(h) = abbreviation {
-                    look.shape = TagShape::TextOnly;
-                    if t.color.is_none() {
-                        if let Some(k) = crate::siteobjects::network(model, h) {
-                            look.rgb = Some(k.rgb());
-                        }
-                    }
-                }
-                // a radiator's label is its text alone on an opaque
-                // background, moved freely with no line back to the
-                // radiator (George 2026-11-28)
-                let radiator = !t.material
-                    && !own
-                    && model
-                        .get(t.host)
-                        .is_some_and(|h| radiator_text(model, h).is_some());
-                if radiator {
-                    look.shape = TagShape::TextOnly;
-                    look.back = true;
-                    // a radiator on the underfloor heating's manifold
-                    // in its pipes' green (George 2026-11-30); one on
-                    // radiator heating drawn by hand in the ink
-                    if on_ufh_manifold(model, t.host) {
-                        look.rgb = Some(crate::heatplan::RADIATOR);
-                    }
-                }
+                let TagLook {
+                    look,
+                    abbreviation,
+                    radiator,
+                } = tag_look(model, t);
                 let mm = view.scale / 1000.0;
                 // a door's or window's mark stands square to its wall, on
                 // a straight leader
@@ -3404,7 +3428,7 @@ pub fn annotations_of(
                 let at = centre + offset;
                 // no line back to a radiator or a site object (George
                 // 2026-12-03: "nechcem tam tie odkazky")
-                let free = radiator || abbreviation.is_some();
+                let free = radiator || abbreviation;
                 let anchor = match square {
                     _ if free => at,
                     Some(_) => centre,

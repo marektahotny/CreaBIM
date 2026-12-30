@@ -17,6 +17,7 @@ pub mod netlines;
 pub mod retaining;
 pub mod roadplan;
 pub mod tagfields;
+pub mod taglegend;
 pub mod turn;
 pub mod turningplan;
 

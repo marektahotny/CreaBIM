@@ -14726,5 +14726,14 @@
  "To both sides": "Na obě strany",
  "Slides to the right": "Posouvá se doprava",
  "Slides to the left": "Posouvá se doleva",
- "What new doors are: ordinary ones, sliding along the wall or into a pocket in it, or a sectional, roller, up-and-over or side-sliding garage door. The rest of a garage door is set in Properties.": "Jaké budou nové dveře: obyčejné, posuvné po stěně nebo do pouzdra ve stěně, nebo garážová vrata sekční, rolovací, výklopná či boční posuvná. Ostatní se nastaví ve Vlastnostech."
+ "What new doors are: ordinary ones, sliding along the wall or into a pocket in it, or a sectional, roller, up-and-over or side-sliding garage door. The rest of a garage door is set in Properties.": "Jaké budou nové dveře: obyčejné, posuvné po stěně nebo do pouzdra ve stěně, nebo garážová vrata sekční, rolovací, výklopná či boční posuvná. Ostatní se nastaví ve Vlastnostech.",
+ "Tag in the legend of materials": "Značka v legendě materiálů",
+ "Tag in the legend of materials.": "Značka v legendě materiálů.",
+ "In the legend of materials": "V legendě materiálů",
+ "The legend of materials on the drawing's sheet lists this tag with a description. It holds for every tag that reads the same": "Legenda materiálů na výkresu uvede tuto značku s popisem. Platí to pro všechny značky se stejným textem",
+ "Description in the legend": "Popis v legendě",
+ "Own text before the parameters": "Vlastní text před parametry",
+ "Own text. Empty and nothing ticked below: the element's usual description": "Vlastní text. Když je prázdný a níže není nic zaškrtnuto, použije se obvyklý popis prvku",
+ "Tags in the legend": "Značky v legendě",
+ "Select the tag to pick its description": "Vybrat značku a zvolit její popis"
 }

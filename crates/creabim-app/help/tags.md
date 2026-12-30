@@ -20,6 +20,12 @@ A placed tag's *Properties* list what its element has, each with its value: tick
 
 The values are read from the model, so they change with it. Areas and volumes come from the element's own sizes; where these do not give the exact figure (a wall under a sloped roof), the tag does not offer them.
 
+## Tags in the legend of materials
+
+A tag placed in a drawing also goes into the legend of materials on that drawing's sheet: the tag as it is drawn, with a description beside it. In the tag's *Properties*, under **Legend of materials**, switch it on or off, write a description of your own, and tick which of the element's parameters follow it. With neither, the legend writes the element's usual description. Tags that read the same on the same kind of element are one row, so a change holds for all of them.
+
+Tags of doors, windows, sheet-metal work, lintels, ring beams and roof timbers have lists of their own and stay out of the legend until you switch them on. The legend's own *Properties* list the tags beside it: untick one to leave it out, or click its description to select the tag.
+
 ## Material tags
 
 **Reads** in the tool options chooses what a tag says: **Mark** (the element's mark, or its size) or **Material**. A material tag reads its element's material, or for a layered wall, slab or roof its layers, one line each with its thickness, outside to inside. It follows the model when the build-up changes. A placed tag's *Properties* switch it either way.

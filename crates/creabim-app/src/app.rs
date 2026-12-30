@@ -11037,6 +11037,8 @@ crate::props::row(ui, "File names", |ui| {
         let mut new_style = false;
         // the tags like this one are to show what it shows
         let mut same_tags = false;
+        // a tag's row in the legend of materials, for each tag of the row
+        let mut tag_legend: Option<(ElementId, creabim_core::TagLegend)> = None;
         // the ID typed for the element a tag marks
         let mut host_id: Option<(ElementId, Option<String>)> = None;
         let mut add_valve: Option<&'static str> = None;
@@ -11739,6 +11741,38 @@ crate::props::row(ui, "File names", |ui| {
                                     }
                                     label = "Materials in the legend";
                                 }
+                            }
+                            // the tags of the drawings beside it (George
+                            // 2026-12-30): each to keep or leave out, a
+                            // click on its words opens it to describe
+                            let tags = crate::annotate::legend_tags(self.doc.model(), id);
+                            if !tags.is_empty() {
+                                crate::props::section(ui, "Tags in the legend");
+                            }
+                            for r in tags.iter() {
+                                let mut on = r.on;
+                                ui.push_id(("legend-tag", r.tag), |ui| {
+                                    ui.horizontal_wrapped(|ui| {
+                                        let mark = r.mark.replace('\n', " / ");
+                                        if ui.checkbox(&mut on, mark).changed() {
+                                            let mut l = creabim_geom::taglegend::setting(
+                                                self.doc.model(),
+                                                r.tag,
+                                            );
+                                            l.on = on;
+                                            tag_legend = Some((r.tag, l));
+                                        }
+                                        if ui
+                                            .link(r.words.as_str())
+                                            .on_hover_text(crate::i18n::t(
+                                                "Select the tag to pick its description",
+                                            ))
+                                            .clicked()
+                                        {
+                                            self.selection.only(r.tag);
+                                        }
+                                    });
+                                });
                             }
                         }
                     }
@@ -13446,6 +13480,10 @@ crate::props::row(ui, "File names", |ui| {
                         crate::annotate::LookEdit::NewStyle => new_style = true,
                         crate::annotate::LookEdit::None => {}
                     }
+                    if let Some(l) = crate::annotate::tag_legend_ui(ui, self.doc.model(), id, t) {
+                        label = l;
+                        tag_legend = t.legend.clone().map(|l| (id, l));
+                    }
                 }
                 ElementKind::Note(n) => {
                     // a leader's default reach: a metre at 1:100, 10 mm on a sheet
@@ -14181,6 +14219,12 @@ crate::props::row(ui, "File names", |ui| {
                 .doc
                 .edit_merged(host, "Mark", |e| e.mark = mark.clone());
             self.report(r, "Mark changed.");
+        }
+        if let Some((tag, legend)) = tag_legend {
+            let tx = creabim_geom::taglegend::set(self.doc.model(), tag, &legend);
+            let r = self.doc.commit_merged(tx);
+            self.report(r, "Tag in the legend of materials.");
+            return;
         }
         if same_tags {
             self.status = match selectsimilar::same_shows(&mut self.doc, id) {
