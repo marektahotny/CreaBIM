@@ -20,6 +20,12 @@ Keď nie je nič vybrané, `T` zvolí nástroj Značka.
 
 Hodnoty sa čítajú z modelu, takže sa menia s ním. Plochy a objemy sú z vlastných rozmerov prvku; kde z nich nevychádza presná hodnota (stena pod šikmou strechou), značka ich neponúka.
 
+## Značky v legende materiálov {#tags-in-the-legend-of-materials}
+
+Značka umiestnená vo výkrese ide aj do legendy materiálov na jeho hárku: značka tak, ako je nakreslená, a vedľa nej popis. Vo *Vlastnostiach* značky ju v časti **Legenda materiálov** zapnete alebo vypnete, napíšete vlastný popis a zaškrtnete, ktoré parametre prvku majú za ním nasledovať. Keď nezadáte nič, legenda uvedie zvyčajný popis prvku. Značky s rovnakým textom na rovnakom druhu prvku sú jeden riadok, takže zmena platí pre všetky.
+
+Značky dverí, okien, klampiarskych výrobkov, prekladov, vencov a prvkov krovu majú vlastné zoznamy a v legende nie sú, kým ich nezapnete. *Vlastnosti* samotnej legendy uvádzajú značky z výkresov vedľa nej: odškrtnutím značku vynecháte, kliknutím na jej popis ju vyberiete.
+
 ## Značky materiálu {#material-tags}
 
 **Číta** vo voľbách nástroja určuje, čo značka uvádza: **Označenie** (označenie prvku alebo jeho rozmer) alebo **Materiál**. Značka materiálu uvádza materiál prvku, alebo pri vrstvenej stene, doske či streche jej vrstvy, každú na riadku s hrúbkou, zvonka dnu. Sleduje model, keď sa skladba zmení. *Vlastnosti* umiestnenej značky ju prepnú na jedno alebo druhé.
