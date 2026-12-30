@@ -37,7 +37,7 @@ impl ReportsUi {
     }
 }
 
-const KIND_LABEL: &str = "Kind of building (decree 59/2025)";
+const KIND_LABEL: &str = "Kind of building (decree 59/2025 as amended by 284/2026)";
 
 /// The kind of building, picked from the decree's classes, and a word of
 /// warning when the project's code is not one of them.

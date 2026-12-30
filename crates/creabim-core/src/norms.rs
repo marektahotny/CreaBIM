@@ -168,7 +168,7 @@ impl Discipline {
                     title: "Cadastre of real estate",
                 },
                 Norm {
-                    code: "Act 25/2025",
+                    code: "Act 25/2025 as amended by 243/2026",
                     title: "Building act",
                 },
             ],

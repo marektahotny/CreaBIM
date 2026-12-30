@@ -3496,7 +3496,10 @@ mod coverage {
         assert_eq!(set("1120 – Viacbytové budovy"), Some("AC00"));
         assert_eq!(set("1250 – Budovy pre výchovu a vzdelávanie"), Some("DB00"));
         assert_eq!(set("1260 – Budovy pre zdravotníctvo"), Some("BA00"));
-        assert_eq!(set("1312 – Budovy spracovateľského priemyslu"), Some("NC01"));
+        assert_eq!(
+            set("1312 – Budovy spracovateľského priemyslu"),
+            Some("NC01")
+        );
         // a church, never the garage it was before
         assert_eq!(set("1242 – Budovy pre cirkev"), None);
         assert_eq!(set("1121 – Dvojbytové budovy"), None);
