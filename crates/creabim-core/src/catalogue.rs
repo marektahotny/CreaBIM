@@ -27,6 +27,7 @@ pub mod radiators;
 pub mod services;
 pub mod site;
 pub mod soakaway;
+pub mod soakwell;
 pub mod stretch;
 pub mod towels;
 pub mod ufhmanifold;

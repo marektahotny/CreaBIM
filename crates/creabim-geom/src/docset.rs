@@ -279,7 +279,8 @@ pub fn view_part(model: &Model, view: ElementId) -> Option<&'static str> {
             | S::ShaftDetail
             | S::PipeBedding
             | S::ConnectionProfile
-            | S::ChamberDetail => Some("ZTI"),
+            | S::ChamberDetail
+            | S::WellDetail => Some("ZTI"),
             S::HeaterList | S::FloorBuildUps | S::HeatingScheme => Some("VYK"),
             S::VentilationHrv => Some("VZT"),
             S::ElectricalList | S::BoardDiagram => Some("ELI"),
@@ -783,6 +784,23 @@ pub fn chamber_sheet(model: &Model, id: ElementId) -> Option<(Option<Transaction
             views_of: td::views_of,
             new_view: td::new_view,
             keep_scale: td::keep_scale,
+        },
+    )
+}
+
+/// The sheet of drilled soakaway well `id`'s section, as
+/// [`cesspit_sheet`].
+pub fn well_sheet(model: &Model, id: ElementId) -> Option<(Option<Transaction>, ElementId)> {
+    use crate::welldetail as wd;
+    detail_sheet(
+        model,
+        id,
+        Detail {
+            label: "Soakaway well drawing",
+            suffix: "VST",
+            views_of: wd::views_of,
+            new_view: wd::new_view,
+            keep_scale: wd::keep_scale,
         },
     )
 }
@@ -2088,6 +2106,19 @@ fn set(model: &Model, frame: bool) -> Option<(Transaction, Made)> {
                 b.made.views += 1;
                 let d = b.add(view);
                 b.sheet(number(&part, "RS", &mut n), name, &[d]);
+            }
+            // and each drilled soakaway well (George 2026-12-30)
+            for id in crate::welldetail::wells(&b.m) {
+                if !crate::welldetail::views_of(&b.m, id).is_empty() {
+                    continue;
+                }
+                let Some(view) = crate::welldetail::new_view(&b.m, id) else {
+                    continue;
+                };
+                let name = view.name.clone();
+                b.made.views += 1;
+                let d = b.add(view);
+                b.sheet(number(&part, "VST", &mut n), name, &[d]);
             }
             // how its pipes are laid in the ground (George 2026-12-14)
             if crate::beddingdetail::view(&b.m).is_none() {

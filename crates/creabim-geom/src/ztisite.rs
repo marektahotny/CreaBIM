@@ -399,6 +399,9 @@ fn object_words(catalogue: &str, existing: bool) -> Option<String> {
             t.volume_text()
         ));
     }
+    if let Some(w) = creabim_core::catalogue::soakwell::of_key(catalogue) {
+        return Some(tr(&creabim_core::catalogue::soakwell::legend(&w, existing)));
+    }
     let blocks = |rest: &str| -> Option<String> {
         // "60-4x2x2-fs300": the block's height, cm, and how many
         let mut p = rest.split('-');

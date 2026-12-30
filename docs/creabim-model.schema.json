@@ -1562,7 +1562,8 @@
         "shaft_detail",
         "pipe_bedding",
         "connection_profile",
-        "chamber_detail"
+        "chamber_detail",
+        "well_detail"
       ]
     },
     "Callout": {

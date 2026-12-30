@@ -142,6 +142,7 @@ pub mod valves;
 pub mod vztlegend;
 pub mod wall;
 pub mod wateraxo;
+pub mod welldetail;
 pub mod xlsx;
 pub mod ztisite;
 

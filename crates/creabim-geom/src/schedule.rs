@@ -434,6 +434,9 @@ pub fn schedule_by(model: &Model, category: ScheduleCategory, by_type: bool) -> 
     if category == ScheduleCategory::ChamberDetail {
         return crate::tegradetail::schedule(model);
     }
+    if category == ScheduleCategory::WellDetail {
+        return crate::welldetail::schedule(model);
+    }
     if category == ScheduleCategory::ConnectionProfile {
         return crate::profiledetail::schedule(model);
     }
@@ -930,6 +933,7 @@ pub fn schedule_by(model: &Model, category: ScheduleCategory, by_type: bool) -> 
         | ScheduleCategory::PipeBedding
         | ScheduleCategory::ConnectionProfile
         | ScheduleCategory::ChamberDetail
+        | ScheduleCategory::WellDetail
         | ScheduleCategory::BuildUpLegend
         | ScheduleCategory::GasList => {
             unreachable!("the take-offs and the list of documentation are built on their own")

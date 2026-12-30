@@ -274,7 +274,7 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
                 key: "tab:site.rain",
                 label: "Rainwater on the plot",
                 icon: "rain-soak",
-                hint: "A soakaway (DWA-A 138) or a retention tank (DWA-A 117) of DRENBLOK blocks, sized from the connected area and the rain series",
+                hint: "A soakaway (DWA-A 138) or a retention tank (DWA-A 117) of DRENBLOK blocks, sized from the connected area and the rain series, or a drilled soakaway well",
             },
             Sep,
             act(

@@ -1169,6 +1169,7 @@ spec_enum! {
         PipeBedding = "pipe_bedding",
         ConnectionProfile = "connection_profile",
         ChamberDetail = "chamber_detail",
+        WellDetail = "well_detail",
     }
 }
 

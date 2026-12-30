@@ -106,6 +106,7 @@ CUSTOM={
  # the plumbing's site plan (2026-12-30): the house on its plot, its
  # pipe through a chamber to the main
  "zti-site": '<path d="M2 16V2h20v14z" stroke-dasharray="3 2" /><path d="M8 5h8v7H8z" /><path d="M1 20.5h22" /><path d="M12 12v8.5" /><circle cx="12" cy="16" r="1.6" />',
+ "soak-well": '<path d="M2 6h20" /><path d="M7 3h10v8H7z" /><path d="M10 11v11h4V11" /><path d="M2 9h5" /><path d="M10 15h2M10 18h2" />',
  "rain-soak": '<path d="M6 8a3 3 0 0 1 .6-5.9A4.5 4.5 0 0 1 15 3.5a2.3 2.3 0 0 1 .2 4.5z" /><path d="M8 10.5v2M12 10.5v2M16 10.5v2" /><path d="M1 15h22" /><rect x="6" y="17" width="12" height="5" /><path d="M10 17v5M14 17v5" />',
  # a cesspit under the ground: its cover on the ground, the inlet in
  # the kind of ground surface outlined in the site plan (2026-12-15): a

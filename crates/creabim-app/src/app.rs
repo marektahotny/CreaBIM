@@ -225,6 +225,8 @@ mod valveboxui;
 mod wallsui;
 #[path = "watercalc.rs"]
 mod watercalc;
+#[path = "wellui.rs"]
+mod wellui;
 #[path = "wrapui.rs"]
 mod wrapui;
 
@@ -536,6 +538,8 @@ pub struct CreaBimApp {
     valve_box: Option<creabim_core::catalogue::valvebox::ValveBoxConfig>,
     /// The soakaway being sized, while its window is open.
     soakaway: Option<soakawayui::SoakawayDraft>,
+    /// The drilled soakaway well being entered, while its window is open.
+    well: Option<wellui::WellDraft>,
     /// The Klartec cesspit being picked, while its window is open.
     cesspit: Option<cesspitui::CesspitDraft>,
     /// The cadastre's window of site symbols and networks is open.
@@ -874,6 +878,7 @@ impl CreaBimApp {
             valve_box: None,
             soakaway: None,
             cesspit: None,
+            well: None,
             site_symbols_open: false,
             place_exact_open: false,
             masonry: None,
@@ -11071,6 +11076,7 @@ crate::props::row(ui, "File names", |ui| {
         let mut prewall_ask = None;
         let mut shaft_drawing = false;
         let mut chamber_drawing = false;
+        let mut well_ask: Option<wellui::WellAsk> = None;
         let mut manhole_cut = false;
         // a placed view's new scale: (its view, the scale)
         let mut rescale: Option<(ElementId, f64)> = None;
@@ -13980,6 +13986,9 @@ crate::props::row(ui, "File names", |ui| {
                     if cesspitui::chamber_drawing_button(ui, self.doc.model(), &e) {
                         chamber_drawing = true;
                     }
+                    if let Some(a) = wellui::well_fields(ui, self.doc.model(), &e) {
+                        well_ask = Some(a);
+                    }
                     if cesspitui::shaft_drawing_button(ui, self.doc.model(), &e) {
                         shaft_drawing = true;
                     }
@@ -14438,6 +14447,9 @@ crate::props::row(ui, "File names", |ui| {
             }
             Some(cesspitui::CesspitAsk::Drawing) => self.cesspit_drawing(id),
             None => {}
+        }
+        if let Some(a) = well_ask {
+            self.well_asked(id, a);
         }
         if chamber_drawing {
             self.chamber_drawing(id);
@@ -16581,6 +16593,7 @@ impl eframe::App for CreaBimApp {
             valve_box_window,
             soakaway_window,
             cesspit_window,
+            well_window,
             site_symbols_window,
             place_exact_window,
             masonry_window,

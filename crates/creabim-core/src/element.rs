@@ -3557,6 +3557,9 @@ pub enum ScheduleCategory {
     /// the office's sample (George 2026-12-14: "aj schéma kanalizačnej
     /// šachty chýba"), its sizes Wavin's.
     ChamberDetail,
+    /// A drilled soakaway well in section as George's schematic one
+    /// (2026-12-30).
+    WellDetail,
     /// The build-ups of the constructions the sections on its sheet cut
     /// (skladby konštrukcií, George 2026-12-12): each build-up's mark
     /// (P-2, S-1) and under it its layers, each with its thickness.
@@ -3665,6 +3668,7 @@ impl ScheduleCategory {
                 return "Long profiles of the connections".into()
             }
             ScheduleCategory::ChamberDetail => return "Inspection chamber drawing".into(),
+            ScheduleCategory::WellDetail => return "Soakaway well drawing".into(),
             ScheduleCategory::BuildUpLegend => return "Build-ups of constructions".into(),
         };
         format!("{one} Schedule")
@@ -3745,6 +3749,7 @@ impl ScheduleCategory {
             ScheduleCategory::PipeBedding => "Pipes laid in the ground",
             ScheduleCategory::ConnectionProfile => "Long profiles of the connections",
             ScheduleCategory::ChamberDetail => "Inspection chamber drawing",
+            ScheduleCategory::WellDetail => "Soakaway well drawing",
             ScheduleCategory::BuildUpLegend => "Build-ups of constructions",
         }
     }
@@ -3771,6 +3776,7 @@ impl ScheduleCategory {
                     | ScheduleCategory::PipeBedding
                     | ScheduleCategory::ConnectionProfile
                     | ScheduleCategory::ChamberDetail
+                    | ScheduleCategory::WellDetail
             )
     }
 
