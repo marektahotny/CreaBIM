@@ -173,8 +173,9 @@ pub fn base_z(model: &Model, w: &Wall) -> f64 {
 
 /// The plinth's top along the wall: pieces (from, to, height) in metres
 /// along it from its start, against the project's zero; the wall's own
-/// steps, or the highest ground along its outer face plus `above`. With
-/// no ground at all, `above` over the wall's base.
+/// steps, or the highest ground along its outer face plus `above` (not
+/// under the wall's base when it covers the slab's side). With no ground
+/// at all, `above` over the wall's base.
 pub fn tops(model: &Model, w: &Wall, p: &Plinth) -> Vec<(f64, f64, f64)> {
     let len = w.length();
     if !w.plinth_steps.is_empty() {
@@ -195,7 +196,14 @@ pub fn tops(model: &Model, w: &Wall, p: &Plinth) -> Vec<(f64, f64, f64)> {
     let n = DVec2::new(d.y, -d.x) * if w.flip { -1.0 } else { 1.0 };
     let off = n * (w.thickness / 2.0);
     let ground = ground_along(model, w.start + off, w.end + off);
-    let top = ground.unwrap_or_else(|| base_z(model, w)) + p.above;
+    let base = base_z(model, w);
+    let mut top = ground.unwrap_or(base) + p.above;
+    // run down over the slab's side, it always meets the facade at the
+    // wall's base: ground far below left the slab's edge bare (George
+    // 2026-12-30)
+    if matches!(p.bottom, PlinthBottom::SlabSide(_)) {
+        top = top.max(base);
+    }
     vec![(0.0, len, top)]
 }
 
@@ -239,4 +247,51 @@ pub fn slab_under(model: &Model, _id: ElementId, w: &Wall) -> Option<f64> {
         }
         _ => None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// George 2026-12-30 (RD Sklenár): ground so low that 300 mm over it
+    /// is still under the wall's base. Over the slab's side the plinth
+    /// starts at the base, so no bare slab edge is left; ending at the
+    /// wall's base it keeps the rule (ground + 300); a wall's own height
+    /// is kept either way.
+    #[test]
+    fn a_plinth_over_the_slabs_side_starts_at_the_walls_base_at_least() {
+        let mut model = crate::sample::sample_house();
+        let mut w = model
+            .iter()
+            .find_map(|e| match &e.kind {
+                ElementKind::Wall(w) => Some(w.clone()),
+                _ => None,
+            })
+            .unwrap();
+        let base = base_z(&model, &w);
+        let floor = model.level(w.level).unwrap().elevation;
+        let far = 100.0;
+        let site = crate::Site::terrain(
+            w.level,
+            vec![
+                DVec2::new(-far, -far),
+                DVec2::new(far, -far),
+                DVec2::new(far, far),
+                DVec2::new(-far, far),
+            ],
+            base - floor - 0.5,
+            1.0,
+        );
+        let _ = model.insert(Element::new("Terrain", ElementKind::Site(site)));
+        let mut p = Plinth::new(0.14);
+        let top = |w: &Wall, p: &Plinth| tops(&model, w, p)[0].2;
+        assert!((top(&w, &p) - (base - 0.2)).abs() < 1e-6, "{}", top(&w, &p));
+        p.bottom = PlinthBottom::SlabSide(0.155);
+        assert!((top(&w, &p) - base).abs() < 1e-6, "{}", top(&w, &p));
+        w.plinth_steps = vec![PlinthStep {
+            from: 0.0,
+            top: base + 0.1,
+        }];
+        assert!((top(&w, &p) - (base + 0.1)).abs() < 1e-6);
+    }
 }
