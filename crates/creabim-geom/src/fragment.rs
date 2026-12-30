@@ -2100,7 +2100,7 @@ impl Stove {
 
     /// Hours a year at full input to burn `fuel` kWh/(m²·a).
     pub fn hours(&self, fuel: f64, building_area: f64) -> Option<f64> {
-        (self.input_kw > 0.0).then(|| fuel * building_area / self.input_kw)
+        (self.input_kw > 0.0).then_some(fuel * building_area / self.input_kw)
     }
 }
 
