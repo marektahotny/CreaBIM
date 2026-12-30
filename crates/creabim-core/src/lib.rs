@@ -65,6 +65,7 @@ pub mod mapgroup;
 pub mod marks;
 pub mod masonry;
 pub mod masonryfire;
+pub mod massform;
 pub mod members;
 pub mod mep;
 pub mod meshclean;
@@ -171,6 +172,7 @@ pub use joins::{
     corner_partner, wall_joins, CornerJoin, CornerPreset, Gap, JoinRule, JoinWinner, WallEnds,
 };
 pub use marks::{marks, material_of, MarkClass, MarkOrder, MarkRule, MarkRules};
+pub use massform::{MassForm, MassRoof};
 pub use members::{
     Battens, Beam, Column, Landing, Profile, Railing, Roof, RoofEdge, RoofShape, RoofSlope, Stair,
     StairSide,

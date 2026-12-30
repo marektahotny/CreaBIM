@@ -261,6 +261,12 @@ pub fn pick_up(state: &mut PlanState, model: &Model, id: ElementId) -> Result<St
             s.members.beam_section = b.section.as_ref().map(|x| x.name.clone());
             s.members.last_beam = None;
         }
+        ElementKind::FreeMesh(m) => {
+            s.parts.mass.context = m.context;
+            if let Some(f) = &m.form {
+                s.parts.mass.form = (**f).clone();
+            }
+        }
         ElementKind::Roof(r) => {
             s.members.roof_shape = r.shape;
             s.members.roof_pitch = r.pitch;

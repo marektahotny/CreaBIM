@@ -340,6 +340,23 @@ pub fn transformed(model: &Model, e: &Element, t: &Xform) -> Option<Element> {
                         if factor.x * factor.y * factor.z == 0.0 {
                             return None;
                         }
+                        // a building mirrored is one still, its outline
+                        // the other way about
+                        let mirror = factor.x.abs() == 1.0
+                            && factor.y.abs() == 1.0
+                            && factor.z == 1.0
+                            && factor.x * factor.y < 0.0;
+                        if let (true, Some(f)) = (mirror, old.live_form()) {
+                            let mut f = f.clone();
+                            let n = f.outline.len();
+                            for v in &mut f.outline {
+                                let p = t.point3(before + old.to_model(v.extend(0.0)));
+                                *v = old.to_local(p - after).truncate();
+                            }
+                            f.outline.reverse();
+                            f.edge = (2 * n - 2 - f.edge % n) % n;
+                            m.set_form(f);
+                        }
                     }
                 }
             }

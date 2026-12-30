@@ -346,7 +346,7 @@ impl Tool {
             Tool::Niche => "Click on a wall for a niche: a recess into its face, the wall thinner there. Width, height, depth, sill and the face (interior or exterior) in the top bar; doors and windows go into it as into the wall.",
             Tool::Shaft => "Draw the shaft's outline like a slab (1–8: the ways of drawing, as in the palette). It runs from this level to the one above, cutting every slab and roof in between.",
             Tool::Slab => "Click the slab's corners, then the first again or Enter. A draws arcs, L lines; Esc or right-click takes back a point, right-click again leaves. 1–8: the ways of drawing, as in the palette.",
-            Tool::Mass => "Click to place a freeform mass you can then edit like a mesh.",
+            Tool::Mass => "A building in 3D: click a façade's two ends, then how deep it goes (or draw any outline). Its walls, roof and slope are set in the bar; its handles, or Enter, shape it afterwards.",
             Tool::Section => "Click two points for the section line. It looks to the left of the direction you draw.",
             Tool::Elevation => "Click two points for the elevation line, outside the building. It looks to the left of the direction you draw.",
             Tool::Dimension => "Click two points to measure, then click where the dimension line goes. Points snap to wall corners, door and window edges and levels, and stay attached to them.",
@@ -426,6 +426,7 @@ impl Tool {
                 | Tool::Void
                 | Tool::Terrain
                 | Tool::Paving
+                | Tool::Mass
                 | Tool::Room
                 | Tool::Ceiling
                 | Tool::UfhZone
@@ -3876,6 +3877,17 @@ fn show_pane(
                     })
                     .flatten()
                     .collect();
+                if let (PaneKind::Plan { level }, [path]) = (kind, &g.paths[..]) {
+                    let flat = |q: glam::DVec3| at(q.truncate());
+                    crate::massui::preview(
+                        &painter,
+                        &flat,
+                        doc.model(),
+                        level,
+                        state,
+                        &path.line(),
+                    );
+                }
                 crate::drawways::draw_ghost(&painter, &at, &g, Some(&walls), p);
             }
         }
@@ -5035,6 +5047,7 @@ fn plan_click(
         | Tool::Void
         | Tool::Terrain
         | Tool::Paving
+        | Tool::Mass
         | Tool::Room
         | Tool::Ceiling
         | Tool::UfhZone => crate::slabtool::click(doc, level, p, state, selection),
@@ -5105,18 +5118,6 @@ fn plan_click(
                 Ok(())
             }
         },
-        Tool::Mass => {
-            let e = Element::new(
-                "Mass",
-                ElementKind::FreeMesh(FreeMesh::new(
-                    Some(level),
-                    DVec3::new(p.x, p.y, 0.0),
-                    EditMesh::cuboid(DVec3::new(2.0, 2.0, 3.0)),
-                )),
-            );
-            selection.only(e.id);
-            doc.commit(Transaction::new("Add mass").insert(e))
-        }
     }
 }
 

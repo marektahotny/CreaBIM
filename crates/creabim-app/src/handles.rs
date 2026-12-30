@@ -462,6 +462,14 @@ pub fn handles_in(model: &Model, id: ElementId, face: Option<usize>, edit: bool)
     let mut out = handles(model, id, face);
     out.extend(crate::editmode::outline_handles(model, id, edit));
     if edit {
+        // a mass opened for editing is shaped freely: its mesh's own
+        // corners, not the building's it was drawn as
+        if matches!(
+            model.get(id).map(|e| &e.kind),
+            Some(ElementKind::FreeMesh(_))
+        ) {
+            out.retain(|h| !matches!(h.kind, HandleKind::Member { .. }));
+        }
         out.extend(mass_edit_handles(model, id, face));
         // vertex, edge or face picking (MU27)
         out.retain(|h| pick_allows(&h.kind));
@@ -1208,6 +1216,9 @@ fn handles_of(model: &Model, e: &Element, face: Option<usize>) -> Vec<Handle> {
                 .fold(0.0_f64, f64::max);
             let turn = (DVec2::from_angle(m.rotation.to_radians()) * (reach + 0.4)).extend(0.0);
             out.push(flat(HandleKind::Rotate, base + turn));
+            // one drawn as a building: its corners, sides, walls' height
+            // and ridge
+            out.extend(member_grips(model, e));
             out
         }
         ElementKind::Object(o) => {
@@ -1254,35 +1265,60 @@ fn handles_of(model: &Model, e: &Element, face: Option<usize>) -> Vec<Handle> {
             }
             out
         }
-        _ => creabim_core::members::grips(model, e)
+        _ => member_grips(model, e)
             .into_iter()
-            .enumerate()
-            // a roof's corners and a railing's path points are outline
-            // corners (see handles_in); the grips after them keep their
-            // numbers
-            .filter(|(i, _)| *i >= outline_grips(e))
-            .map(|(i, g)| match g.how {
-                creabim_core::members::GripMove::Flat => {
-                    flat(HandleKind::Member { i, free: true }, g.at)
-                }
-                creabim_core::members::GripMove::Vertical => {
-                    line(HandleKind::Member { i, free: false }, g.at, DVec3::Z)
-                }
-                creabim_core::members::GripMove::Along(d) => {
-                    line(HandleKind::Member { i, free: false }, g.at, d.extend(0.0))
-                }
-                creabim_core::members::GripMove::Space => flat(HandleKind::Bend(i), g.at),
-                creabim_core::members::GripMove::Upright(d) => Handle {
-                    constraint: Constraint::Plane {
-                        point: g.at,
-                        normal: d.perp().extend(0.0),
-                    },
-                    ..flat(HandleKind::Bend(i), g.at)
-                },
-            })
             .chain(member_extras(model, e))
             .collect(),
     }
+}
+
+/// The grips of a member (see [`creabim_core::members::grips`]).
+fn member_grips(model: &Model, e: &Element) -> Vec<Handle> {
+    let line = |kind, at: DVec3, dir: DVec3| Handle {
+        kind,
+        at,
+        constraint: Constraint::Line {
+            point: at,
+            dir: dir.normalize(),
+        },
+        nudge: 0.0,
+    };
+    let flat = |kind, at: DVec3| Handle {
+        kind,
+        at,
+        constraint: Constraint::Plane {
+            point: at,
+            normal: DVec3::Z,
+        },
+        nudge: 0.0,
+    };
+    creabim_core::members::grips(model, e)
+        .into_iter()
+        .enumerate()
+        // a roof's corners and a railing's path points are outline
+        // corners (see handles_in); the grips after them keep their
+        // numbers
+        .filter(|(i, _)| *i >= outline_grips(e))
+        .map(|(i, g)| match g.how {
+            creabim_core::members::GripMove::Flat => {
+                flat(HandleKind::Member { i, free: true }, g.at)
+            }
+            creabim_core::members::GripMove::Vertical => {
+                line(HandleKind::Member { i, free: false }, g.at, DVec3::Z)
+            }
+            creabim_core::members::GripMove::Along(d) => {
+                line(HandleKind::Member { i, free: false }, g.at, d.extend(0.0))
+            }
+            creabim_core::members::GripMove::Space => flat(HandleKind::Bend(i), g.at),
+            creabim_core::members::GripMove::Upright(d) => Handle {
+                constraint: Constraint::Plane {
+                    point: g.at,
+                    normal: d.perp().extend(0.0),
+                },
+                ..flat(HandleKind::Bend(i), g.at)
+            },
+        })
+        .collect()
 }
 
 /// Is a callout on `parent` drawn as a ring? (See the parent's annotations.)
@@ -2102,9 +2138,7 @@ pub fn apply(
         (ElementKind::FreeMesh(m), HandleKind::Face(f)) => {
             let n = m.to_model(m.mesh.face_normal(f)).normalize_or_zero();
             let dist = round(d.dot(n), step / 5.0);
-            let verts = m.mesh.faces[f].clone();
-            let local = m.to_local(n * dist);
-            m.mesh.translate_vertices(&verts, local);
+            m.push_face(f, m.to_local(n * dist));
         }
         (ElementKind::FreeMesh(m), HandleKind::MeshVertex(i)) => {
             let by = DVec3::new(round(d.x, step), round(d.y, step), round(d.z, step));

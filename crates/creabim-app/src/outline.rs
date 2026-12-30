@@ -234,6 +234,8 @@ impl Outline {
             "Drawing an underfloor heating zone"
         } else if self.roof.is_some() {
             "Drawing a roof"
+        } else if matches!(self.make, Some(crate::partstool::Make::Mass(_))) {
+            "Drawing a building"
         } else {
             "Drawing a slab"
         };

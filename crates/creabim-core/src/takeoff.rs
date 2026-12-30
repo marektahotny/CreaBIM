@@ -696,6 +696,10 @@ fn measured(
         }
         // a mass: its volume as modelled, modifiers and scale included
         ElementKind::FreeMesh(m) => {
+            // a neighbour's house is nothing of ours to build
+            if m.context {
+                return None;
+            }
             let level = m.level?;
             let volume = m.evaluated().mesh.volume().abs() * m.scale.powi(3);
             (

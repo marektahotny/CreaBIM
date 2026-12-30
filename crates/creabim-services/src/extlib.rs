@@ -1961,6 +1961,13 @@ mod tests {
     use super::*;
     use std::io::Write;
 
+    /// Held by a test that writes the program's own library: the program
+    /// has one ([`OWN`]), so two such tests at once would mix theirs up.
+    fn own_library() -> std::sync::MutexGuard<'static, ()> {
+        static ONE: Mutex<()> = Mutex::new(());
+        ONE.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn temp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("creabim-extlib-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
@@ -2223,6 +2230,7 @@ mod tests {
     /// it is added again changed, refused where unsound.
     #[test]
     fn an_object_added_to_the_library_stays_and_reads_back() {
+        let _one = own_library();
         use creabim_core::objects::CatalogueObject;
         let d = temp("added");
         write_built_in(&d, "build-1").unwrap();
@@ -2417,6 +2425,7 @@ mod tests {
 
     #[test]
     fn the_library_written_by_the_program_reads_back_as_built_in() {
+        let _one = own_library();
         let d = temp("all");
         let w = write_built_in(&d, "build-1").unwrap();
         assert_eq!(w.written, w.items);

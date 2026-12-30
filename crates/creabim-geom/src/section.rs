@@ -1434,6 +1434,20 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
     // set not to (George 2026-12-21)
     let own = creabim_core::display::own(model, Some(v));
     let by_choice = |id: ElementId| own.shown.contains_key(&id);
+    // the buildings around ours stand in the site plan and in 3D only: a
+    // neighbour's house in an elevation or a storey's plan would spread
+    // the drawing over it (one set to show there does)
+    let around = match &v.kind {
+        creabim_core::ViewKind::Plan { .. } => !v.graphics.range.is_site(),
+        creabim_core::ViewKind::Section { .. } => true,
+        _ => false,
+    };
+    if around {
+        hidden.extend(model.iter().filter_map(|e| {
+            matches!(&e.kind, ElementKind::FreeMesh(m) if m.context && !by_choice(e.id))
+                .then_some(e.id)
+        }));
+    }
     // a section never hides its own drawing, even with section marks off
     hidden.remove(&view);
     // a trade's plan marks the sections cut in it, its own, though its
