@@ -37,6 +37,9 @@ struct Slot {
 #[derive(Default)]
 pub struct Memo {
     slots: HashMap<&'static str, Slot>,
+    /// While something is dragged, every frame a changed model: results
+    /// stay as they were, worked out anew when it is set down.
+    pub hold: bool,
 }
 
 impl Memo {
@@ -51,7 +54,7 @@ impl Memo {
     ) -> Rc<V> {
         let stamp = Stamp::now(model);
         if let Some(s) = self.slots.get(name) {
-            if s.stamp == stamp && s.key.downcast_ref::<K>() == Some(&key) {
+            if (s.stamp == stamp || self.hold) && s.key.downcast_ref::<K>() == Some(&key) {
                 if let Ok(v) = s.value.clone().downcast::<V>() {
                     return v;
                 }

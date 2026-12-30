@@ -742,6 +742,7 @@ impl CreaBimApp {
         crate::actlog::line(format!("system: {}", reportui::os_version()));
         app.builds.set_context(cc.egui_ctx.clone());
         crate::schedulepane::use_workers(&cc.egui_ctx);
+        app.plan.workers = Some(cc.egui_ctx.clone());
         app.shell.theme = theme;
         app.vis3d.categories = settings.hidden_3d.clone();
         // grid snap always starts off; its spacing and the distance marks
@@ -16156,7 +16157,12 @@ impl eframe::App for CreaBimApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let _perf = Perf::new("frame");
-        self.frame_waits = FRAME_WAITS;
+        // while something follows the pointer, frames count more than the
+        // very last state in every pane
+        let carried = self.dragging()
+            || (self.plan.modal.as_ref()).is_some_and(|m| m.stage() == crate::modal::Stage::Follow);
+        self.frame_waits = if carried { FRAME_WAITS / 2.0 } else { FRAME_WAITS };
+        self.memo.hold = carried;
         crate::files::remember_main_window(frame);
         // started by an update: say from which version (and tell the
         // version that closed that this one is up)

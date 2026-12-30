@@ -788,6 +788,14 @@ pub struct PlanState {
     /// Each view's model as its view rays pick from, with the revision it
     /// was built at.
     pick_scenes: HashMap<ElementId, (u64, Arc<Vec<SceneItem>>)>,
+    /// The next of them, being made by a worker.
+    #[allow(clippy::type_complexity)]
+    pick_coming: HashMap<
+        ElementId,
+        (u64, std::sync::mpsc::Receiver<(u64, Arc<Vec<SceneItem>>)>),
+    >,
+    /// The window, when work may go to a worker (none in tests).
+    pub workers: Option<egui::Context>,
     /// Each 3D view's frame and snaps for the Align tool, with the
     /// revision they were made at.
     axo_snaps: HashMap<ElementId, (u64, Arc<(creabim_geom::section::AxoFrame, Snapper)>)>,
@@ -1011,6 +1019,8 @@ impl Default for PlanState {
             hover: None,
             xray: HashSet::new(),
             pick_scenes: HashMap::new(),
+            pick_coming: HashMap::new(),
+            workers: None,
             axo_snaps: HashMap::new(),
             centre_lines: HashMap::new(),
             types: HashMap::new(),
@@ -5265,50 +5275,88 @@ fn axo_align_under(
 /// The element a section or 3D view shows at drawing point `p`, found by
 /// casting the viewing ray through the model.
 fn ray_pick(doc: &Document, view: ElementId, kind: PaneKind, p: DVec2) -> Option<ElementId> {
-    let scene = pick_scene(doc, view);
+    let scene = pick_scene(doc.model(), view);
     ray_pick_all(doc.model(), &scene, view, kind, p, None)
         .first()
         .copied()
 }
 
 /// The model view `view` picks from: what it leaves out is not in it.
-fn pick_scene(doc: &Document, view: ElementId) -> Vec<SceneItem> {
+fn pick_scene(model: &creabim_core::Model, view: ElementId) -> Arc<Vec<SceneItem>> {
     // what the view leaves out can't be clicked in it, and isn't in the
     // model its drawing was made from
-    let (hidden, axo) = match doc.model().get(view).map(|e| &e.kind) {
+    let (hidden, axo) = match model.get(view).map(|e| &e.kind) {
         Some(ElementKind::View(v)) => (
-            creabim_core::visibility::ViewHidden::left_out(doc.model(), v),
+            creabim_core::visibility::ViewHidden::left_out(model, v),
             matches!(v.kind, creabim_core::ViewKind::Axonometric { .. }),
         ),
         _ => Default::default(),
     };
-    let model = creabim_core::visibility::without(doc.model(), &hidden);
-    let mut scene = creabim_geom::build_scene(&model);
-    scene.retain(|s| !hidden.contains(&s.id));
+    let without = creabim_core::visibility::without(model, &hidden);
+    // the scene the 3D view and the sections are drawn from, built once
+    let scene = creabim_geom::shared_scene(&without);
+    if hidden.is_empty() && !axo {
+        return scene;
+    }
+    let mut scene: Vec<SceneItem> = scene
+        .iter()
+        .filter(|s| !hidden.contains(&s.id))
+        .cloned()
+        .collect();
     // a 3D view's crop boxes cut its drawing, and what they cut away
     // can't be clicked either
     if axo {
-        let boxes = creabim_geom::cropbox::active(doc.model(), Some(view));
-        creabim_geom::cropbox::crop_scene(doc.model(), &mut scene, &boxes);
+        let boxes = creabim_geom::cropbox::active(model, Some(view));
+        creabim_geom::cropbox::crop_scene(model, &mut scene, &boxes);
     }
-    scene
+    Arc::new(scene)
 }
 
-/// [`pick_scene`], kept until the model changes.
+/// [`pick_scene`], kept until the model changes. After a change a worker
+/// makes the next one, and the last one picks meanwhile: the pointer over
+/// a drawing never waits for the whole model (George 2026-12-30).
 fn cached_pick_scene(
     state: &mut PlanState,
     doc: &Document,
     view: ElementId,
 ) -> Arc<Vec<SceneItem>> {
+    use std::sync::mpsc::{channel, TryRecvError};
     let rev = doc.model().revision();
-    match state.pick_scenes.get(&view) {
-        Some((r, s)) if *r == rev => s.clone(),
-        _ => {
-            let s = Arc::new(pick_scene(doc, view));
-            state.pick_scenes.insert(view, (rev, s.clone()));
-            s
+    if let Some((_, rx)) = state.pick_coming.get(&view) {
+        match rx.try_recv() {
+            Ok(made) => {
+                state.pick_scenes.insert(view, made);
+                state.pick_coming.remove(&view);
+            }
+            Err(TryRecvError::Empty) => {}
+            // it failed: made here instead
+            Err(TryRecvError::Disconnected) => {
+                state.pick_coming.remove(&view);
+                state.pick_scenes.remove(&view);
+            }
         }
     }
+    let last = state.pick_scenes.get(&view);
+    if let Some((_, s)) = last.filter(|(r, _)| *r == rev) {
+        return s.clone();
+    }
+    if let (Some((_, last)), Some(ctx)) = (last, state.workers.clone()) {
+        let last = last.clone();
+        if !state.pick_coming.contains_key(&view) {
+            let (tx, rx) = channel();
+            let model = doc.model().clone();
+            state.pick_coming.insert(view, (rev, rx));
+            std::thread::spawn(move || {
+                creabim_geom::prio::background();
+                let _ = tx.send((rev, pick_scene(&model, view)));
+                ctx.request_repaint();
+            });
+        }
+        return last;
+    }
+    let s = pick_scene(doc.model(), view);
+    state.pick_scenes.insert(view, (rev, s.clone()));
+    s
 }
 
 /// Every element the viewing ray through drawing point `p` passes, nearest
@@ -5430,7 +5478,8 @@ fn under_pointer(
         _ => HashSet::new(),
     };
     for id in ray_pick_all(doc.model(), &scene, view, kind, p, Some(&drawn)) {
-        if !under.contains(&id) {
+        // the scene may be of a moment ago
+        if !under.contains(&id) && doc.model().get(id).is_some() {
             under.push(id);
         }
     }
@@ -13926,7 +13975,7 @@ mod tests {
         );
         let view = axo.id;
         doc.commit(Transaction::new("view").insert(axo)).unwrap();
-        assert!(pick_scene(&doc, view).iter().any(|s| s.id == wall));
+        assert!(pick_scene(doc.model(), view).iter().any(|s| s.id == wall));
         // a box over the north half of the house: the south wall (y = 0)
         // is cut away
         let b = creabim_core::CropBox::new(
@@ -13936,7 +13985,7 @@ mod tests {
         );
         doc.commit(Transaction::new("crop").insert(Element::new("Box", ElementKind::CropBox(b))))
             .unwrap();
-        let scene = pick_scene(&doc, view);
+        let scene = pick_scene(doc.model(), view);
         assert!(
             !scene.iter().any(|s| s.id == wall),
             "cut away, not pickable"
