@@ -86,6 +86,15 @@ pub(super) fn placed_source(model: &Model) -> Option<(ElementId, HeatKind, u32)>
     }
 }
 
+/// [`CreaBimApp::designed_heat_pump`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct DesignedPump {
+    pub size: u32,
+    pub t_flow: f64,
+    pub heating: Option<f64>,
+    pub water: Option<f64>,
+}
+
 /// What the window found, to keep in the project: its settings, and the
 /// sizing's results on the placed heat source and for the building.
 fn found(model: &Model, c: &HeatSource) -> ResultSet {
@@ -373,6 +382,41 @@ impl CreaBimApp {
             Some(c) => Some(c.input.t_flow),
             None => self.saved_settings::<Kept>(CALC).map(|k| k.input.t_flow),
         }
+    }
+
+    /// The heat pump of the design: placed in the model, or kept from this
+    /// window; its size, kW, the flow temperature, and the maker's seasonal
+    /// factors for heating and for hot water. None without a heat pump.
+    pub(super) fn designed_heat_pump(&self) -> Option<DesignedPump> {
+        let model = self.doc.model();
+        let kept: Option<Kept> = self.saved_settings(CALC);
+        if placed_source(model).is_none() && kept.is_none() && self.heat_source.is_none() {
+            return None;
+        }
+        let c = match &self.heat_source {
+            Some(c) => c.clone(),
+            None => self.heat_source_loaded(),
+        };
+        if !c.kind.is_heat_pump() {
+            return None;
+        }
+        // never set in this window: 35 °C goes with underfloor heating only
+        let t_flow = self.heat_flow_temp().unwrap_or_else(|| {
+            let ufh = model
+                .iter()
+                .any(|e| matches!(&e.kind, ElementKind::Room(r) if r.ufh.is_some()));
+            if ufh {
+                35.0
+            } else {
+                55.0
+            }
+        });
+        Some(DesignedPump {
+            size: c.size,
+            t_flow,
+            heating: heat::seasonal(c.kind, c.size, t_flow),
+            water: heat::seasonal_dhw(c.kind, c.size),
+        })
     }
 
     pub(super) fn heat_source_loaded(&self) -> HeatSource {
