@@ -496,6 +496,8 @@ pub fn site_meshes(model: &Model, s: &Site) -> Vec<(TriMesh, [f32; 3], bool)> {
         }
         // a pit is dug and filled again; a platform shapes the terrain
         SiteForm::Earthwork { .. } => vec![],
+        // an outline on the site plan's map
+        SiteForm::Building { .. } => vec![],
         SiteForm::Plant { .. } => plant_meshes(model, s),
     }
 }
@@ -1043,6 +1045,11 @@ fn site_plan(model: &Model, id: ElementId, s: &Site) -> Vec<PlanItem> {
                     a,
                     b,
                 });
+            }
+        }
+        SiteForm::Building { .. } => {
+            if let Some(b) = crate::existing::of_id(model, id) {
+                out = crate::existing::items(&b, &[]);
             }
         }
         SiteForm::Earthwork { boundary, .. } => {

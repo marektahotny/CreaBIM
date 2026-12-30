@@ -211,6 +211,8 @@ window.ICONS = {
 "void": "<path d=\"M2.588 6.706l9.412 -4.706l9.412 4.706v10.588l-9.412 4.706l-9.412 -4.706z\"></path><path d=\"M2.588 6.706l9.412 4.706l9.412 -4.706\"></path><path d=\"M12 11.412v10.588\"></path><path d=\"M7.882 10.824l3.529 1.765v4.706l-3.529 -1.765z\" stroke-dasharray=\"1 3\"></path>",
 "screen-wall": "<path d=\"M3 3h18v18H3z\"></path><path d=\"M8 5l3 3-3 3-3-3z\"></path><path d=\"M16 5l3 3-3 3-3-3z\"></path><path d=\"M8 13l3 3-3 3-3-3z\"></path><path d=\"M16 13l3 3-3 3-3-3z\"></path>",
 "terrain": "<path d=\"M2 20c3-2 6-2 9 0s6 2 11 0\"></path><path d=\"M2 15c3-2 6-2 9 0\"></path><path d=\"M17 12a3 3 0 1 0 0-6 3 3 0 0 0 0 6z\"></path><path d=\"M17 12v4\"></path>",
+"existing-building": "<path stroke-width=\"2.6\" d=\"M4 20V8h9v5h7v7z\"></path>",
+"neighbour-building": "<path d=\"M4 20V8h9v5h7v7z\"></path><path d=\"M4 14l6-6M4 20L13 11M10 20l7-7M16 20l4-4\"></path>",
 "paving": "<path d=\"M8 21L11 3\"></path><path d=\"M16 21L13 3\"></path><path d=\"M7.4 17h9.2\"></path><path d=\"M8.4 11h7.2\"></path><path d=\"M9.3 6.5h5.4\"></path>",
 "tree": "<circle cx=\"12\" cy=\"10\" r=\"7\" /> <path d=\"M12 17v5M9 22h6\" /> <path d=\"M9 10h6M12 7v6\" />",
 "car": "<path d=\"M3 16v-4l2-4h10l3 4h3v4z\" /> <circle cx=\"7\" cy=\"17\" r=\"2\" /> <circle cx=\"17\" cy=\"17\" r=\"2\" /> <path d=\"M6 12h11\" />",

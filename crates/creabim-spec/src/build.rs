@@ -1551,6 +1551,7 @@ fn site_element(c: &mut Ctx, s: &f::SiteElement, at: &Path) {
         f::SiteKind::Terrain => &["outline", "top", "thickness", "points", "contour"],
         f::SiteKind::Area => &["outline", "holes", "top", "thickness", "pattern"],
         f::SiteKind::Plant => &["at", "base", "plant", "canopy", "height"],
+        f::SiteKind::Existing | f::SiteKind::Neighbour => &["outline", "holes"],
         f::SiteKind::Pit | f::SiteKind::Platform => &["outline", "top", "slope", "topsoil"],
     };
     let allowed: Vec<&str> = COMMON.iter().chain(own).copied().collect();
@@ -1598,7 +1599,19 @@ fn site_element(c: &mut Ctx, s: &f::SiteElement, at: &Path) {
                     layers: vec![],
                     buildup: String::new(),
                     road: None,
+                    on_plot: Default::default(),
                 }
+            }
+        }
+        f::SiteKind::Existing | f::SiteKind::Neighbour => {
+            let mut boundary = c.pts(&s.outline);
+            if core::polygon::signed_area2(&boundary) < 0.0 {
+                boundary.reverse();
+            }
+            site::SiteForm::Building {
+                boundary,
+                holes: s.holes.iter().map(|h| c.pts(h)).collect(),
+                existing: site::Existing::new(s.kind == f::SiteKind::Neighbour),
             }
         }
         f::SiteKind::Pit | f::SiteKind::Platform => {

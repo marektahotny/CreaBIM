@@ -69,6 +69,8 @@ A **scanned page** (a picture with no lines) comes as its picture, placed where 
 - **Under** or **Over** the model.
 - **Hidden**, or `Alt+F2` to hide or show every reference in the view.
 
+A drawing on the site plan, such as a surveyor's, has its line in the plan's legend: in its colour, under the **Name** typed in its *Properties*. **In the site plan's legend** leaves it out.
+
 ## In 3D
 
 Under **In 3D** in its *Properties*: **Shown** draws the reference in the 3D view too, on its level or its section's plane (a picture shows its image), where it can be picked and snapped to. It can have its **Own strength** there, and be drawn **In perspective** or flat.

@@ -938,6 +938,8 @@ spec_enum! {
         Plant = "plant",
         Pit = "pit",
         Platform = "platform",
+        Existing = "existing",
+        Neighbour = "neighbour",
     }
 }
 

@@ -833,6 +833,8 @@ What a site element is.
 - `"plant"`
 - `"pit"`
 - `"platform"`
+- `"existing"`
+- `"neighbour"`
 
 ### PatternKind
 

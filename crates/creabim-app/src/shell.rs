@@ -201,6 +201,7 @@ pub(crate) fn tool_icon(t: Tool) -> &'static str {
         Tool::Void => "void",
         Tool::Terrain => "terrain",
         Tool::Paving => "paving",
+        Tool::Existing => "existing-building",
         Tool::Planting => "planting",
         Tool::Chimney => "chimney",
         Tool::Room => "room",
@@ -2393,6 +2394,14 @@ impl CreaBimApp {
                     self.status = crate::i18n::tr(
                         "Utility network: click its bends, Enter or right-click ends it. Its kind (water, sewer, gas, power…), state and text are in Properties.",
                     );
+                }
+            }
+            // the buildings that stand there already (George 2026-12-30)
+            "site" if arg == "existing" || arg == "neighbour" => {
+                if let Some(i) = Tool::ALL.iter().position(|t| *t == Tool::Existing) {
+                    self.plan.parts.existing_neighbour = arg == "neighbour";
+                    self.run_action(ctx, &format!("tool:{i}"));
+                    self.shell.tab_tool = Some(Tool::Existing);
                 }
             }
             // the sketch tool outlining what the ground's surface is (a

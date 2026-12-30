@@ -205,6 +205,18 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
                 "earthworks",
                 "The schedule of earthworks: topsoil, the pit, platforms' cut and fill, trenches, back-fill and haul, with KROS codes. Draw pits and platforms with the Terrain tool",
             ),
+            act(
+                "site:existing",
+                "Existing building on the plot",
+                "existing-building",
+                "Outline a building that already stands on the plot: a heavy outline in the site plan and its legend, counted in the built-up area and its index",
+            ),
+            act(
+                "site:neighbour",
+                "Existing building next door",
+                "neighbour-building",
+                "Outline a neighbour's building: a thin outline with a light hatch in the site plan and its legend, counted nowhere",
+            ),
             T(Tool::Paving),
             T(Tool::Fence),
             T(Tool::Gate),

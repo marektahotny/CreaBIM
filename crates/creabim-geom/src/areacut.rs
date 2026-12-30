@@ -190,6 +190,7 @@ mod tests {
                     layers: layers(&[0.08, 0.04, 0.2]),
                     buildup: String::new(),
                     road: None,
+                    on_plot: Default::default(),
                 },
             }),
         );

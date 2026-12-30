@@ -1371,7 +1371,7 @@ pub fn auto_class(model: &Model, e: &crate::Element) -> Option<&'static Class> {
             }
             // a pit dug, or the ground levelled ("srovnaný terén")
             crate::SiteForm::Earthwork { .. } => Some("UTB001"),
-            crate::SiteForm::Terrain { .. } => None,
+            crate::SiteForm::Terrain { .. } | crate::SiteForm::Building { .. } => None,
         },
         ElementKind::Pipe(p) => Some(if p.kind().is_air() && p.height_mm.is_some() {
             "WPB001"
@@ -2843,7 +2843,10 @@ pub fn is_classifiable(e: &crate::Element) -> bool {
 /// give scale.
 pub fn outside(model: &Model, e: &crate::Element) -> bool {
     match &e.kind {
-        ElementKind::Site(s) => matches!(s.form, crate::SiteForm::Terrain { .. }),
+        ElementKind::Site(s) => matches!(
+            s.form,
+            crate::SiteForm::Terrain { .. } | crate::SiteForm::Building { .. }
+        ),
         ElementKind::Object(_) => crate::objects::type_of(model, e).is_some_and(|t| {
             let key = t.catalogue.as_deref().unwrap_or("");
             match (t.ifc.class.as_str(), t.ifc.predefined.as_str()) {

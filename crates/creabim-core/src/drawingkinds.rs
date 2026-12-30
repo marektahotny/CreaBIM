@@ -203,7 +203,7 @@ impl DrawingKind {
             // iba v situácii"
             // and what else stands round the house
             Category::Paving | Category::Fences => !self.is_plan() || self == K::Site,
-            Category::Networks => self == K::Site,
+            Category::Networks | Category::ExistingBuildings => self == K::Site,
             Category::Walls
             | Category::Slabs
             | Category::Doors

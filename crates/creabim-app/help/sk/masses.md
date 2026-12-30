@@ -15,7 +15,7 @@ Vybraná stavba nakreslená nástrojom má okrúhle úchyty: rohy, strany, výš
 
 Klávesom `Tab` alebo `Enter` ju tvarujete voľne: každý roh, hrana aj plocha sa posúva samostatne. **Späť na rozmery** vráti tvar podľa obrysu, výšok a strechy.
 
-**Okolitá stavba** tieni v kontrole *Preslnenie miestností* aj v 3D tieňoch a je vidieť v 3D a v situácii; v ostatných výkresoch a vo výkazoch nie je. Pri hmote vlastnej stavby to vypnite.
+**Okolitá stavba** tieni v kontrole *Preslnenie miestností* aj v 3D tieňoch a je vidieť v 3D a v situácii; v ostatných výkresoch a vo výkazoch nie je. Pri hmote vlastnej stavby to vypnite. **V situácii** ju označí ako [jestvujúcu stavbu](site#existing-buildings) na pozemku alebo susednú.
 
 ## Úprava tvaru {#editing-its-shape}
 

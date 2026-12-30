@@ -15,7 +15,7 @@ Selected, a building drawn with the tool shows round handles: its corners, its s
 
 Press `Tab` or `Enter` to shape it freely: every corner, edge and face then moves on its own. **Back to the numbers** gives the shape of its outline, heights and roof again.
 
-A **neighbouring building** shades in *Sunlight in rooms* and in the 3D shadows and shows in 3D and in site plans; it is left out of the other drawings and of the quantities. Switch it off for a mass of your own building.
+A **neighbouring building** shades in *Sunlight in rooms* and in the 3D shadows and shows in 3D and in site plans; it is left out of the other drawings and of the quantities. Switch it off for a mass of your own building. **In the site plan** marks it as an [existing building](site#existing-buildings), on the plot or next door.
 
 ## Editing its shape
 

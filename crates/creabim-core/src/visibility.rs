@@ -73,6 +73,8 @@ pub enum Category {
     Paving,
     /// The plot's fences with their gates.
     Fences,
+    /// Existing buildings outlined in the site plan.
+    ExistingBuildings,
     /// Building pits and platforms.
     Earthworks,
     /// Utility networks and the site plan's symbols.
@@ -84,7 +86,7 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Category; 41] = [
+    pub const ALL: [Category; 42] = [
         Category::Walls,
         Category::Slabs,
         Category::Doors,
@@ -117,6 +119,7 @@ impl Category {
         Category::Terrain,
         Category::Paving,
         Category::Fences,
+        Category::ExistingBuildings,
         Category::Earthworks,
         Category::Networks,
         Category::Planting,
@@ -169,6 +172,7 @@ impl Category {
             Category::Terrain => "Terrain",
             Category::Paving => "Paved areas",
             Category::Fences => "Fences",
+            Category::ExistingBuildings => "Existing buildings",
             Category::Earthworks => "Earthworks",
             Category::Networks => "Utility networks",
             Category::Other => "Other",
@@ -188,9 +192,11 @@ impl Category {
             | Category::Soffits => Category::Roofs,
             Category::Valves => Category::Pipes,
             Category::Terminals => Category::Objects,
-            Category::Terrain | Category::Paving | Category::Fences | Category::Earthworks => {
-                Category::Site
-            }
+            Category::Terrain
+            | Category::Paving
+            | Category::Fences
+            | Category::ExistingBuildings
+            | Category::Earthworks => Category::Site,
             Category::Networks => Category::Sketches,
             _ => return None,
         })
@@ -257,6 +263,7 @@ impl Category {
             ElementKind::Site(s) => match &s.form {
                 SiteForm::Terrain { .. } => Category::Terrain,
                 SiteForm::Area { .. } => Category::Paving,
+                SiteForm::Building { .. } => Category::ExistingBuildings,
                 SiteForm::Earthwork { .. } => Category::Earthworks,
                 SiteForm::Plant { .. } => Category::Planting,
             },

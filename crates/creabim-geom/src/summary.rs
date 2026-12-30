@@ -42,11 +42,18 @@ pub struct Figures {
     pub volume: f64,
     /// Its parts.
     pub cubature: Cubature,
-    /// Hard landscape of the site, m².
+    /// The buildings that stand on the plot already, m² (less what the
+    /// building itself covers of them).
+    pub existing: f64,
+    /// Hard landscape of the plot, m² ([`crate::plotshare`]).
     pub paved: f64,
-    /// How much of it lies under a building on columns, so counted in
-    /// `built_up` already, m².
+    /// How much of it lies under a building on columns or an existing
+    /// one, so counted in `built_up` or `existing` already, m².
     pub paved_under: f64,
+    /// Hard landscape drawn outside the plot, counted in none of its
+    /// figures, m², and the parcels it lies on.
+    pub paved_elsewhere: f64,
+    pub paved_on: Vec<String>,
     /// The plot's area from the project information, m².
     pub plot: Option<f64>,
     /// The ground at the building against the project's zero, m: its
@@ -57,12 +64,19 @@ pub struct Figures {
 impl Figures {
     /// The ground built on or paved, each square metre once, m².
     pub fn covered(&self) -> f64 {
-        self.built_up + (self.paved - self.paved_under).max(0.0)
+        self.built_total() + (self.paved - self.paved_under).max(0.0)
+    }
+
+    /// The building and the existing ones on its plot, m².
+    pub fn built_total(&self) -> f64 {
+        self.built_up + self.existing
     }
 
     /// Built-up area over the plot's (index zastavanosti).
     pub fn coverage(&self) -> Option<f64> {
-        self.plot.filter(|p| *p > 0.0).map(|p| self.built_up / p)
+        self.plot
+            .filter(|p| *p > 0.0)
+            .map(|p| self.built_total() / p)
     }
 
     /// What of the plot stays green: not built on, not paved.
@@ -187,17 +201,32 @@ pub fn figures(model: &Model) -> Figures {
     f.built_up = figures_built_up(model);
     f.cubature = cubature(model);
     f.volume = f.cubature.total();
+    let standing = crate::existing::on_plot(model);
+    f.existing = existing_area(model, &standing, open.as_ref());
+    let plot = crate::plotshare::Plot::of(model);
+    let outlines: Vec<Vec<glam::DVec2>> = standing.into_iter().map(|b| b.0).collect();
     for e in model.iter() {
         if let ElementKind::Site(s) = &e.kind {
             if let creabim_core::site::SiteForm::Area {
-                boundary, holes, ..
+                boundary,
+                holes,
+                on_plot,
+                ..
             } = &s.form
             {
-                let a = |p: &[glam::DVec2]| creabim_core::polygon::signed_area2(p).abs() / 2.0;
-                f.paved += a(boundary) - holes.iter().map(|h| a(h)).sum::<f64>();
-                if let Some(o) = &open {
-                    f.paved_under += o.shared_with(boundary, holes);
+                let share = plot.share(boundary, holes, *on_plot);
+                f.paved += share.counted;
+                f.paved_elsewhere += share.elsewhere;
+                for n in share.on {
+                    if !f.paved_on.contains(&n) {
+                        f.paved_on.push(n);
+                    }
                 }
+                let mut under = plot.counted_in(boundary, holes, *on_plot, &outlines);
+                if let Some(o) = &open {
+                    under += o.shared_with(boundary, holes);
+                }
+                f.paved_under += under.min(share.counted);
             }
         }
     }
@@ -213,6 +242,64 @@ pub fn figures(model: &Model) -> Figures {
         }
     }
     f
+}
+
+/// What the existing buildings on the plot cover, m²: each square metre
+/// once, and none the building itself stands on (its own `built_up`).
+fn existing_area(
+    model: &Model,
+    standing: &[(Vec<glam::DVec2>, Vec<Vec<glam::DVec2>>)],
+    open: Option<&crate::openprint::OpenPrint>,
+) -> f64 {
+    if standing.is_empty() {
+        return 0.0;
+    }
+    // every outline with its courtyards after it
+    let mut polys: Vec<&[glam::DVec2]> = vec![];
+    let mut spans = vec![];
+    for (b, holes) in standing {
+        let at = polys.len();
+        polys.push(b);
+        polys.extend(holes.iter().map(|h| h.as_slice()));
+        spans.push((at, polys.len()));
+    }
+    let in_any = |f: &dyn Fn(usize) -> bool| {
+        spans
+            .iter()
+            .any(|&(at, end)| f(at) && !(at + 1..end).any(f))
+    };
+    let all = crate::openprint::area_where(&polys, |f| in_any(&|k| f[k]));
+    let print = match open {
+        Some(o) => Footprint::of_open(o),
+        None => first_walled(model).and_then(|level| {
+            let here: Vec<&creabim_core::Wall> = model
+                .iter()
+                .filter_map(|e| match &e.kind {
+                    ElementKind::Wall(w) if w.level == level => Some(w),
+                    _ => None,
+                })
+                .collect();
+            Footprint::of(&here)
+        }),
+    };
+    let shared = print.map_or(0.0, |fp| {
+        let (lo, hi) = fp.bounds();
+        let near = standing.iter().any(|(b, _)| {
+            let (blo, bhi) = b
+                .iter()
+                .fold((b[0], b[0]), |(l, h), p| (l.min(*p), h.max(*p)));
+            blo.cmple(hi).all() && lo.cmple(bhi).all()
+        });
+        if !near {
+            return 0.0;
+        }
+        let n = fp
+            .cells()
+            .filter(|p| in_any(&|k| creabim_core::polygon::contains(polys[k], *p)))
+            .count();
+        n as f64 * fp.cell_area()
+    });
+    (all - shared).max(0.0)
 }
 
 /// The area `walls` enclose, themselves with it: the plan is laid on a
@@ -529,6 +616,15 @@ pub fn report(model: &Model) -> Vec<Chapter> {
             },
             m2(f.built_up)
         ),
+        if f.existing > 0.0 {
+            format!(
+                "Jestvujúce stavby na pozemku: {}, zastavaná plocha spolu: {}",
+                m2(f.existing),
+                m2(f.built_total())
+            )
+        } else {
+            String::new()
+        },
         match f.plot {
             Some(p) => format!("Plocha pozemku (z katastra): {}", m2(p)),
             None => format!("Plocha pozemku (z katastra): {FILL}"),
@@ -552,6 +648,7 @@ pub fn report(model: &Model) -> Vec<Chapter> {
         },
         format!("Podlahová plocha miestností spolu: {}", m2(f.floor_area)),
     ];
+    capacity.retain(|l| !l.is_empty());
     for (name, area, rooms) in &f.by_storey {
         capacity.push(format!("{name}: {}, miestností: {rooms}", m2(*area)));
     }
