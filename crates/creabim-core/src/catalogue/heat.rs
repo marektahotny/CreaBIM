@@ -419,6 +419,32 @@ fn thread_dn(t: &str) -> u32 {
     }
 }
 
+/// The seasonal performance factor of a heat pump for space heating: the
+/// maker's SCOP (EN 14825, average climate) at flow water 35 °C up to a
+/// flow of 35 °C, above that at 55 °C (the makers print no other, and the
+/// lower number is the safe one). None where the catalogue prints none.
+pub fn seasonal(kind: HeatKind, size: u32, t_flow: f64) -> Option<f64> {
+    if !kind.is_heat_pump() {
+        return None;
+    }
+    let (w35, w55) = if kind.is_midea() {
+        super::midea::arctic(size).scop
+    } else {
+        AQUAREA.iter().find(|a| a.size == size)?.scop
+    };
+    let v = if t_flow <= 35.0 { w35 } else { w55 };
+    (v > 0.0).then_some(v)
+}
+
+/// COP of water heating (EN 16147, average climate) of a heat pump's
+/// indoor unit with its own tank; none where the maker prints none.
+pub fn seasonal_dhw(kind: HeatKind, size: u32) -> Option<f64> {
+    (kind.is_midea() && kind.is_heat_pump())
+        .then(|| tank_litres(kind))
+        .flatten()
+        .map(|l| super::midea::dhw_cop(size, l as u32))
+}
+
 /// One Panasonic Aquarea bi-bloc kit, as its catalogue prints it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Aquarea {
@@ -1844,5 +1870,19 @@ mod tests {
             Some((HeatKind::HpIndoorMideaTank240, 16))
         );
         assert_eq!(from_key("heat-xyz-1"), None);
+    }
+
+    /// George 2026-12-30: the energy rating takes the designed heat
+    /// pump's own seasonal factor.
+    #[test]
+    fn the_seasonal_factor_is_the_makers() {
+        assert_eq!(seasonal(HeatKind::HpOutdoorMidea, 8, 35.0), Some(5.14));
+        assert_eq!(seasonal(HeatKind::HpIndoorMidea, 8, 45.0), Some(3.29));
+        assert_eq!(seasonal(HeatKind::HpOutdoor, 3, 35.0), Some(5.07));
+        assert_eq!(seasonal(HeatKind::Boiler, 8, 35.0), None);
+        assert_eq!(seasonal_dhw(HeatKind::HpIndoorMideaTank190, 8), Some(3.02));
+        assert_eq!(seasonal_dhw(HeatKind::HpIndoorMideaTank240, 6), Some(3.34));
+        assert_eq!(seasonal_dhw(HeatKind::HpIndoorMideaTank240, 14), Some(3.0));
+        assert_eq!(seasonal_dhw(HeatKind::HpIndoorMidea, 8), None);
     }
 }
