@@ -157,7 +157,7 @@ impl Desk {
             add(&mut c, ms);
         }
         let (mut calm, mut n) = (0, 0);
-        while calm < 3 && n < 4000 {
+        while calm < 3 && n < 600 {
             let rev = self.app.doc.model().revision();
             let ms = self.frame(vec![], act.filter(|_| first));
             first = false;
@@ -169,6 +169,13 @@ impl Desk {
             } else {
                 calm += 1;
             }
+        }
+        if calm < 3 {
+            eprintln!(
+                "NEUSTÁLILO SA: busy {}, revision {}",
+                self.app.builds.busy(),
+                self.app.doc.model().revision()
+            );
         }
         c.settled = t.elapsed().as_secs_f64() * 1000.0;
         c.spans = crate::actlog::take_slow()
@@ -444,7 +451,10 @@ fn menu_list(app: &CreaBimApp) -> Vec<(String, String)> {
         }
     }
     let mut seen = std::collections::HashSet::new();
-    list.retain(|(_, id)| seen.insert(id.clone()));
+    // nothing asks the internet, nothing closes
+    list.retain(|(_, id)| {
+        !matches!(id.as_str(), "app.updates" | "app.exit") && seen.insert(id.clone())
+    });
     list
 }
 
@@ -460,6 +470,7 @@ fn menu(d: &mut Desk) -> usize {
             d.show(front);
             d.app.status.clear();
             let rev = d.app.doc.model().revision();
+            eprintln!("» {label} [{id}]");
             let c = d.step(vec![], Some(&|app: &mut CreaBimApp, ctx: &egui::Context| app.run_action(ctx, &id)));
             // with its window open and the mouse moving
             let p = egui::pos2(900.0, 500.0);

@@ -612,8 +612,48 @@ impl raw_window_handle::HasDisplayHandle for Owner {
     }
 }
 
+/// The file picker of the tests: nobody is there to answer it, so picking
+/// is cancelled, and saving goes to the folder `SWEEP_SAVE` if set.
+#[cfg(test)]
+pub struct NobodysDialog(std::path::PathBuf);
+
+#[cfg(test)]
+impl NobodysDialog {
+    pub fn set_title(self, _: impl Into<String>) -> Self {
+        self
+    }
+    pub fn add_filter(self, _: impl Into<String>, _: &[impl ToString]) -> Self {
+        self
+    }
+    pub fn set_directory(self, _: impl AsRef<Path>) -> Self {
+        self
+    }
+    pub fn set_file_name(self, name: impl Into<String>) -> Self {
+        Self(name.into().into())
+    }
+    pub fn pick_file(self) -> Option<std::path::PathBuf> {
+        None
+    }
+    pub fn pick_files(self) -> Option<Vec<std::path::PathBuf>> {
+        None
+    }
+    pub fn pick_folder(self) -> Option<std::path::PathBuf> {
+        std::env::var_os("SWEEP_SAVE").map(std::path::PathBuf::from)
+    }
+    pub fn save_file(self) -> Option<std::path::PathBuf> {
+        Some(Path::new(&std::env::var_os("SWEEP_SAVE")?).join(self.0))
+    }
+}
+
+/// [`NobodysDialog`] in place of the system's file picker.
+#[cfg(test)]
+pub fn file_dialog() -> NobodysDialog {
+    NobodysDialog(std::path::PathBuf::new())
+}
+
 /// The system's file picker, owned by the main window (see
 /// [`remember_main_window`]); use it instead of `rfd::FileDialog::new()`.
+#[cfg(not(test))]
 pub fn file_dialog() -> rfd::FileDialog {
     let d = rfd::FileDialog::new();
     #[cfg(windows)]

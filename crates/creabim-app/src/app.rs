@@ -16163,6 +16163,8 @@ impl eframe::App for CreaBimApp {
             || (self.plan.modal.as_ref()).is_some_and(|m| m.stage() == crate::modal::Stage::Follow);
         self.frame_waits = if carried { FRAME_WAITS / 2.0 } else { FRAME_WAITS };
         self.memo.hold = carried;
+        // also what no view on screen asks for any more
+        self.builds.poll();
         crate::files::remember_main_window(frame);
         // started by an update: say from which version (and tell the
         // version that closed that this one is up)
