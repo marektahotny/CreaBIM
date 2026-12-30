@@ -617,7 +617,7 @@ impl Looks {
                 width: self.weights.hatch,
                 ..s
             };
-            for (a, b) in pattern_lines(&p, &loops[0], map.k()) {
+            for (a, b) in pattern_lines_kept(&p, &loops[0], map.k()).iter().copied() {
                 for (a, b) in crate::parts::clip_line(loops, a, b) {
                     let seg = [map.to_paper(a), map.to_paper(b)];
                     match c {
@@ -814,7 +814,7 @@ impl Looks {
                 gray: 0.2 + 0.8 * fade as f64,
                 ..Stroke::solid(self.weights.hatch, 0.2)
             };
-            for (a, b) in pattern_lines(&p, points, map.k()) {
+            for (a, b) in pattern_lines_kept(&p, points, map.k()).iter().copied() {
                 canvas.line(&[map.to_paper(a), map.to_paper(b)], s);
             }
         }
@@ -849,7 +849,7 @@ impl Looks {
                 width: self.weights.hatch,
                 ..s
             };
-            for (a, b) in pattern_lines(&p, points, map.k()) {
+            for (a, b) in pattern_lines_kept(&p, points, map.k()).iter().copied() {
                 let seg = [map.to_paper(a), map.to_paper(b)];
                 match c {
                     Some(c) => canvas.line_rgb(&seg, s, c),
@@ -914,6 +914,43 @@ fn corners(lo: glam::DVec3, hi: glam::DVec3) -> impl Iterator<Item = glam::DVec3
 /// The most lines one pattern draws in one fill; finer than that it
 /// would only be grey, so it is left as its background.
 const MAX_PATTERN_LINES: usize = 20_000;
+
+/// [`pattern_lines`], kept: a sheet on the screen draws the same hatches
+/// on every frame (on a real sheet of sections 0.1 s a frame).
+pub fn pattern_lines_kept(
+    p: &HatchPattern,
+    polygon: &[DVec2],
+    k: f64,
+) -> std::rc::Rc<Vec<(DVec2, DVec2)>> {
+    use std::hash::{Hash, Hasher};
+    type Lines = std::rc::Rc<Vec<(DVec2, DVec2)>>;
+    /// Lines kept at most (32 bytes each); past it all are forgotten.
+    const KEPT: usize = 2_000_000;
+    thread_local! {
+        static HATCHES: std::cell::RefCell<(std::collections::HashMap<u64, Lines>, usize)> =
+            std::cell::RefCell::new(Default::default());
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    format!("{p:?}").hash(&mut h);
+    k.to_bits().hash(&mut h);
+    for q in polygon {
+        (q.x.to_bits(), q.y.to_bits()).hash(&mut h);
+    }
+    let key = h.finish();
+    HATCHES.with_borrow_mut(|(kept, lines)| {
+        if let Some(l) = kept.get(&key) {
+            return l.clone();
+        }
+        let l = Lines::new(pattern_lines(p, polygon, k));
+        if *lines + l.len() > KEPT {
+            kept.clear();
+            *lines = 0;
+        }
+        *lines += l.len() + 1;
+        kept.insert(key, l.clone());
+        l
+    })
+}
 
 /// The lines of a pattern clipped to `polygon` (drawing units), with
 /// `k` paper millimetres per drawing unit. Dots come back as very short

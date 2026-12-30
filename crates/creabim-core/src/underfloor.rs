@@ -1550,7 +1550,40 @@ pub fn loops_banded(
 /// [`loops_banded`], a single meander laid the other way along its rows
 /// with `flip` (its ends at the door still): where the pipes come
 /// through the door the other way round, so their leads cross none.
+///
+/// Kept for the same room: every edit lays the pipes of the whole house
+/// anew, and most of its rooms are as they were (2026-12-30).
 pub fn loops_banded_flip(
+    outline: &[DVec2],
+    u: &Underfloor,
+    from: Option<DVec2>,
+    bands: &[Vec<DVec2>],
+    flip: bool,
+) -> Vec<Spiral> {
+    type Kept = std::collections::HashMap<String, Vec<Spiral>>;
+    static LAID: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
+    // printed numbers tell one f64 from any other
+    let key = format!("{outline:?}{u:?}{from:?}{bands:?}{flip}");
+    let kept = |f: &mut dyn FnMut(&mut Kept)| {
+        let mut m = LAID.lock().unwrap_or_else(|e| e.into_inner());
+        f(m.get_or_insert_default());
+    };
+    let mut hit = None;
+    kept(&mut |m| hit = m.get(&key).cloned());
+    if let Some(laid) = hit {
+        return laid;
+    }
+    let laid = loops_banded_now(outline, u, from, bands, flip);
+    kept(&mut |m| {
+        if m.len() >= 500 {
+            m.clear();
+        }
+        m.insert(key.clone(), laid.clone());
+    });
+    laid
+}
+
+fn loops_banded_now(
     outline: &[DVec2],
     u: &Underfloor,
     from: Option<DVec2>,

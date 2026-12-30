@@ -880,6 +880,7 @@ dependencies = [
  "gtk",
  "image",
  "naga",
+ "pollster 0.4.0",
  "raw-window-handle",
  "rfd",
  "ron",

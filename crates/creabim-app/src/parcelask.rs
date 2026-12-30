@@ -57,6 +57,7 @@ impl CreaBimApp {
             // built again by hand
             self.drawings.clear();
             self.xray_drawings.clear();
+            self.builds.drop_running();
             if let Some(s) = self.parcel_ask.said.lock().ok().and_then(|mut s| s.take()) {
                 self.status = s;
             }

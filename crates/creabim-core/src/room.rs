@@ -961,13 +961,30 @@ pub fn roof_spaces(tables: &[crate::fireparams::ParamTable]) -> Vec<(String, f64
         .collect()
 }
 
-/// The norm tables of the project (its own over the application's).
-pub fn project_tables(model: &Model) -> Vec<crate::fireparams::ParamTable> {
+/// The norm tables of the project (its own over the application's), put
+/// together once per model revision and application's tables.
+pub fn project_tables(model: &Model) -> std::sync::Arc<Vec<crate::fireparams::ParamTable>> {
+    use std::sync::{Arc, Mutex};
+    type Kept = Option<((u64, usize), Arc<Vec<crate::fireparams::ParamTable>>)>;
+    static KEPT: Mutex<Kept> = Mutex::new(None);
+    let key = (
+        model.revision(),
+        crate::fireparams::app_tables().as_ptr() as usize,
+    );
+    if key.0 != 0 {
+        if let Some((k, t)) = &*KEPT.lock().unwrap_or_else(|e| e.into_inner()) {
+            if *k == key {
+                return t.clone();
+            }
+        }
+    }
     let own = model
         .project_info()
         .map(|(_, p)| p.fire_params.clone())
         .unwrap_or_default();
-    crate::fireparams::effective(&own)
+    let tables = Arc::new(crate::fireparams::effective(&own));
+    *KEPT.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, tables.clone()));
+    tables
 }
 
 /// The roof space's Ru over ceiling `c`, m²K/W, by its row of table 9;

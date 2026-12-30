@@ -2,6 +2,7 @@
 //! drawing tools. Edits made here are ordinary model edits, so the 3D view
 //! and any other open view update at once.
 
+use crate::app::memo::Later;
 use crate::boxsel;
 use crate::commands::Command;
 use crate::handles::{self, PaneInput};
@@ -514,6 +515,9 @@ pub struct PlanState {
     pub in_view: Option<ElementId>,
     /// Pan and zoom per view: centre in drawing units, pixels per metre.
     pub cameras: HashMap<ElementId, (DVec2, f32)>,
+    /// The drawing shown is older than the model: a worker builds the new
+    /// one.
+    pub drawing_behind: bool,
     /// While Divide is open: where it will divide (model lines; true: plans
     /// show it), and each part's size at its middle (MU38).
     pub divide_marks: Vec<(DVec3, DVec3, bool)>,
@@ -784,7 +788,9 @@ pub struct PlanState {
     pub xray: HashSet<ElementId>,
     /// Each view's model as its view rays pick from, with the revision it
     /// was built at.
-    pick_scenes: HashMap<ElementId, (u64, Arc<Vec<SceneItem>>)>,
+    pick_scenes: HashMap<ElementId, Later<u64, Arc<Vec<SceneItem>>>>,
+    /// The window, when work may go to a worker (none in tests).
+    pub workers: Option<egui::Context>,
     /// Each 3D view's frame and snaps for the Align tool, with the
     /// revision they were made at.
     axo_snaps: HashMap<ElementId, (u64, Arc<(creabim_geom::section::AxoFrame, Snapper)>)>,
@@ -898,6 +904,7 @@ impl Default for PlanState {
         Self {
             in_view: None,
             cameras: HashMap::new(),
+            drawing_behind: false,
             divide_marks: vec![],
             divide_labels: vec![],
             divide_guides: false,
@@ -1007,6 +1014,7 @@ impl Default for PlanState {
             hover: None,
             xray: HashSet::new(),
             pick_scenes: HashMap::new(),
+            workers: None,
             axo_snaps: HashMap::new(),
             centre_lines: HashMap::new(),
             types: HashMap::new(),
@@ -1978,14 +1986,22 @@ fn show_pane(
             Some(ElementKind::View(v)) if v.fire_distances
         );
         if !shown {
-            for id in selection.active.iter().chain(&selection.others) {
-                if matches!(
-                    doc.model().get(*id).map(|e| &e.kind),
-                    Some(ElementKind::Opening(_))
-                ) {
-                    for item in selected_pnp(doc.model(), level, *id, mm) {
-                        draw_item(&painter, &xf, &item, false, mm);
-                    }
+            let openings: Vec<ElementId> = selection
+                .active
+                .iter()
+                .chain(&selection.others)
+                .copied()
+                .filter(|id| {
+                    matches!(
+                        doc.model().get(*id).map(|e| &e.kind),
+                        Some(ElementKind::Opening(_))
+                    )
+                })
+                .collect();
+            if !openings.is_empty() {
+                let workers = state.workers.clone();
+                for item in selected_pnps(workers.as_ref(), doc.model(), level, &openings, mm) {
+                    draw_item(&painter, &xf, &item, false, mm);
                 }
             }
         }
@@ -2252,7 +2268,22 @@ fn show_pane(
         _ => vec![],
     };
     if matches!(kind, PaneKind::Plan { .. } | PaneKind::Section { .. }) {
-        refresh_snaps(state, doc.model(), view, plan, &exclude);
+        // only where the pointer works: a drawing beside the one drawn in
+        // gets its snaps when the pointer comes to it
+        let works = ui.rect_contains_pointer(rect)
+            || response.hovered()
+            || response.dragged()
+            || response.clicked()
+            || state.grip.is_some()
+            || state.modal.as_ref().is_some_and(|m| m.pane == Some(view));
+        if works {
+            refresh_snaps(state, doc.model(), view, plan, &exclude);
+        } else {
+            state
+                .snaps
+                .entry(view)
+                .or_insert_with(|| (0, vec![], Snapper::new()));
+        }
         // the drawings' lines near the pointer, to snap to
         if let (Some(h), Some((_, _, s))) = (response.hover_pos(), state.snaps.get_mut(&view)) {
             s.focus(
@@ -2674,7 +2705,7 @@ fn show_pane(
         // the box the selected element's body covers, for elements
         // measured by their sides (equipment, stairs…)
         let foot = selection.active.and_then(|id| {
-            let scene = cached_pick_scene(state, doc, view);
+            let (scene, _) = cached_pick_scene(state, doc, view);
             let (lo, hi) = scene
                 .iter()
                 .filter(|it| it.id == id)
@@ -5155,7 +5186,7 @@ fn pane_centre_lines(
         _ => return Arc::new(vec![]),
     };
     let drawn: HashSet<ElementId> = plan.items.iter().map(|i| i.id()).collect();
-    let scene = cached_pick_scene(state, doc, view);
+    let (scene, current) = cached_pick_scene(state, doc, view);
     let to_pane = |p: DVec3| model_to_pane(space, p);
     let lines: Vec<crate::aligntool::CentreLine> =
         crate::centres::all(doc.model(), &scene, &|id| drawn.contains(&id))
@@ -5166,7 +5197,9 @@ fn pane_centre_lines(
             })
             .collect();
     let lines = Arc::new(lines);
-    state.centre_lines.insert(view, (rev, lines.clone()));
+    if current {
+        state.centre_lines.insert(view, (rev, lines.clone()));
+    }
     lines
 }
 
@@ -5193,11 +5226,13 @@ fn axo_frame_snaps(
     };
     let frame = creabim_geom::section::AxoFrame::new(doc.model(), *azimuth, *altitude);
     let hidden = hidden.hidden_set(doc.model());
-    let scene = cached_pick_scene(state, doc, view);
+    let (scene, current) = cached_pick_scene(state, doc, view);
     let mut snapper = Snapper::from_scene(&scene, &[]);
     snapper.add_grids(doc.model(), &hidden);
     let fs = Arc::new((frame, snapper));
-    state.axo_snaps.insert(view, (rev, fs.clone()));
+    if current {
+        state.axo_snaps.insert(view, (rev, fs.clone()));
+    }
     Some(fs)
 }
 
@@ -5219,7 +5254,7 @@ fn axo_align_under(
         .levels()
         .map(|(e, l)| (e.id, l.elevation))
         .min_by(|a, b| a.1.abs().total_cmp(&b.1.abs()));
-    let scene = cached_pick_scene(state, doc, view);
+    let (scene, _) = cached_pick_scene(state, doc, view);
     let (frame, snapper) = (&fs.0, &fs.1);
     let (o, d) = frame.ray(xf.to_world(p));
     let chosen = state.hover.as_ref().and_then(|h| h.at(Pane::View(view), p));
@@ -5246,50 +5281,63 @@ fn axo_align_under(
 /// The element a section or 3D view shows at drawing point `p`, found by
 /// casting the viewing ray through the model.
 fn ray_pick(doc: &Document, view: ElementId, kind: PaneKind, p: DVec2) -> Option<ElementId> {
-    let scene = pick_scene(doc, view);
+    let scene = pick_scene(doc.model(), view);
     ray_pick_all(doc.model(), &scene, view, kind, p, None)
         .first()
         .copied()
 }
 
 /// The model view `view` picks from: what it leaves out is not in it.
-fn pick_scene(doc: &Document, view: ElementId) -> Vec<SceneItem> {
+fn pick_scene(model: &creabim_core::Model, view: ElementId) -> Arc<Vec<SceneItem>> {
     // what the view leaves out can't be clicked in it, and isn't in the
     // model its drawing was made from
-    let (hidden, axo) = match doc.model().get(view).map(|e| &e.kind) {
+    let (hidden, axo) = match model.get(view).map(|e| &e.kind) {
         Some(ElementKind::View(v)) => (
-            creabim_core::visibility::ViewHidden::left_out(doc.model(), v),
+            creabim_core::visibility::ViewHidden::left_out(model, v),
             matches!(v.kind, creabim_core::ViewKind::Axonometric { .. }),
         ),
         _ => Default::default(),
     };
-    let model = creabim_core::visibility::without(doc.model(), &hidden);
-    let mut scene = creabim_geom::build_scene(&model);
-    scene.retain(|s| !hidden.contains(&s.id));
+    let without = creabim_core::visibility::without(model, &hidden);
+    // the scene the 3D view and the sections are drawn from, built once
+    let scene = creabim_geom::shared_scene(&without);
+    if hidden.is_empty() && !axo {
+        return scene;
+    }
+    let mut scene: Vec<SceneItem> = scene
+        .iter()
+        .filter(|s| !hidden.contains(&s.id))
+        .cloned()
+        .collect();
     // a 3D view's crop boxes cut its drawing, and what they cut away
     // can't be clicked either
     if axo {
-        let boxes = creabim_geom::cropbox::active(doc.model(), Some(view));
-        creabim_geom::cropbox::crop_scene(doc.model(), &mut scene, &boxes);
+        let boxes = creabim_geom::cropbox::active(model, Some(view));
+        creabim_geom::cropbox::crop_scene(model, &mut scene, &boxes);
     }
-    scene
+    Arc::new(scene)
 }
 
-/// [`pick_scene`], kept until the model changes.
+/// [`pick_scene`], kept until the model changes. After a change a worker
+/// makes the next one, and the last one picks meanwhile: the pointer over
+/// a drawing never waits for the whole model (George 2026-12-30). Also
+/// whether it is of the model as it stands.
 fn cached_pick_scene(
     state: &mut PlanState,
     doc: &Document,
     view: ElementId,
-) -> Arc<Vec<SceneItem>> {
-    let rev = doc.model().revision();
-    match state.pick_scenes.get(&view) {
-        Some((r, s)) if *r == rev => s.clone(),
-        _ => {
-            let s = Arc::new(pick_scene(doc, view));
-            state.pick_scenes.insert(view, (rev, s.clone()));
-            s
-        }
-    }
+) -> (Arc<Vec<SceneItem>>, bool) {
+    let workers = state.workers.clone();
+    let model = doc.model();
+    let slot = state.pick_scenes.entry(view).or_default();
+    let scene = slot
+        .get(workers.as_ref(), model.revision(), || {
+            let model = model.clone();
+            move || pick_scene(&model, view)
+        })
+        .cloned()
+        .unwrap_or_default();
+    (scene, slot.of() == Some(model.revision()))
 }
 
 /// Every element the viewing ray through drawing point `p` passes, nearest
@@ -5405,13 +5453,14 @@ fn under_pointer(
             }
         }
     }
-    let scene = cached_pick_scene(state, doc, view);
+    let (scene, _) = cached_pick_scene(state, doc, view);
     let drawn: HashSet<ElementId> = match kind {
         PaneKind::Plan { .. } => plan.items.iter().map(|i| i.id()).collect(),
         _ => HashSet::new(),
     };
     for id in ray_pick_all(doc.model(), &scene, view, kind, p, Some(&drawn)) {
-        if !under.contains(&id) {
+        // the scene may be of a moment ago
+        if !under.contains(&id) && doc.model().get(id).is_some() {
             under.push(id);
         }
     }
@@ -6732,10 +6781,12 @@ fn refresh_snaps(
             .is_some_and(|m| m.pane == Some(view) && m.freezes_snaps());
     // built once per model change with everything in it; what is left out
     // (the selection) is only hidden, so selecting builds nothing (MU39)
+    // (nor from a drawing older than the model, while the new one is built)
     let fresh = state
         .snaps
         .get(&view)
-        .is_some_and(|(r, _, _)| *r == revision || dragging);
+        .is_some_and(|(r, _, _)| *r == revision || dragging || state.drawing_behind);
+    let revision = if state.drawing_behind { 0 } else { revision };
     if !fresh {
         let _p = crate::app::Perf::new("plan snaps: build");
         // a valve's symbol is no snap: its strokes crowd the fixtures'
@@ -7578,6 +7629,11 @@ fn draw_metric_grid(painter: &egui::Painter, xf: &Xf) {
         25.0
     };
     let (lo, hi) = xf.world_bounds();
+    // a camera gone out of the world (a point typed with a slip) would
+    // step for ever: past 2^53 adding a metre changes nothing
+    if !(lo.is_finite() && hi.is_finite()) || lo.abs().max(hi.abs()).max_element() > 1e9 {
+        return;
+    }
     let stroke = Stroke::new(1.0, Color32::from_gray(236));
     let mut x = (lo.x / step).floor() * step;
     while x <= hi.x {
@@ -7935,29 +7991,34 @@ pub fn view_overrides(model: &creabim_core::Model, view: ElementId) -> HashMap<E
     out
 }
 
-/// The fire-dangerous space of a selected opening, kept while the model
-/// stands as it is.
-fn selected_pnp(
+/// The fire-dangerous spaces of the openings selected on `level`. Those
+/// of the whole storey are worked out together by a worker (each opening
+/// on its own took as long as all of them).
+fn selected_pnps(
+    workers: Option<&egui::Context>,
     model: &creabim_core::Model,
     level: ElementId,
-    id: ElementId,
+    openings: &[ElementId],
     mm: f64,
 ) -> Vec<PlanItem> {
-    type Key = (u64, ElementId, ElementId, u64);
+    use creabim_geom::firedistance::{items_of, spaces, Pnp};
     thread_local! {
-        static CACHE: std::cell::RefCell<Vec<(Key, Vec<PlanItem>)>> =
-            const { std::cell::RefCell::new(Vec::new()) };
+        static KEPT: std::cell::RefCell<HashMap<ElementId, Later<u64, Vec<Pnp>>>> =
+            std::cell::RefCell::new(HashMap::new());
     }
-    let key = (model.revision(), level, id, mm.to_bits());
-    CACHE.with(|c| {
-        let mut c = c.borrow_mut();
-        if let Some(hit) = c.iter().find(|(k, _)| *k == key) {
-            return hit.1.clone();
-        }
-        let items = creabim_geom::firedistance::items(model, level, Some(id), mm);
-        c.retain(|(k, _)| k.0 == key.0);
-        c.push((key, items.clone()));
-        items
+    KEPT.with_borrow_mut(|k| {
+        let all = k
+            .entry(level)
+            .or_default()
+            .get(workers, model.revision(), || {
+                let model = model.clone();
+                move || spaces(&model, Some(level), None)
+            });
+        all.into_iter()
+            .flatten()
+            .filter(|p| openings.iter().any(|id| p.members.contains(id)))
+            .flat_map(|p| items_of(p, mm))
+            .collect()
     })
 }
 
@@ -8236,8 +8297,8 @@ pub fn draw_item_with(
             // the view turns it off
             if !dense && !o.hatch_off {
                 let stroke = Stroke::new(0.6, grey(70));
-                for (a, b) in creabim_geom::plan::hatch_lines(*pattern, points, hatch) {
-                    painter.line_segment([xf.to_screen(a), xf.to_screen(b)], stroke);
+                for (a, b) in creabim_geom::plan::hatch_lines_kept(*pattern, points, hatch).iter() {
+                    painter.line_segment([xf.to_screen(*a), xf.to_screen(*b)], stroke);
                 }
             }
         }
@@ -11253,25 +11314,73 @@ fn slab_at(slabs: &[(ElementId, Vec<DVec2>)], p: DVec2) -> Option<ElementId> {
         .map(|(id, _)| *id)
 }
 
+/// The triangles filling an outline: by its own corners, or as bands
+/// where it crosses itself.
+enum Filled {
+    Corners(Vec<[usize; 3]>),
+    Bands(Vec<[DVec2; 3]>),
+}
+
+/// [`Filled`] of `points`, kept: the same fills are painted every frame.
+fn filled(points: &[DVec2]) -> std::rc::Rc<Filled> {
+    const KEPT: usize = 40_000;
+    thread_local! {
+        static FILLS: std::cell::RefCell<HashMap<u64, std::rc::Rc<Filled>>> =
+            std::cell::RefCell::new(HashMap::new());
+    }
+    // mixed as SplitMix does: every fill's outline is read every frame
+    let mut key = points.len() as u64;
+    for v in points.iter().flat_map(|p| [p.x, p.y]) {
+        key = (key ^ v.to_bits()).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        key ^= key >> 29;
+    }
+    FILLS.with_borrow_mut(|m| {
+        if let Some(f) = m.get(&key) {
+            return f.clone();
+        }
+        let tris = triangulate(points);
+        let f = std::rc::Rc::new(if creabim_core::polygon::covers(points, &tris) {
+            Filled::Corners(tris)
+        } else {
+            Filled::Bands(creabim_core::polygon::banded(points))
+        });
+        if m.len() >= KEPT {
+            m.clear();
+        }
+        m.insert(key, f.clone());
+        f
+    })
+}
+
 pub fn fill_polygon(painter: &egui::Painter, xf: &Xf, points: &[DVec2], fill: Color32) {
+    // nothing of it in the pane: most of a drawing zoomed into
+    let on_screen =
+        egui::Rect::from_points(&points.iter().map(|p| xf.to_screen(*p)).collect::<Vec<_>>());
+    if !painter.clip_rect().intersects(on_screen) {
+        return;
+    }
     // filled whole even where its outline crosses itself (an elevation's
     // roof round a hood, George 2026-12-05)
     let mut mesh = egui::Mesh::default();
-    let tris = triangulate(points);
-    if creabim_core::polygon::covers(points, &tris) {
-        for p in points {
-            mesh.colored_vertex(xf.to_screen(*p), fill);
-        }
-        for [a, b, c] in tris {
-            mesh.add_triangle(a as u32, b as u32, c as u32);
-        }
-    } else {
-        for t in creabim_core::polygon::banded(points) {
-            let at = mesh.vertices.len() as u32;
-            for p in t {
-                mesh.colored_vertex(xf.to_screen(p), fill);
+    match &*filled(points) {
+        Filled::Corners(tris) => {
+            mesh.reserve_vertices(points.len());
+            mesh.reserve_triangles(tris.len());
+            for p in points {
+                mesh.colored_vertex(xf.to_screen(*p), fill);
             }
-            mesh.add_triangle(at, at + 1, at + 2);
+            for [a, b, c] in tris {
+                mesh.add_triangle(*a as u32, *b as u32, *c as u32);
+            }
+        }
+        Filled::Bands(bands) => {
+            for t in bands {
+                let at = mesh.vertices.len() as u32;
+                for p in t {
+                    mesh.colored_vertex(xf.to_screen(*p), fill);
+                }
+                mesh.add_triangle(at, at + 1, at + 2);
+            }
         }
     }
     painter.add(egui::Shape::mesh(mesh));
@@ -13900,7 +14009,7 @@ mod tests {
         );
         let view = axo.id;
         doc.commit(Transaction::new("view").insert(axo)).unwrap();
-        assert!(pick_scene(&doc, view).iter().any(|s| s.id == wall));
+        assert!(pick_scene(doc.model(), view).iter().any(|s| s.id == wall));
         // a box over the north half of the house: the south wall (y = 0)
         // is cut away
         let b = creabim_core::CropBox::new(
@@ -13910,7 +14019,7 @@ mod tests {
         );
         doc.commit(Transaction::new("crop").insert(Element::new("Box", ElementKind::CropBox(b))))
             .unwrap();
-        let scene = pick_scene(&doc, view);
+        let scene = pick_scene(doc.model(), view);
         assert!(
             !scene.iter().any(|s| s.id == wall),
             "cut away, not pickable"

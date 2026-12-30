@@ -100,6 +100,22 @@ pub fn hatch_lines(hatch: Hatch, polygon: &[DVec2], spacing: f64) -> Vec<(DVec2,
     )
 }
 
+/// [`hatch_lines`], kept for the next frame that draws the same.
+pub fn hatch_lines_kept(
+    hatch: Hatch,
+    polygon: &[DVec2],
+    spacing: f64,
+) -> std::rc::Rc<Vec<(DVec2, DVec2)>> {
+    if spacing <= 0.0 {
+        return Default::default();
+    }
+    crate::looks::pattern_lines_kept(
+        &creabim_core::styles::builtin_pattern(hatch),
+        polygon,
+        creabim_core::styles::BASE_SPACING / spacing,
+    )
+}
+
 fn point_in(p: DVec2, poly: &[DVec2]) -> bool {
     let mut inside = false;
     let n = poly.len();
