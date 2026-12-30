@@ -2013,8 +2013,34 @@ fn set(model: &Model, frame: bool) -> Option<(Transaction, Made)> {
     // the material take-off, every material of every construction
     schedule(&mut b, ScheduleCategory::Materials, "Material take-off");
     let list = schedule(&mut b, ScheduleCategory::Documents, "List of documentation");
-    b.sheet("A00_TXT_001".into(), tr("List of documentation"), &[list]);
+    list_renumbered(&mut b);
+    b.sheet(
+        crate::doclist::LIST_NUMBER.into(),
+        tr("List of documentation"),
+        &[list],
+    );
     (b.made != Made::default() || b.fixed).then_some((b.tx, b.made))
+}
+
+/// The list of documentation of an older project (`A00_TXT_001`) takes
+/// the number annex 24 gives it, so the set makes no second one.
+fn list_renumbered(b: &mut Builder) {
+    use crate::doclist::{LIST_NUMBER, OLD_LIST_NUMBER};
+    let of = |b: &Builder, n: &str| {
+        b.m.iter()
+            .find(|e| matches!(&e.kind, ElementKind::Sheet(s) if s.number == n))
+            .map(|e| e.id)
+    };
+    if of(b, LIST_NUMBER).is_some() {
+        return;
+    }
+    if let Some(id) = of(b, OLD_LIST_NUMBER) {
+        b.edit(id, |e| {
+            if let ElementKind::Sheet(s) = &mut e.kind {
+                s.number = LIST_NUMBER.into();
+            }
+        });
+    }
 }
 
 /// The legend of materials of the sections: one of every storey that
@@ -2600,13 +2626,37 @@ mod tests {
     }
 
     #[test]
+    fn an_older_list_of_documentation_is_renumbered_not_doubled() {
+        let mut doc = Document::from_model(creabim_core::sample::sample_house());
+        let (tx, _) = drawing_set(doc.model()).unwrap();
+        doc.commit(tx).unwrap();
+        let sheets = numbers(doc.model()).len();
+        let old = doc
+            .model()
+            .iter()
+            .find(|e| matches!(&e.kind, ElementKind::Sheet(s) if s.number == "A00_AAA"))
+            .unwrap()
+            .clone();
+        let mut e = old.clone();
+        if let ElementKind::Sheet(s) = &mut e.kind {
+            s.number = crate::doclist::OLD_LIST_NUMBER.into();
+        }
+        doc.commit(Transaction::new("old").replace(old, e)).unwrap();
+        let (tx, _) = drawing_set(doc.model()).unwrap();
+        doc.commit(tx).unwrap();
+        let all = numbers(doc.model());
+        assert_eq!(all.len(), sheets);
+        assert!(all.iter().any(|x| x == "A00_AAA"), "{all:?}");
+    }
+
+    #[test]
     fn the_list_of_documentation_lists_every_sheet_by_part() {
         let mut doc = Document::from_model(creabim_core::sample::sample_house());
         let (tx, _) = drawing_set(doc.model()).unwrap();
         doc.commit(tx).unwrap();
         let m = doc.model();
         let all = numbers(m);
-        assert!(all.iter().any(|x| x == "A00_TXT_001"), "{all:?}");
+        assert!(all.iter().any(|x| x == "A00_AAA"), "{all:?}");
         let s = crate::schedule::schedule_by(m, ScheduleCategory::Documents, false);
         assert_eq!(s.listed, all.len());
         let first: Vec<&str> = s.rows.iter().map(|r| r.cells[0].as_str()).collect();
@@ -2728,7 +2778,7 @@ mod tests {
         assert_eq!(
             numbers(&m),
             [
-                "A00_TXT_001",
+                "A00_AAA",
                 "C00_SIT_001",
                 "S01_ASR_001_N01",
                 "S01_ASR_002_N02",
@@ -2809,7 +2859,7 @@ mod tests {
         assert_eq!(
             numbers(&m),
             [
-                "A00_TXT_001",
+                "A00_AAA",
                 "C00_SIT_001",
                 "S01_ASR_001_N01",
                 "S01_ASR_002_REZ",

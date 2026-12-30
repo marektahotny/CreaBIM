@@ -1,8 +1,9 @@
 //! Pipe insulation of heating pipes as the makers make it (George
 //! 2026-11-27: MIRELON, TUBOLIT): the tubes' inner diameters and wall
 //! thicknesses, their order codes, λ; and the least thickness of a
-//! product by vyhláška MH SR č. 14/2016 Z. z. (Slov-Lex, in force since
-//! the first of January 2016): príloha č. 1 gives it at λ 0,035 W/(m·K) at 0 °C by the
+//! product by vyhláška MH SR č. 14/2016 Z. z. (Slov-Lex, in force from
+//! January 2016 to the end of 2026, repealed by act 360/2026 Z. z. § 47; no
+//! decree replaces it yet, so its thicknesses stay as recommended): príloha č. 1 gives it at λ 0,035 W/(m·K) at 0 °C by the
 //! pipe's inner diameter ([`creabim_core::mep::heat_insulation_mm`]);
 //! príloha č. 2 reckons it for any other insulation from the same
 //! resistance per metre of pipe, the surface's included (α2 =

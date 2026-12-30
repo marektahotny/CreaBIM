@@ -2400,7 +2400,7 @@ fn circ_body(
         );
     }
     if r.ql_annex_a {
-        ui.label(t("Heat loss of the pipes by STN 73 6655 annex A (A.2): their insulation (Tubolit DG Plus λ), α = 10 W/(m²K) of vyhláška 14/2016, air 20 °C"));
+        ui.label(t("Heat loss of the pipes by STN 73 6655 annex A (A.2): their insulation (Tubolit DG Plus λ), α = 10 W/(m²K) of vyhláška 14/2016 (repealed from 1. 1. 2027), air 20 °C"));
     } else {
         warn(ui, t("Heat loss of the pipes 7 W/m in risers and 10 W/m along (PilonHydraulika): STN 73 6655 annex A needs hse of STN EN ISO 12241"));
     }

@@ -288,6 +288,10 @@ pub fn heading(project: &ProjectInfo) -> String {
         Some("PSP") => "Projekt stavby",
         Some("PSO") => "Projekt stavby na ohlásenie",
         Some("VPP") => "Vykonávací projekt",
+        Some("SZZ") => "Projektová dokumentácia k zmene stavebného zámeru",
+        Some("PSZ") => "Zmena projektu stavby",
+        Some("DSZ") => "Dokumentácia skutočného zhotovenia stavby",
+        Some("ZDS") => "Zjednodušená dokumentácia stavby (pasport stavby)",
         _ => "",
     };
     if !by_stage.is_empty() {

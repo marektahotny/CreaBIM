@@ -37,12 +37,69 @@ impl ReportsUi {
     }
 }
 
+const KIND_LABEL: &str = "Kind of building (decree 59/2025 as amended by 284/2026)";
+
+/// The kind of building, picked from the decree's classes, and a word of
+/// warning when the project's code is not one of them.
+fn kind_row(ui: &mut egui::Ui, kind: &mut String, hint: &str) {
+    use creabim_core::project::{kind_code, kind_fault, KindFault, BUILDING_KINDS};
+    let t = crate::i18n::t;
+    crate::props::row_wrapped(ui, KIND_LABEL, |ui| {
+        let shown = if kind.trim().is_empty() {
+            egui::RichText::new(hint).weak()
+        } else {
+            egui::RichText::new(kind.as_str())
+        };
+        egui::ComboBox::from_id_salt("reports.kind")
+            .selected_text(shown)
+            .width(ui.available_width())
+            .height(420.0)
+            .show_ui(ui, |ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                ui.selectable_value(kind, String::new(), "-");
+                let mut of = ' ';
+                for (code, name) in BUILDING_KINDS {
+                    let first = code.chars().next().unwrap_or(' ');
+                    if first != of {
+                        of = first;
+                        ui.label(
+                            egui::RichText::new(match first {
+                                '1' => "1  Budovy",
+                                '2' => "2  Inžinierske stavby",
+                                _ => "3  Ostatné pozemné stavby",
+                            })
+                            .strong(),
+                        );
+                    }
+                    let line = format!("{code} – {name}");
+                    if ui
+                        .selectable_label(kind_code(kind) == code, line.as_str())
+                        .clicked()
+                    {
+                        *kind = line;
+                    }
+                }
+            });
+    });
+    let said = match kind_fault(kind) {
+        None => return,
+        Some(KindFault::Retired(now)) => format!(
+            "{} {now}",
+            t("This code is not used since 1 January 2027 (decree 284/2026). Now:")
+        ),
+        Some(KindFault::Unknown) => {
+            t("The decree 59/2025 has no such code; pick one from the list.").to_string()
+        }
+    };
+    ui.label(egui::RichText::new(said).color(ui.visuals().warn_fg_color));
+}
+
 /// The identification rows: label, field, a sample of what goes there.
 fn id_fields(d: &mut ProjectInfo) -> [(&'static str, &mut String, &'static str); 7] {
     [
         ("Construction ID", &mut d.building_id, "24XY456"),
         (
-            "Kind of building (decree 59/2025)",
+            KIND_LABEL,
             &mut d.building_kind,
             "1111 – Jednobytové budovy",
         ),
@@ -218,7 +275,7 @@ impl CreaBimApp {
                                 egui::TextEdit::singleline(prefix).hint_text("24XY456_PSP_01_1111"),
                             )
                             .on_hover_text(t(
-                                "What the files start with, by annex 24 of the decree 60/2025 Z. z. (shared with Export sheets). Empty: the report's number alone, such as B00_TXT_001.docx.",
+                                "What the files start with, by annex 24 of the decree 60/2025 Z. z. (shared with Export sheets). Empty: the report's number alone, such as B00_SPR.docx.",
                             ));
                         });
                         ui.add_space(6.0);
@@ -236,6 +293,10 @@ impl CreaBimApp {
                                     } else {
                                         auto.clone()
                                     };
+                                    if label == KIND_LABEL {
+                                        kind_row(ui, v, &hint);
+                                        continue;
+                                    }
                                     crate::props::row_wrapped(ui, label, |ui| {
                                         ui.add(
                                             egui::TextEdit::singleline(v)
@@ -335,10 +396,12 @@ fn annex_rows(ui: &mut egui::Ui, draft: &mut ProjectInfo) {
             .find(|m| m.0 == code)
             .map(|m| m.2.clone())
             .unwrap_or_default();
+        // the code its files carry (E00_HLU_001)
+        let file = creabim_core::project::annex_file_code(code);
         let label = if mark.is_empty() {
-            name.to_string()
+            format!("{name}  ({file})")
         } else {
-            format!("{mark}  {name}")
+            format!("{mark}  {name}  ({file})")
         };
         if ui.checkbox(&mut on, label).changed() {
             changed = true;

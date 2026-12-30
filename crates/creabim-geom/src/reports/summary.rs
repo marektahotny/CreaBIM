@@ -957,10 +957,16 @@ pub fn doc(cx: &Ctx) -> Doc {
         "Podlažnosť (podzemné + nadzemné)".into(),
         format!("{} + {}", f.below, f.above),
     ));
-    let units = if i.building_kind.trim().starts_with("1111") {
-        "1".to_string()
-    } else {
-        cx.text("b.6.byty", "6) Počet bytových jednotiek", FILL.into())
+    let units = match creabim_core::project::kind_code(&i.building_kind) {
+        "1111" => "1".to_string(),
+        code => {
+            let said = match code {
+                "1112" => "2".to_string(),
+                "1113" => "3".to_string(),
+                _ => FILL.into(),
+            };
+            cx.text("b.6.byty", "6) Počet bytových jednotiek", said)
+        }
     };
     rows.push(("Počet bytových jednotiek".into(), units));
     b.push(Block::KeyValues(rows));

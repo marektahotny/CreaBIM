@@ -7,12 +7,16 @@ use serde::{Deserialize, Serialize};
 
 /// The stages of documentation the Slovak Building Act (25/2025
 /// Z. z.) knows, with their codes as file names carry them.
-pub const STAGES: [(&str, &str); 5] = [
+pub const STAGES: [(&str, &str); 9] = [
     ("Stavebný zámer", "SZP"),
     ("Stavebný zámer/Projekt stavby", "SZP/PSP"),
     ("Projekt stavby", "PSP"),
     ("Projekt stavby na ohlásenie", "PSO"),
     ("Vykonávací projekt", "VPP"),
+    ("Zmena stavebného zámeru", "SZZ"),
+    ("Zmena projektu stavby", "PSZ"),
+    ("Dokumentácia skutočného zhotovenia", "DSZ"),
+    ("Zjednodušená dokumentácia stavby (pasport stavby)", "ZDS"),
 ];
 
 /// The code of a stage by its name; none for any other text.
@@ -21,6 +25,175 @@ pub fn stage_code(stage: &str) -> Option<&'static str> {
         .iter()
         .find(|(name, _)| *name == stage.trim())
         .map(|s| s.1)
+}
+
+/// The classes of buildings and structures (triedy) of the decree
+/// 59/2025 Z. z. in the wording of 284/2026 Z. z., in force from
+/// 1 January 2027: the four-digit identification code and the name.
+pub const BUILDING_KINDS: [(&str, &str); 78] = [
+    ("1111", "Jednobytové budovy"),
+    ("1112", "Dvojbytové budovy"),
+    ("1113", "Trojbytové budovy"),
+    ("1120", "Viacbytové budovy"),
+    ("1130", "Iné bytové budovy"),
+    ("1211", "Hotelové budovy"),
+    ("1212", "Iné budovy pre cestovný ruch a ubytovanie"),
+    ("1213", "Budovy verejného stravovania"),
+    ("1220", "Budovy pre administratívu"),
+    ("1230", "Budovy pre obchod a služby"),
+    ("1241", "Budovy pre kultúru"),
+    ("1242", "Budovy pre cirkev"),
+    ("1250", "Budovy pre výchovu a vzdelávanie"),
+    ("1260", "Budovy pre zdravotníctvo"),
+    ("1271", "Budovy pre šport"),
+    ("1272", "Budovy pre rekreáciu"),
+    ("1280", "Budovy pre sociálne služby"),
+    ("1290", "Iné budovy pre vybavenosť"),
+    ("1311", "Budovy potravinárskej výroby"),
+    ("1312", "Budovy spracovateľského priemyslu"),
+    ("1313", "Iné priemyselné budovy"),
+    ("1314", "Sklady"),
+    ("1321", "Poľnohospodárske budovy pre rastlinnú výrobu"),
+    ("1322", "Poľnohospodárske budovy pre živočíšnu výrobu"),
+    ("1323", "Budovy pre lesníctvo a poľovníctvo"),
+    ("1330", "Budovy pre inú výrobu"),
+    ("1410", "Budovy pre dopravnú infraštruktúru"),
+    ("1420", "Budovy pre technickú infraštruktúru"),
+    ("2111", "Diaľnice"),
+    ("2112", "Cesty I. triedy"),
+    ("2113", "Cesty II. triedy a cesty III. triedy"),
+    ("2114", "Miestne cesty a účelové cesty"),
+    ("2121", "Železničné dráhy"),
+    ("2122", "Iné dráhy"),
+    (
+        "2130",
+        "Letiskové stavby a stavby pre letecké pozemné zariadenia",
+    ),
+    ("2141", "Mosty a mimoúrovňové križovania"),
+    ("2142", "Tunely"),
+    ("2150", "Iné stavby a zariadenia dopravnej vybavenosti"),
+    ("2211", "Prístavy, vodné cesty"),
+    (
+        "2212",
+        "Vodné nádrže, priehrady, odkaliská a iné vodné stavby",
+    ),
+    ("2213", "Hydromeliorácie"),
+    ("2214", "Stavby pre zásobovanie vodou"),
+    (
+        "2215",
+        "Stavby pre odpadové vody a vody z povrchového odtoku",
+    ),
+    ("2216", "Historické vodohospodárske diela, fontány"),
+    ("2311", "Rozvody ropy, plynu a iných chemických látok"),
+    ("2312", "Rozvody vody"),
+    ("2313", "Kanalizačné a stokové siete"),
+    ("2314", "Elektronické komunikačné siete"),
+    (
+        "2315",
+        "Prenosové sústavy a distribučné sústavy elektrickej energie",
+    ),
+    ("2316", "Rozvody tepla"),
+    ("2321", "Stavby energetických zdrojov"),
+    (
+        "2322",
+        "Iné stavby a zariadenia technického vybavenia územia",
+    ),
+    ("2411", "Banské stavby a ťažobné zariadenia"),
+    ("2412", "Stavby chemických zariadení"),
+    ("2413", "Stavby ťažkého priemyslu"),
+    ("2420", "Nádrže a silá, priemyselné kolóny a veže"),
+    ("2430", "Samostatné vonkajšie technologické systémy"),
+    ("2511", "Športové ihriská"),
+    ("2512", "Iné športové a rekreačné stavby"),
+    ("2520", "Stavby pre kultúru"),
+    ("2530", "Iné stavby pre vybavenosť"),
+    ("3111", "Pripojovacie plynovody"),
+    ("3112", "Vodovodné prípojky"),
+    ("3113", "Kanalizačné prípojky"),
+    ("3114", "Telekomunikačné prípojky"),
+    ("3115", "Elektrické prípojky"),
+    ("3116", "Tepelné prípojky"),
+    ("3211", "Drobné informačné konštrukcie"),
+    ("3212", "Ostatné informačné konštrukcie"),
+    (
+        "3311",
+        "Zariadenia na výrobu elektriny z obnoviteľných zdrojov",
+    ),
+    (
+        "3312",
+        "Zariadenia na výrobu tepla a chladu z obnoviteľných zdrojov",
+    ),
+    ("3313", "Nabíjacie stanice pre elektromobily"),
+    ("3314", "Iné zmontované výrobky"),
+    ("3411", "Terénne úpravy"),
+    ("3412", "Vonkajšie úpravy"),
+    ("3511", "Drobné stavby prízemné, ak nie sú budovami"),
+    ("3512", "Drobné stavby podzemné"),
+    (
+        "3513",
+        "Drobné stavby na zabezpečenie lesnej výroby a poľovníctva, ak nie sú budovami",
+    ),
+];
+
+/// The codes 284/2026 took out of the decree 59/2025 and what they are
+/// called now.
+const RETIRED_KINDS: [(&str, &str); 17] = [
+    ("1511", "3511"),
+    ("1512", "3512"),
+    ("2115", "2114"),
+    ("2151", "2150"),
+    ("2323", "3114"),
+    ("2324", "3115"),
+    ("2325", "3113"),
+    ("2331", "2321"),
+    ("2332", "2322"),
+    ("2611", "3211"),
+    ("2612", "3212"),
+    ("2711", "3511"),
+    ("2712", "3512"),
+    ("2713", "3311, 3312, 3313"),
+    ("2720", "2512"),
+    ("2811", "3411"),
+    ("2812", "3412"),
+];
+
+/// The code a kind of building starts with ("1111 – Jednobytové
+/// budovy" gives "1111"); empty when it starts with no digit.
+pub fn kind_code(kind: &str) -> &str {
+    let k = kind.trim();
+    let end = k.find(|c: char| !c.is_ascii_digit()).unwrap_or(k.len());
+    &k[..end]
+}
+
+/// What is wrong with a kind of building's code since 1 January 2027.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KindFault {
+    /// The decree has no such class.
+    Unknown,
+    /// It had until the end of 2026; the codes used now.
+    Retired(&'static str),
+}
+
+/// Whether the kind of building `kind` is one the decree 59/2025 knows
+/// from 1 January 2027. Nothing is said of an empty one.
+pub fn kind_fault(kind: &str) -> Option<KindFault> {
+    let code = kind_code(kind);
+    if kind.trim().is_empty() {
+        return None;
+    }
+    if let Some((_, now)) = RETIRED_KINDS.iter().find(|k| k.0 == code) {
+        return Some(KindFault::Retired(now));
+    }
+    // 2321 and 2322 were the gas and water service pipes and now mean
+    // something else: told by the name written with the code
+    if kind.to_lowercase().contains("prípojk") {
+        match code {
+            "2321" => return Some(KindFault::Retired("3111")),
+            "2322" => return Some(KindFault::Retired("3112")),
+            _ => {}
+        }
+    }
+    (!BUILDING_KINDS.iter().any(|k| k.0 == code)).then_some(KindFault::Unknown)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -391,6 +564,23 @@ pub const ANNEXES: [(&str, &str); 18] = [
     ("UOS", "Svetelno-technické riešenie umelého osvetlenia"),
     ("INE", "Iné posúdenie"),
 ];
+
+/// The code annex 24 gives an annex of [`ANNEXES`] in its file's name
+/// (`E00_HLU_001`): the portal's folders carry keys of our own, kept in
+/// the projects as they are. The annex in force names the artificial
+/// lighting STP, the same as the static check's protocol.
+pub fn annex_file_code(key: &str) -> &str {
+    match key {
+        "KSP" | "UOS" => "STP",
+        "GEO" => "GDP",
+        "NVD" => "DEV",
+        "SVT" => "SVP",
+        "HLS" => "HLU",
+        "ROZ" => "IPP",
+        "ENV" => "PEZ",
+        k => k,
+    }
+}
 
 /// The annexes a project has when none are chosen: those the office
 /// ticks for a house (George's portal, 2026-12-05).
@@ -890,6 +1080,47 @@ mod stage_tests {
         assert_eq!(stage_code("Projekt stavby"), Some("PSP"));
         assert_eq!(stage_code(" Vykonávací projekt "), Some("VPP"));
         assert_eq!(stage_code("Planning application"), None);
+        assert_eq!(stage_code("Zmena projektu stavby"), Some("PSZ"));
+    }
+
+    #[test]
+    fn a_kind_of_building_is_checked_against_the_decree() {
+        for (code, name) in BUILDING_KINDS {
+            assert_eq!(kind_fault(&format!("{code} – {name}")), None, "{code}");
+        }
+        assert_eq!(kind_fault(""), None);
+        assert_eq!(kind_fault("1111"), None);
+        assert_eq!(
+            kind_fault("1511 – Drobné stavby prízemné"),
+            Some(KindFault::Retired("3511"))
+        );
+        // the same number, another thing
+        assert_eq!(
+            kind_fault("2321 – Prípojky plynu"),
+            Some(KindFault::Retired("3111"))
+        );
+        assert_eq!(kind_fault("2321 – Stavby energetických zdrojov"), None);
+        assert_eq!(kind_fault("1263 – Školy"), Some(KindFault::Unknown));
+        assert_eq!(kind_fault("rodinný dom"), Some(KindFault::Unknown));
+        // every code named as the present one is in the decree
+        for (old, now) in RETIRED_KINDS {
+            assert!(!BUILDING_KINDS.iter().any(|k| k.0 == old), "{old}");
+            for n in now.split(", ") {
+                assert!(BUILDING_KINDS.iter().any(|k| k.0 == n), "{n}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_annex_has_its_code_of_annex_24() {
+        let codes: Vec<&str> = ANNEXES.iter().map(|a| annex_file_code(a.0)).collect();
+        assert_eq!(
+            codes,
+            [
+                "PBS", "POV", "STP", "GDP", "PAM", "EIA", "EHB", "DEN", "DEV", "SVP", "HGP", "IGP",
+                "HLU", "IPP", "ECB", "PEZ", "STP", "INE"
+            ]
+        );
     }
 }
 
