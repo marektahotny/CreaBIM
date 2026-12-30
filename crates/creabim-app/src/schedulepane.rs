@@ -44,6 +44,40 @@ fn paper_visuals() -> egui::Visuals {
 /// A pending change to one element.
 type Edit = (ElementId, Box<dyn FnOnce(&mut creabim_core::Element)>);
 
+/// The tables measured off the whole building, kept until the model or
+/// the parcels of its map change: they were worked out at every frame, on
+/// a real project over a second each (2026-12-30).
+fn measured(
+    model: &creabim_core::Model,
+    view: ElementId,
+    category: ScheduleCategory,
+    by_type: bool,
+) -> schedule::Schedule {
+    use std::hash::{Hash, Hasher};
+    thread_local! {
+        static KEPT: std::cell::RefCell<Option<(u64, schedule::Schedule)>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (model.revision(), view, by_type, category as u8).hash(&mut h);
+    crate::i18n::tr("Built-up area").hash(&mut h);
+    for (name, ring) in creabim_geom::parcels::of_model(model) {
+        name.hash(&mut h);
+        for p in ring {
+            (p.x.to_bits(), p.y.to_bits()).hash(&mut h);
+        }
+    }
+    let key = h.finish();
+    let hit = KEPT.with_borrow(|k| k.as_ref().filter(|k| k.0 == key).map(|k| k.1.clone()));
+    if let Some(t) = hit.filter(|_| model.revision() != 0) {
+        return t;
+    }
+    let t = schedule::view_table(model, view)
+        .unwrap_or_else(|| schedule::schedule_by(model, category, by_type));
+    KEPT.with_borrow_mut(|k| *k = Some((key, t.clone())));
+    t
+}
+
 /// Show the schedule `view` of `category` (grouped by type with
 /// `by_type`) in `rect`. Returns a status
 /// message when an edit fails or the schedule is exported.
@@ -93,6 +127,11 @@ pub fn show(
     // the surface finishes as the legend on the sheet numbers them
     let table = if category == ScheduleCategory::FinishLegend {
         creabim_geom::finishlegend::schedule(doc.model(), Some(view))
+    } else if matches!(
+        category,
+        ScheduleCategory::BuildingFigures | ScheduleCategory::EnclosedVolume
+    ) {
+        measured(doc.model(), view, category, by_type)
     } else {
         schedule::view_table(doc.model(), view)
             .unwrap_or_else(|| schedule::schedule_by(doc.model(), category, by_type))
