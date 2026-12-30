@@ -10812,7 +10812,7 @@
  "Building kind:": "Druh budovy:",
  "not rated – 0": "nehodnotí se – 0",
  "Family houses and blocks of flats: forced ventilation, cooling and lighting are not rated (vyhl. 364/2012 Z. z. as amended by 385/2026 Z. z., annex 3, tables C and D: nehodnotí sa). Leave rows Chladenie a vetranie and Osvetlenie at 0 in every column; heat recovery counts only through the heating need (ventilation inputs of the export).": "Rodinné a bytové domy: nucené větrání, chlazení a osvětlení se nehodnotí (vyhl. 364/2012 Z. z. ve znění 385/2026 Z. z., příloha 3, tabulky C a D: nehodnotí sa). Řádky Chladenie a vetranie a Osvetlenie nechte ve všech sloupcích 0; rekuperace se projeví jen v potřebě tepla na vytápění (vstupy větrání v exportu).",
- "Cooled and forced-ventilated rooms under 80 % of the floor area: cooling and ventilation are not rated (vyhl. 364/2012, annex 3, note b)).": "Chlazené a nuceně větrané místnosti mají méně než 80 % podlahové plochy: chlazení a větrání se nehodnotí (vyhl. 364/2012, příloha 3, pozn. b)).",
+ "Cooled and forced-ventilated rooms under 80 % of the floor area: cooling and ventilation are not rated (vyhl. 364/2012 as amended by 385/2026, annex 3, note b)).": "Chlazené a nuceně větrané místnosti mají méně než 80 % podlahové plochy: chlazení a větrání se nehodnotí (vyhl. 364/2012 ve znění 385/2026, příloha 3, pozn. b)).",
  "Photovoltaics taken off the electricity:": "Fotovoltaika odečtená od elektřiny:",
  "The catalogue has no seasonal factor of the designed heat pump: the decree's average stands; type the maker's.": "Katalog nemá sezónní faktor navrženého tepelného čerpadla: platí průměr z vyhlášky; dopiš hodnotu výrobce.",
  "Heat pump of the design,": "Tepelné čerpadlo z návrhu,",

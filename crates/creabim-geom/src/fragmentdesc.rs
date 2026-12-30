@@ -338,7 +338,7 @@ pub fn building_description(model: &Model, env: &Envelope, kind: i64) -> (String
         VentRating::NotRated => {
             s += &format!(
                 "Chladenie, nútené vetranie a osvetlenie sa pri budove druhu {} podľa vyhl. \
-             č. 364/2012 Z. z., príl. 3 nehodnotia.",
+             č. 364/2012 Z. z. v znení 385/2026 Z. z., príl. 3 nehodnotia.",
                 lower_first(r.name)
             )
         }

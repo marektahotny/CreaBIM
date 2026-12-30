@@ -612,7 +612,7 @@ impl CreaBimApp {
                     }
                     VentRating::Rated if !c.cooled_80 => {
                         ui.weak(t(
-                            "Cooled and forced-ventilated rooms under 80 % of the floor area: cooling and ventilation are not rated (vyhl. 364/2012, annex 3, note b)).",
+                            "Cooled and forced-ventilated rooms under 80 % of the floor area: cooling and ventilation are not rated (vyhl. 364/2012 as amended by 385/2026, annex 3, note b)).",
                         ));
                     }
                     _ => {}
@@ -735,7 +735,7 @@ mod tests {
     /// George 2026-12-08: RD Baláž showed 5,013 kWh/(m²·a) in row
     /// "Chladenie a vetranie" and qp 59,382 > 54. Family houses and blocks
     /// of flats: forced ventilation and cooling "nehodnotí sa" (vyhl.
-    /// 364/2012 Z. z. v znení 35/2020 Z. z., príloha 3) → row 0, qp only
+    /// 364/2012 Z. z. v znení 385/2026 Z. z., príloha 3) → row 0, qp only
     /// from heating and hot water.
     #[test]
     fn family_houses_and_flats_rate_no_ventilation() {
