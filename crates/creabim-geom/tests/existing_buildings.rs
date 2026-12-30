@@ -255,6 +255,29 @@ fn paving_counts_on_the_plots_parcels_only() {
     assert!((s.figures().paved - 37.5 * 2.0 - 25.0).abs() < 1e-6);
 }
 
+/// The old house stands on the parcel next to the new one's: it is drawn
+/// and in the legend, and none of it counts; a garage over the boundary
+/// counts by its part on the plot (George 2026-12-30).
+#[test]
+fn an_existing_building_counts_on_the_plots_parcels_only() {
+    let mut s = set();
+    let before = s.figures();
+    s.add(
+        "Old house",
+        ElementKind::Site(Site::building(s.level, rect(-70.0, 10.0, 10.0, 8.0), false)),
+    );
+    let f = s.figures();
+    assert_eq!((f.existing, f.coverage()), (0.0, before.coverage()));
+    assert_eq!(f.covered(), before.covered());
+    assert!(s.says(OWN));
+    s.add(
+        "Garage",
+        ElementKind::Site(Site::building(s.level, rect(-44.0, 30.0, 10.0, 5.0), false)),
+    );
+    let f = s.figures();
+    assert!((f.existing - 30.0).abs() < 1e-6, "{}", f.existing);
+}
+
 #[test]
 fn a_surveyors_drawing_is_in_the_legend_under_its_own_name() {
     let mut s = set();

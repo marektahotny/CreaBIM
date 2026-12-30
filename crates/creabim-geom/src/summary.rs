@@ -50,6 +50,9 @@ pub struct Figures {
     /// How much of it lies under a building on columns or an existing
     /// one, so counted in `built_up` or `existing` already, m².
     pub paved_under: f64,
+    /// What of the built-up area are roofed parts on columns beside the
+    /// walls, m².
+    pub porches: f64,
     /// Hard landscape drawn outside the plot, counted in none of its
     /// figures, m², and the parcels it lies on.
     pub paved_elsewhere: f64,
@@ -197,13 +200,14 @@ pub fn figures(model: &Model) -> Figures {
             f.height = f.height.max(l.elevation + w.base_offset + w.height);
         }
     }
-    let open = open_print(model);
-    f.built_up = figures_built_up(model);
+    let print = crate::groundprint::GroundPrint::of(model);
+    f.built_up = print.as_ref().map_or(0.0, |p| p.area());
+    f.porches = print.as_ref().map_or(0.0, |p| p.porches());
     f.cubature = cubature(model);
     f.volume = f.cubature.total();
     let standing = crate::existing::on_plot(model);
-    f.existing = existing_area(model, &standing, open.as_ref());
     let plot = crate::plotshare::Plot::of(model);
+    f.existing = existing_area(&standing, print.as_ref(), &plot);
     let outlines: Vec<Vec<glam::DVec2>> = standing.into_iter().map(|b| b.0).collect();
     for e in model.iter() {
         if let ElementKind::Site(s) = &e.kind {
@@ -223,8 +227,10 @@ pub fn figures(model: &Model) -> Figures {
                     }
                 }
                 let mut under = plot.counted_in(boundary, holes, *on_plot, &outlines);
-                if let Some(o) = &open {
-                    under += o.shared_with(boundary, holes);
+                if let Some(o) = &print {
+                    let mut with: Vec<&[glam::DVec2]> = vec![boundary];
+                    with.extend(holes.iter().map(|h| h.as_slice()));
+                    under += o.area_in(&with, |f| f[0] && !f[1..].iter().any(|x| *x));
                 }
                 f.paved_under += under.min(share.counted);
             }
@@ -244,12 +250,14 @@ pub fn figures(model: &Model) -> Figures {
     f
 }
 
-/// What the existing buildings on the plot cover, m²: each square metre
-/// once, and none the building itself stands on (its own `built_up`).
+/// What the existing buildings cover of the plot, m²: each square metre
+/// once, none the building itself stands on (its own `built_up`), and
+/// none on another parcel (George 2026-12-30: the investor's old house
+/// next to the plot of the new one counted in the new one's index).
 fn existing_area(
-    model: &Model,
     standing: &[(Vec<glam::DVec2>, Vec<Vec<glam::DVec2>>)],
-    open: Option<&crate::openprint::OpenPrint>,
+    print: Option<&crate::groundprint::GroundPrint>,
+    plot: &crate::plotshare::Plot,
 ) -> f64 {
     if standing.is_empty() {
         return 0.0;
@@ -268,45 +276,14 @@ fn existing_area(
             .iter()
             .any(|&(at, end)| f(at) && !(at + 1..end).any(f))
     };
-    let all = crate::openprint::area_where(&polys, |f| in_any(&|k| f[k]));
-    let print = match open {
-        Some(o) => Footprint::of_open(o),
-        None => first_walled(model).and_then(|level| {
-            let here: Vec<&creabim_core::Wall> = model
-                .iter()
-                .filter_map(|e| match &e.kind {
-                    ElementKind::Wall(w) if w.level == level => Some(w),
-                    _ => None,
-                })
-                .collect();
-            Footprint::of(&here)
-        }),
-    };
-    let shared = print.map_or(0.0, |fp| {
-        let (lo, hi) = fp.bounds();
-        let near = standing.iter().any(|(b, _)| {
-            let (blo, bhi) = b
-                .iter()
-                .fold((b[0], b[0]), |(l, h), p| (l.min(*p), h.max(*p)));
-            blo.cmple(hi).all() && lo.cmple(bhi).all()
-        });
-        if !near {
-            return 0.0;
-        }
-        let n = fp
-            .cells()
-            .filter(|p| in_any(&|k| creabim_core::polygon::contains(polys[k], *p)))
-            .count();
-        n as f64 * fp.cell_area()
-    });
+    let (parcels, inside) = plot.limits();
+    let n = polys.len();
+    let mut with: Vec<&[glam::DVec2]> = polys.clone();
+    with.extend(parcels);
+    let counts = |f: &[bool]| in_any(&|k| f[k]) && f[n..].iter().any(|x| *x) == inside;
+    let all = crate::openprint::area_where(&with, counts);
+    let shared = print.map_or(0.0, |p| p.area_in(&with, counts));
     (all - shared).max(0.0)
-}
-
-/// The area `walls` enclose, themselves with it: the plan is laid on a
-/// grid, the walls' cells marked, and what cannot be reached from
-/// outside counted. Walls that do not close enclose only themselves.
-fn enclosed(walls: &[&creabim_core::Wall]) -> f64 {
-    Footprint::of(walls).map_or(0.0, |f| f.area())
 }
 
 /// What a storey's walls enclose, themselves with it, as cells of a
@@ -317,6 +294,9 @@ pub struct Footprint {
     nx: usize,
     ny: usize,
     inside: Vec<bool>,
+    /// The cells of the walls themselves, their ends squared; none for
+    /// what columns cover.
+    wall: Vec<bool>,
 }
 
 impl Footprint {
@@ -383,10 +363,70 @@ impl Footprint {
             nx,
             ny,
             inside: vec![true; nx * ny],
+            wall: vec![],
         };
         let inside = fp.indexed().map(|(_, p)| open.covers(p)).collect();
         fp.inside = inside;
         Some(fp)
+    }
+
+    /// Without the bits of the walls' squared ends that stick out past
+    /// `walls`, their true outlines, into the open.
+    pub(crate) fn trimmed(mut self, walls: &[Vec<glam::DVec2>]) -> Footprint {
+        let boxes: Vec<(glam::DVec2, glam::DVec2, &Vec<glam::DVec2>)> = walls
+            .iter()
+            .filter(|w| !w.is_empty())
+            .map(|w| {
+                let (lo, hi) = w
+                    .iter()
+                    .fold((w[0], w[0]), |(l, h), p| (l.min(*p), h.max(*p)));
+                (lo, hi, w)
+            })
+            .collect();
+        let extra: Vec<bool> = (0..self.wall.len())
+            .map(|k| {
+                self.wall[k] && {
+                    let at =
+                        glam::DVec2::new((k % self.nx) as f64 + 0.5, (k / self.nx) as f64 + 0.5);
+                    let p = self.lo + at * self.cell;
+                    !boxes.iter().any(|(lo, hi, w)| {
+                        p.cmpge(*lo).all()
+                            && p.cmple(*hi).all()
+                            && creabim_core::polygon::contains(w, p)
+                    })
+                }
+            })
+            .collect();
+        let near = |k: usize| {
+            let (i, j) = (k % self.nx, k / self.nx);
+            [
+                (i > 0).then(|| k - 1),
+                (i + 1 < self.nx).then_some(k + 1),
+                (j > 0).then(|| k - self.nx),
+                (j + 1 < self.ny).then_some(k + self.nx),
+            ]
+        };
+        let mut stack: Vec<usize> = (0..extra.len())
+            .filter(|k| {
+                extra[*k]
+                    && near(*k)
+                        .into_iter()
+                        .flatten()
+                        .any(|n| !self.inside[n] && !self.wall[n])
+            })
+            .collect();
+        for k in &stack {
+            self.inside[*k] = false;
+        }
+        while let Some(k) = stack.pop() {
+            for n in near(k).into_iter().flatten() {
+                if extra[n] && self.inside[n] {
+                    self.inside[n] = false;
+                    stack.push(n);
+                }
+            }
+        }
+        self
     }
 
     pub fn cell_area(&self) -> f64 {
@@ -463,6 +503,7 @@ impl Footprint {
             nx,
             ny,
             inside: grid.iter().map(|c| *c != 2).collect(),
+            wall: grid.iter().map(|c| *c == 1).collect(),
         })
     }
 }
@@ -611,6 +652,8 @@ pub fn report(model: &Model) -> Vec<Chapter> {
             "Zastavaná plocha ({} z modelu): {}",
             if open_print(model).is_some() {
                 "obrys po vonkajšom líci stĺpov"
+            } else if f.porches > 0.005 {
+                "obrys stien 1. NP a prestrešených častí po vonkajšom líci stĺpov"
             } else {
                 "obrys stien 1. NP"
             },
@@ -901,13 +944,22 @@ mod tests {
         assert!(f.windows + f.doors > 0);
         // a 6 x 4 m box of 0.3 m walls on their centre lines: 6.3 x 4.3 m
         let p = glam::DVec2::new;
-        let l = creabim_core::ElementId::NIL;
+        let level = creabim_core::Element::new(
+            "1. NP",
+            ElementKind::Level(creabim_core::Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let l = level.id;
         let c = [p(0.0, 0.0), p(6.0, 0.0), p(6.0, 4.0), p(0.0, 4.0)];
-        let walls: Vec<creabim_core::Wall> = (0..4)
-            .map(|i| creabim_core::Wall::new(l, c[i], c[(i + 1) % 4], 0.3, 3.0))
-            .collect();
-        let area = enclosed(&walls.iter().collect::<Vec<_>>());
-        assert!((area - 6.3 * 4.3).abs() < 0.3, "{area}");
+        let walls = (0..4).map(|i| {
+            let w = creabim_core::Wall::new(l, c[i], c[(i + 1) % 4], 0.3, 3.0);
+            creabim_core::Element::new("Wall", ElementKind::Wall(w))
+        });
+        let m = Model::from_elements(std::iter::once(level).chain(walls)).unwrap();
+        let area = figures(&m).built_up;
+        assert!((area - 6.3 * 4.3).abs() < 1e-6, "{area}");
         // what the model cannot know is left to fill
         assert!(r[8].paragraphs.iter().all(|p| p.contains(FILL)));
         let files = docx_files("B Súhrnná správa", &r);
@@ -1003,7 +1055,7 @@ pub fn figures_schedule(model: &Model) -> crate::schedule::Schedule {
 }
 
 /// The first storey above ground (1. NP) that has walls.
-fn first_walled(model: &Model) -> Option<creabim_core::ElementId> {
+pub(crate) fn first_walled(model: &Model) -> Option<creabim_core::ElementId> {
     levels::sorted(model)
         .into_iter()
         .map(|l| l.0)
@@ -1051,25 +1103,10 @@ pub fn ground_extent(model: &Model) -> Option<(f64, f64)> {
 }
 
 /// The built-up area: what the walls of the first storey above ground
-/// (1. NP) enclose, the walls with it, or, without walls, the envelope
-/// of its columns, m².
+/// (1. NP) enclose, the walls with it, and its roofed parts on columns,
+/// or, without walls, the envelope of its columns, m².
 fn figures_built_up(model: &Model) -> f64 {
-    if let Some(open) = open_print(model) {
-        return open.area();
-    }
-    let walls: Vec<&creabim_core::Wall> = model
-        .iter()
-        .filter_map(|e| match &e.kind {
-            ElementKind::Wall(w) => Some(w),
-            _ => None,
-        })
-        .collect();
-    let Some(first) = first_walled(model) else {
-        return 0.0;
-    };
-    let here: Vec<&creabim_core::Wall> =
-        walls.iter().filter(|w| w.level == first).copied().collect();
-    enclosed(&here)
+    crate::groundprint::GroundPrint::of(model).map_or(0.0, |p| p.area())
 }
 
 #[cfg(test)]

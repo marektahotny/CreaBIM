@@ -277,8 +277,10 @@ fn overhead(it: PlanItem) -> Option<PlanItem> {
 pub fn from_above_span(model: &Model, v: &View, level: ElementId, _cut: f64) -> (f64, f64) {
     let r = &v.graphics.range;
     let own = model.level(level).map_or(0.0, |l| l.elevation);
-    let (lo, hi) = crate::scene::drawn_scene(model)
+    // the bodies `drawn_scene` draws, their meshes not copied to be measured
+    let (lo, hi) = crate::scene::shared_scene(model)
         .iter()
+        .filter(|s| !s.ghost && !s.is_lining())
         .filter_map(|s| s.mesh.bounds())
         .fold((f64::MAX, f64::MIN), |(lo, hi), (a, b)| {
             (lo.min(a.z as f64), hi.max(b.z as f64))

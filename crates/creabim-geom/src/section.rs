@@ -3538,7 +3538,7 @@ struct Edge {
 /// Every mesh's edges, by its shape: found once, then each view only
 /// picks those it draws (half a million edges for a 13-storey block,
 /// found again for every section and elevation, and in no fixed order).
-static EDGES: std::sync::Mutex<Option<HashMap<u64, std::sync::Arc<Vec<Edge>>>>> =
+static EDGES: std::sync::Mutex<Option<HashMap<u128, std::sync::Arc<Vec<Edge>>>>> =
     std::sync::Mutex::new(None);
 
 fn mesh_edges(item: &SceneItem) -> std::sync::Arc<Vec<Edge>> {

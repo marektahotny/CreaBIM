@@ -264,7 +264,7 @@ impl Undersides {
         if roofs.is_empty() {
             return Undersides(out);
         }
-        for it in crate::scene::build_scene(model) {
+        for it in crate::scene::shared_scene(model).iter() {
             if !roofs.contains(&it.id) || it.ghost {
                 continue;
             }

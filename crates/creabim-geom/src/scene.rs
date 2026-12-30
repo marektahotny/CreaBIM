@@ -1713,44 +1713,57 @@ fn apply_joins(model: &Model, items: &mut [SceneItem]) {
     }
     // the cutters' shapes before any join cuts them
     let originals: Vec<TriMesh> = items.iter().map(|i| i.mesh.clone()).collect();
+    // every element with all that cuts it, in their order: what cuts it is
+    // as it was before the joins, so the elements don't wait for each other
+    let mut cuts: Vec<Vec<usize>> = vec![vec![]; items.len()];
     for (t, c) in pairs {
-        let key = (mesh_key(&items[t].mesh), mesh_key(&originals[c]));
-        let done = JOIN_CACHE.with(|m| m.borrow().get(&key).cloned());
-        let mesh = match done {
-            Some(m) => m,
-            None => {
-                let before = &items[t].mesh;
-                let cut = boolean_mesh(before, &originals[c], BoolOp::Difference);
-                // where the boxes meet but the solids don't (a mitred
-                // corner), the shape stays as it was, not split up for
-                // nothing; a cut that came out broken (more than it was,
-                // or less than nothing) is left undone, and an element
-                // wholly inside the one that wins (a beam set to stay
-                // buried in its wall) stays as it is, for X-ray to show
-                let (v0, v1) = (closed_volume(before), closed_volume(&cut));
-                let m = if v1 >= v0 - 1e-7 || v1 < 1e-6 || v1 > v0 + 1e-7 {
-                    before.clone()
-                } else {
-                    cut
-                };
-                JOIN_CACHE.with(|cache| {
-                    let mut cache = cache.borrow_mut();
-                    if cache.len() > 4000 {
-                        cache.clear();
-                    }
-                    cache.insert(key, m.clone());
-                });
-                m
+        cuts[t].push(c);
+    }
+    let mut keys: Vec<Option<u128>> = vec![None; items.len()];
+    let mut key_of = |i: usize| *keys[i].get_or_insert_with(|| mesh_key(&originals[i]));
+    for (t, cutters) in cuts.into_iter().enumerate() {
+        if cutters.is_empty() {
+            continue;
+        }
+        let key: Vec<u128> = std::iter::once(t)
+            .chain(cutters.iter().copied())
+            .map(&mut key_of)
+            .collect();
+        let hit = JOINED.lock().ok().and_then(|mut c| c.get(key.clone()));
+        if let Some(m) = hit {
+            items[t].mesh = (*m).clone();
+            continue;
+        }
+        let mut mesh = originals[t].clone();
+        for c in cutters {
+            let cut = boolean_mesh_anew(&mesh, &originals[c], BoolOp::Difference);
+            // where the boxes meet but the solids don't (a mitred
+            // corner), the shape stays as it was, not split up for
+            // nothing; a cut that came out broken (more than it was,
+            // or less than nothing) is left undone, and an element
+            // wholly inside the one that wins (a beam set to stay
+            // buried in its wall) stays as it is, for X-ray to show
+            let (v0, v1) = (closed_volume(&mesh), closed_volume(&cut));
+            if v1 >= v0 - 1e-7 || v1 < 1e-6 {
+                continue;
             }
-        };
+            mesh = cut;
+        }
+        if let Ok(mut c) = JOINED.lock() {
+            c.put(key, std::sync::Arc::new(mesh.clone()));
+        }
         items[t].mesh = mesh;
     }
 }
 
-thread_local! {
-    static JOIN_CACHE: std::cell::RefCell<std::collections::HashMap<(u64, u64), TriMesh>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
-}
+/// The elements with their joins cut, whichever thread cut them: after
+/// each edit a new worker builds the scene, and every join but the edited
+/// element's is one done before (George 2026-12-30: the program froze for
+/// a moment after each outline, all of them being cut again while the
+/// window waited). The steps between are not kept: a slab with a hundred
+/// cuts would fill the store alone.
+static JOINED: std::sync::LazyLock<std::sync::Mutex<Kept<Vec<u128>>>> =
+    std::sync::LazyLock::new(Default::default);
 
 /// The volume a closed mesh holds, measured about its first corner so
 /// that coordinates far from the origin lose no precision.
@@ -1768,21 +1781,84 @@ pub fn closed_volume(m: &TriMesh) -> f64 {
         .sum()
 }
 
-/// A fingerprint of a mesh's shape.
-pub(crate) fn mesh_key(m: &TriMesh) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    m.indices.hash(&mut h);
-    for p in &m.positions {
-        for v in p {
-            v.to_bits().hash(&mut h);
-        }
-    }
-    h.finish()
+/// A fingerprint of a mesh's shape: 128 bits, a word at a time (a big
+/// terrain's is taken at every rebuild).
+pub fn mesh_key(m: &TriMesh) -> u128 {
+    let (mut a, mut b) = (0x9E37_79B9_7F4A_7C15_u64, 0xC2B2_AE3D_27D4_EB4F_u64);
+    let mut word = |v: u32| {
+        a = (a ^ v as u64)
+            .wrapping_mul(0xFF51_AFD7_ED55_8CCD)
+            .rotate_left(29);
+        b = (b.rotate_left(23) ^ v as u64).wrapping_mul(0xC4CE_B9FE_1A85_EC53);
+    };
+    word(m.indices.len() as u32);
+    word(m.positions.len() as u32);
+    m.indices.iter().for_each(|i| word(*i));
+    m.positions.iter().flatten().for_each(|v| word(v.to_bits()));
+    let mix = |x: u64| {
+        let x = (x ^ (x >> 33)).wrapping_mul(0xFF51_AFD7_ED55_8CCD);
+        x ^ (x >> 33)
+    };
+    (mix(a) as u128) << 64 | mix(b) as u128
 }
 
-/// `a op b` for two closed triangle meshes.
+/// Meshes worked out before, for all threads, the least used let go.
+#[derive(Default)]
+pub(crate) struct Kept<K> {
+    /// Those used lately, and those of the time before: a full `now`
+    /// becomes `before`, so only what neither saw used goes.
+    now: std::collections::HashMap<K, std::sync::Arc<TriMesh>>,
+    before: std::collections::HashMap<K, std::sync::Arc<TriMesh>>,
+    /// The corners `now` holds, for a bound on the memory.
+    size: usize,
+}
+
+/// About 100 MB of meshes in each half.
+const KEPT_MAX: usize = 2_000_000;
+
+impl<K: std::hash::Hash + Eq> Kept<K> {
+    pub(crate) fn get(&mut self, key: K) -> Option<std::sync::Arc<TriMesh>> {
+        if let Some(m) = self.now.get(&key) {
+            return Some(m.clone());
+        }
+        let m = self.before.remove(&key)?;
+        self.put(key, m.clone());
+        Some(m)
+    }
+
+    pub(crate) fn put(&mut self, key: K, m: std::sync::Arc<TriMesh>) {
+        let size = m.positions.len() + 16;
+        if self.size + size > KEPT_MAX {
+            self.before = std::mem::take(&mut self.now);
+            self.size = 0;
+        }
+        if self.now.insert(key, m).is_none() {
+            self.size += size;
+        }
+    }
+}
+
+type Booleans = std::sync::Mutex<Kept<(u128, u128, u8)>>;
+
+static BOOLEANS: std::sync::LazyLock<Booleans> = std::sync::LazyLock::new(Default::default);
+
+/// `a op b` for two closed triangle meshes, worked out once.
 pub fn boolean_mesh(a: &TriMesh, b: &TriMesh, op: BoolOp) -> TriMesh {
+    let key = (mesh_key(a), mesh_key(b), op as u8);
+    let hit = BOOLEANS.lock().ok().and_then(|mut c| c.get(key));
+    if let Some(m) = hit {
+        return (*m).clone();
+    }
+    let m = boolean_mesh_anew(a, b, op);
+    if let Ok(mut c) = BOOLEANS.lock() {
+        c.put(key, std::sync::Arc::new(m.clone()));
+    }
+    m
+}
+
+/// [`boolean_mesh`] without keeping it, for steps whose outcome is kept
+/// whole elsewhere.
+pub(crate) fn boolean_mesh_anew(a: &TriMesh, b: &TriMesh, op: BoolOp) -> TriMesh {
     let polys = |m: &TriMesh| -> Vec<csg::Polygon> {
         m.indices
             .chunks_exact(3)

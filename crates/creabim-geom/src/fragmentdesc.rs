@@ -55,7 +55,7 @@ pub fn building_description(model: &Model, env: &Envelope, kind: i64) -> (String
     // shape and storeys
     let mut s = String::new();
     if let Some((w, d)) = crate::summary::ground_extent(model) {
-        let rect = f.built_up >= 0.97 * w * d;
+        let rect = f.built_up - f.porches >= 0.97 * w * d;
         s += &format!(
             "{} s vonkajšími rozmermi {} × {} m",
             if rect {

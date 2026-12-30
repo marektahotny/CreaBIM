@@ -522,11 +522,9 @@ pub fn cadastre_number(v: f64) -> String {
 /// `z` above sea level. Without an origin the local x and y are written,
 /// and said to be so.
 pub fn coordinate_text(model: &Model, pattern: &str, p: glam::DVec2, z: f64) -> String {
-    let info = model
-        .project_info()
-        .map(|(_, i)| i.clone())
-        .unwrap_or_default();
-    let bpv = cadastre_number(info.elevation + z);
+    // not a copy of the whole project's data for each text
+    let elevation = model.project_info().map_or(0.0, |(_, i)| i.elevation);
+    let bpv = cadastre_number(elevation + z);
     // read off the map drawing under it when there is one: the map may
     // have been moved and turned under the building since
     match crate::mapgroup::sjtsk_of(model, p) {

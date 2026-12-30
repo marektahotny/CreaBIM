@@ -5,7 +5,7 @@
 //! (between the footings) apart, each with its own layers. The pit is dug
 //! out of the ground's solid, so a section shows it filled in layers.
 
-use crate::scene::{boolean_mesh, closed_volume, SceneItem, PLAIN_SURFACE};
+use crate::scene::{boolean_mesh_anew as boolean_mesh, closed_volume, SceneItem, PLAIN_SURFACE};
 use crate::triangulate::triangulate;
 use crate::TriMesh;
 use creabim_core::site::{FillLayer, SiteForm};
