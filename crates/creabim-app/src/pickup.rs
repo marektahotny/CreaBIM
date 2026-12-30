@@ -60,6 +60,7 @@ pub fn tool_for(e: &Element) -> Option<Tool> {
             | creabim_core::site::SiteForm::Earthwork { .. } => Tool::Terrain,
             creabim_core::site::SiteForm::Area { road: Some(_), .. } => Tool::Sketch,
             creabim_core::site::SiteForm::Area { .. } => Tool::Paving,
+            creabim_core::site::SiteForm::Building { .. } => Tool::Existing,
             creabim_core::site::SiteForm::Plant { .. } => Tool::Planting,
         },
         ElementKind::Room(_) => Tool::Room,
@@ -263,6 +264,7 @@ pub fn pick_up(state: &mut PlanState, model: &Model, id: ElementId) -> Result<St
         }
         ElementKind::FreeMesh(m) => {
             s.parts.mass.context = m.context;
+            s.parts.mass.on_plot = m.existing().is_some_and(|x| !x.neighbour);
             if let Some(f) = &m.form {
                 s.parts.mass.form = (**f).clone();
             }
@@ -354,6 +356,9 @@ pub fn pick_up(state: &mut PlanState, model: &Model, id: ElementId) -> Result<St
                 }
                 SiteForm::Area { road: Some(r), .. } => crate::sketch::set_road(Some(r.kind)),
                 SiteForm::Area { .. } => {}
+                SiteForm::Building { existing, .. } => {
+                    s.parts.existing_neighbour = existing.neighbour;
+                }
                 SiteForm::Plant {
                     form,
                     canopy,

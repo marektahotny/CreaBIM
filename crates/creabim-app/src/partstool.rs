@@ -10,8 +10,9 @@
 use crate::planview::{PlanState, Tool};
 use crate::selection::Selection;
 use creabim_core::parts::{self, Form, Part, Path, WallEdge};
-use creabim_core::site::{Pattern, PlantForm, Site, SiteForm};
+use creabim_core::site::{Existing, OnPlot, Pattern, PlantForm, Site, SiteForm};
 use creabim_core::{Document, Element, ElementId, ElementKind, Model, ModelError, Transaction};
+use creabim_geom::plotshare::Plot;
 use eframe::egui;
 use glam::{DVec2, DVec3};
 
@@ -208,6 +209,9 @@ pub struct PartSettings {
     /// New pits' and platforms' slopes, 1:n.
     pub earth_slope: f64,
     pub area: usize,
+    /// The Existing building tool outlines a neighbour's, not one on the
+    /// plot.
+    pub existing_neighbour: bool,
     /// How deep a void drawn on a face in 3D cuts into it.
     pub face_depth: f64,
     pub plant: PlantForm,
@@ -273,6 +277,7 @@ impl Default for PartSettings {
             earth_bottom: -1.5,
             earth_slope: 1.0,
             area: 0,
+            existing_neighbour: false,
             plant: PlantForm::Tree,
             canopy: 4.0,
             plant_height: 6.0,
@@ -290,10 +295,24 @@ impl Default for PartSettings {
 /// What an outline drawn with one of the outline tools makes.
 #[derive(Clone, Debug)]
 pub enum Make {
-    Extrusion { base: f64, height: f64, void: bool },
-    Terrain { thickness: f64 },
-    Earthwork { bottom: f64, slope: f64, pit: bool },
+    Extrusion {
+        base: f64,
+        height: f64,
+        void: bool,
+    },
+    Terrain {
+        thickness: f64,
+    },
+    Earthwork {
+        bottom: f64,
+        slope: f64,
+        pit: bool,
+    },
     Area(usize),
+    /// An existing building, a neighbour's or on the plot.
+    Existing {
+        neighbour: bool,
+    },
     Mass(Box<crate::massui::MassSettings>),
 }
 
@@ -320,6 +339,9 @@ pub fn make_for(state: &PlanState) -> Option<Make> {
             thickness: s.terrain_thickness,
         },
         Tool::Paving => Make::Area(s.area),
+        Tool::Existing => Make::Existing {
+            neighbour: s.existing_neighbour,
+        },
         Tool::Mass => Make::Mass(Box::new(s.mass.clone())),
         _ => return None,
     })
@@ -420,6 +442,20 @@ pub fn from_outline(
                 Element::new(name, ElementKind::Site(s)),
                 label,
                 msg.to_string(),
+            )
+        }
+        Make::Existing { neighbour } => {
+            let s = Site::building(level, outline, neighbour);
+            let name = s.label();
+            (
+                Element::new(name, ElementKind::Site(s)),
+                "Draw existing building",
+                if neighbour {
+                    "Neighbour's building added: it shows in the site plan and its legend and counts nowhere. Its line and hatch are in Properties. Ctrl+Z to undo."
+                } else {
+                    "Existing building added: it counts in the plot's built-up area and shows in the site plan and its legend. Its line is in Properties. Ctrl+Z to undo."
+                }
+                .to_string(),
             )
         }
         Make::Area(i) => {
@@ -732,6 +768,20 @@ pub fn tool_options(state: &PlanState) -> Vec<serde_json::Value> {
                 )
             })
             .collect())],
+        Tool::Existing => vec![seg([false, true]
+            .map(|n| {
+                opt(
+                    format!("part:existing.{}", if n { "next" } else { "plot" }),
+                    Existing::new(n).label(),
+                    s.existing_neighbour == n,
+                    if n {
+                        "A neighbour's building: a thin outline with a light hatch, in the legend, counted nowhere"
+                    } else {
+                        "A building that stands on the plot already: a heavy outline, in the legend, counted in the built-up area"
+                    },
+                )
+            })
+            .to_vec())],
         Tool::Mass => crate::massui::tool_options(state),
         Tool::Chimney => {
             use creabim_core::chimney::System;
@@ -851,6 +901,8 @@ pub fn toggle_option(state: &mut PlanState, what: &str) {
         }
     } else if let Some(i) = what.strip_prefix("area.") {
         s.area = i.parse().unwrap_or(0).min(AREAS.len() - 1);
+    } else if let Some(x) = what.strip_prefix("existing.") {
+        s.existing_neighbour = x == "next";
     } else if let Some(x) = what.strip_prefix("chimney.system.") {
         use creabim_core::chimney::System;
         if let Some(sys) = System::ALL.into_iter().find(|y| format!("{y:?}") == x) {
@@ -1966,6 +2018,189 @@ fn fill_rows(
     changed
 }
 
+/// A surface pattern's rows; the edit's name when something changed.
+fn pattern_fields(ui: &mut egui::Ui, pattern: &mut Pattern) -> &'static str {
+    let mut label = "";
+    {
+        let choices = [
+            Pattern::None,
+            Pattern::Units {
+                size: DVec2::new(0.6, 0.4),
+                stagger: true,
+                angle: 0.0,
+            },
+            Pattern::Lines {
+                spacing: 0.15,
+                angle: 0.0,
+            },
+            Pattern::Stipple { spacing: 0.12 },
+        ];
+        // four choices: a drop-down
+        crate::props::Combo::new("Pattern")
+            .selected_text(crate::i18n::tw(pattern.label()))
+            .show_ui(ui, |ui| {
+                for c in choices {
+                    let on = pattern.label() == c.label();
+                    if ui
+                        .selectable_label(on, crate::i18n::tw(c.label()))
+                        .clicked()
+                        && !on
+                    {
+                        *pattern = c;
+                        label = "Area pattern";
+                    }
+                }
+            });
+    }
+    let deg = |ui: &mut egui::Ui, v: &mut f64| {
+        crate::props::row(ui, "Angle", |ui| {
+            crate::props::fill(ui, egui::DragValue::new(v).speed(1.0).suffix("°")).changed()
+        })
+    };
+    match pattern {
+        Pattern::None => {}
+        Pattern::Units {
+            size,
+            stagger,
+            angle,
+        } => {
+            if num(ui, "Unit length", &mut size.x, 0.01, 10.0)
+                | num(ui, "Unit width", &mut size.y, 0.01, 10.0)
+            {
+                label = "Pattern size";
+            }
+            if crate::props::switch(ui, stagger, "Staggered").changed() {
+                label = "Pattern bond";
+            }
+            if deg(ui, angle) {
+                label = "Pattern angle";
+            }
+        }
+        Pattern::Lines { spacing, angle } => {
+            if num(ui, "Spacing", spacing, 0.01, 10.0) {
+                label = "Pattern spacing";
+            }
+            if deg(ui, angle) {
+                label = "Pattern angle";
+            }
+        }
+        Pattern::Stipple { spacing } => {
+            if num(ui, "Spacing", spacing, 0.01, 10.0) {
+                label = "Pattern spacing";
+            }
+        }
+    }
+    label
+}
+
+/// How an existing building is drawn in the site plan: its outline's line
+/// and its hatch.
+pub fn existing_fields(ui: &mut egui::Ui, x: &mut Existing) -> &'static str {
+    let mut label = "";
+    if crate::detailtool::line_look_ui(ui, &mut x.look) {
+        label = "Existing building's line";
+    }
+    let l = pattern_fields(ui, &mut x.pattern);
+    if !l.is_empty() {
+        label = l;
+    }
+    label
+}
+
+fn m2(v: f64) -> String {
+    format!("{} m²", crate::i18n::num(v, 2))
+}
+
+/// The parcels of the map something lies on: "225/1 (140,20 m²), 226/1
+/// (2,10 m²)"; none without a map.
+fn parcels_text(plot: &Plot, parts: &[creabim_geom::existing::Part]) -> Option<String> {
+    let mut on: Vec<(String, bool, f64)> = vec![];
+    for (b, holes) in parts {
+        for p in plot.parcels_of(b, holes) {
+            match on.iter_mut().find(|q| q.0 == p.0) {
+                Some(q) => q.2 += p.2,
+                None => on.push(p),
+            }
+        }
+    }
+    let text: Vec<String> = on
+        .iter()
+        .map(|p| format!("{} ({})", p.0, m2(p.2)))
+        .collect();
+    (!text.is_empty()).then(|| text.join(", "))
+}
+
+/// Whether a paved area counts in the plot, and what of it does.
+fn plot_fields(
+    ui: &mut egui::Ui,
+    model: &Model,
+    boundary: &[DVec2],
+    holes: &[Vec<DVec2>],
+    how: &mut OnPlot,
+) -> bool {
+    let was = *how;
+    crate::app::helpui::combo(ui, "Counts in the plot")
+        .selected_text(crate::i18n::tw(how.label()))
+        .show_ui(ui, |ui| {
+            for x in OnPlot::ALL {
+                ui.selectable_value(how, x, crate::i18n::tw(x.label()));
+            }
+        });
+    let t = crate::i18n::tr;
+    let plot = Plot::of(model);
+    let share = plot.share(boundary, holes, *how);
+    weak(
+        ui,
+        format!(
+            "{}: {}, {}: {}",
+            t("Counted in the plot's paved areas"),
+            m2(share.counted),
+            t("not counted"),
+            m2(share.elsewhere)
+        ),
+    );
+    match parcels_text(&plot, &[(boundary.to_vec(), holes.to_vec())]) {
+        Some(on) => weak(ui, format!("{} {on}", t("Lies on plot no."))),
+        None if *how == OnPlot::Auto && !plot.known() => weak(
+            ui,
+            t("The map with the plot's parcels is not in the project: the whole area counts."),
+        ),
+        None => {}
+    }
+    *how != was
+}
+
+/// What an existing building adds to the plot's built-up area, and the
+/// parcels it stands on.
+pub fn standing_note(
+    ui: &mut egui::Ui,
+    model: &Model,
+    parts: &[creabim_geom::existing::Part],
+    x: &Existing,
+) {
+    let t = crate::i18n::tr;
+    let of = |p: &[DVec2]| creabim_core::polygon::signed_area2(p).abs() / 2.0;
+    let area: f64 = parts
+        .iter()
+        .map(|(b, h)| of(b) - h.iter().map(|h| of(h)).sum::<f64>())
+        .sum();
+    weak(
+        ui,
+        format!(
+            "{}: {}",
+            if x.neighbour {
+                t("Area, counted nowhere")
+            } else {
+                t("Counted in the plot's built-up area")
+            },
+            m2(area)
+        ),
+    );
+    if let Some(on) = parcels_text(&Plot::of(model), parts) {
+        weak(ui, format!("{} {on}", t("Lies on plot no.")));
+    }
+}
+
 fn site_fields(ui: &mut egui::Ui, model: &Model, s: &mut Site) -> &'static str {
     let mut label = "";
     let base = creabim_core::members::elevation(model, s.level);
@@ -2059,7 +2294,9 @@ fn site_fields(ui: &mut egui::Ui, model: &Model, s: &mut Site) -> &'static str {
             layers,
             buildup,
             road,
-            ..
+            boundary,
+            holes,
+            on_plot,
         } => {
             if let Some(r) = road {
                 if road_fields(ui, r) {
@@ -2174,75 +2411,40 @@ fn site_fields(ui: &mut egui::Ui, model: &Model, s: &mut Site) -> &'static str {
             if layers.is_empty() && num(ui, "Depth", thickness, 0.005, 10.0) {
                 label = "Area depth";
             }
-            {
-                let choices = [
-                    Pattern::None,
-                    Pattern::Units {
-                        size: DVec2::new(0.6, 0.4),
-                        stagger: true,
-                        angle: 0.0,
-                    },
-                    Pattern::Lines {
-                        spacing: 0.15,
-                        angle: 0.0,
-                    },
-                    Pattern::Stipple { spacing: 0.12 },
-                ];
-                // four choices: a drop-down
-                crate::props::Combo::new("Pattern")
-                    .selected_text(crate::i18n::tw(pattern.label()))
-                    .show_ui(ui, |ui| {
-                        for c in choices {
-                            let on = pattern.label() == c.label();
-                            if ui
-                                .selectable_label(on, crate::i18n::tw(c.label()))
-                                .clicked()
-                                && !on
-                            {
-                                *pattern = c;
-                                label = "Area pattern";
-                            }
+            let l = pattern_fields(ui, pattern);
+            if !l.is_empty() {
+                label = l;
+            }
+            if plot_fields(ui, model, boundary, holes, on_plot) {
+                label = "Area counted in the plot";
+            }
+        }
+        SiteForm::Building {
+            boundary,
+            holes,
+            existing,
+        } => {
+            crate::app::helpui::combo(ui, "Kind")
+                .selected_text(crate::i18n::tw(existing.label()))
+                .show_ui(ui, |ui| {
+                    for n in [false, true] {
+                        let x = Existing::new(n);
+                        let on = existing.neighbour == n;
+                        if ui
+                            .selectable_label(on, crate::i18n::tw(x.label()))
+                            .clicked()
+                            && !on
+                        {
+                            *existing = x;
+                            label = "Existing building's kind";
                         }
-                    });
+                    }
+                });
+            let l = existing_fields(ui, existing);
+            if !l.is_empty() {
+                label = l;
             }
-            let deg = |ui: &mut egui::Ui, v: &mut f64| {
-                crate::props::row(ui, "Angle", |ui| {
-                    crate::props::fill(ui, egui::DragValue::new(v).speed(1.0).suffix("°")).changed()
-                })
-            };
-            match pattern {
-                Pattern::None => {}
-                Pattern::Units {
-                    size,
-                    stagger,
-                    angle,
-                } => {
-                    if num(ui, "Unit length", &mut size.x, 0.01, 10.0)
-                        | num(ui, "Unit width", &mut size.y, 0.01, 10.0)
-                    {
-                        label = "Pattern size";
-                    }
-                    if crate::props::switch(ui, stagger, "Staggered").changed() {
-                        label = "Pattern bond";
-                    }
-                    if deg(ui, angle) {
-                        label = "Pattern angle";
-                    }
-                }
-                Pattern::Lines { spacing, angle } => {
-                    if num(ui, "Spacing", spacing, 0.01, 10.0) {
-                        label = "Pattern spacing";
-                    }
-                    if deg(ui, angle) {
-                        label = "Pattern angle";
-                    }
-                }
-                Pattern::Stipple { spacing } => {
-                    if num(ui, "Spacing", spacing, 0.01, 10.0) {
-                        label = "Pattern spacing";
-                    }
-                }
-            }
+            standing_note(ui, model, &[(boundary.clone(), holes.clone())], existing);
         }
         SiteForm::Earthwork {
             bottom,

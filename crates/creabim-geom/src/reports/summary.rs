@@ -837,7 +837,12 @@ pub fn doc(cx: &Ctx) -> Doc {
     match (f.coverage(), f.green()) {
         (Some(c), Some(g)) => {
             zoning += &format!(
-                " Navrhovaná stavba má index zastavanosti {} a koeficient zelene na hodnote {}.",
+                " {} má index zastavanosti {} a koeficient zelene na hodnote {}.",
+                if f.existing > 0.0 {
+                    "Navrhovaná stavba spolu s jestvujúcimi stavbami na pozemku"
+                } else {
+                    "Navrhovaná stavba"
+                },
                 n(c, 3),
                 n(g, 2)
             );
@@ -922,7 +927,16 @@ pub fn doc(cx: &Ctx) -> Doc {
         "Celková plocha pozemku".into(),
         f.plot.map(m2).unwrap_or_else(|| FILL.into()),
     ));
-    rows.push(("Zastavaná plocha".into(), m2(f.built_up)));
+    if f.existing > 0.0 {
+        rows.push(("Zastavaná plocha navrhovanej stavby".into(), m2(f.built_up)));
+        rows.push((
+            "Zastavaná plocha jestvujúcich stavieb".into(),
+            m2(f.existing),
+        ));
+        rows.push(("Zastavaná plocha spolu".into(), m2(f.built_total())));
+    } else {
+        rows.push(("Zastavaná plocha".into(), m2(f.built_up)));
+    }
     let (_, usable) = crate::summary::living_and_usable(m);
     if usable > 0.0 {
         rows.push(("Úžitková plocha".into(), m2(usable)));

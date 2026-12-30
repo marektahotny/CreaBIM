@@ -70,6 +70,8 @@ PDF sa načíta ako v PilonDesigneri: čiary strany, jej plné výplne vo svojej
 - **Pod** alebo **Nad** modelom.
 - **Skryté**, alebo `Alt+F2` skryje či zobrazí všetky podklady v pohľade.
 
+Výkres vložený do situácie, napríklad od geodeta, má riadok v jej legende: vo svojej farbe a s **Názvom**, ktorý má vo *Vlastnostiach*. **V legende situácie** ho z legendy vynechá.
+
 ## V 3D {#in-3d}
 
 V časti **V 3D** v jeho *Vlastnostiach*: **Zobrazené** kreslí podklad aj v 3D pohľade, na jeho podlaží alebo v rovine jeho rezu (obrázok zobrazí svoj obraz), kde ho možno vybrať a prichytávať sa k nemu. Môže tam mať **Vlastnú intenzitu** a kresliť sa **V perspektíve** alebo plocho.

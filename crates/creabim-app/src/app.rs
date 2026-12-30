@@ -10083,6 +10083,22 @@ crate::props::row(ui, "File names", |ui| {
         if crate::props::switch(ui, &mut r.hidden, "Hidden (Alt+F2)").changed() {
             label = Some("Hide reference");
         }
+        // a surveyor's drawing: its line in the site plan's legend, called
+        // as it is named (George 2026-12-30)
+        if r.layer_styles.is_empty()
+            && matches!(r.source, RefSource::Dxf { .. } | RefSource::Pdf { .. })
+        {
+            let mut on = !r.no_legend;
+            if crate::props::switch(ui, &mut on, "In the site plan's legend")
+                .on_hover_text(crate::i18n::t(
+                    "The legend calls it by the name above, e.g. Geodetic survey; type the name there",
+                ))
+                .changed()
+            {
+                r.no_legend = !on;
+                label = Some("Reference in the legend");
+            }
+        }
         // its 3D view, apart from its views', as Blender's image empties
         // (MU34)
         if !r.only_profile && crate::props::subsection(ui, "ref.3d", "In 3D", true) {

@@ -1320,7 +1320,7 @@
     "SiteKind": {
       "type": "string",
       "description": "What a site element is.",
-      "enum": ["terrain", "area", "plant", "pit", "platform"]
+      "enum": ["terrain", "area", "plant", "pit", "platform", "existing", "neighbour"]
     },
     "SitePattern": {
       "type": "object",

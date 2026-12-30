@@ -68,6 +68,9 @@ pub enum Tool {
     Fence,
     /// A gate in a fence (brána, bránka).
     Gate,
+    /// The outline of a building that stands there already (jestvujúca
+    /// stavba), on the plot or next door.
+    Existing,
     /// An escalator or a moving walkway (eskalátor).
     Escalator,
     /// A ramp: a sloping flight or several with landings (rampa).
@@ -166,7 +169,7 @@ pub enum Tool {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 75] = [
+    pub const ALL: [Tool; 76] = [
         Tool::Select,
         Tool::Wall,
         Tool::Door,
@@ -243,6 +246,7 @@ impl Tool {
         Tool::RetainingWall,
         Tool::Fence,
         Tool::Gate,
+        Tool::Existing,
     ];
 
     /// The tools that draw a path corner by corner, straight or in arcs.
@@ -286,6 +290,7 @@ impl Tool {
             Tool::RetainingWall => "Retaining wall",
             Tool::Fence => "Fence",
             Tool::Gate => "Gate in a fence",
+            Tool::Existing => "Existing building",
             Tool::Radius => "Radius",
             Tool::Diameter => "Diameter",
             Tool::ArcLength => "Arc length",
@@ -380,6 +385,7 @@ impl Tool {
             Tool::Escalator => "Click where the middle of its lower end goes, then the way it climbs. It goes up to the next level, as long as its inclination asks; a horizontal walkway ends where you click. The floors open for it. Pick its kind in the bar.",
             Tool::RetainingWall => "Click the wall's corners along the middle of its crown, straight or in arcs (the palette of ways); Enter or the last point again finishes it, C closes it up. Its footing, an L, runs back under the high ground: pick the side and the sizes in the bar.",
             Tool::Fence => "Click the fence's corners, straight or in arcs (the palette of ways); Enter or the last point again finishes it, C closes it up. Pick its kind and height in the bar: posts, a low wall, slabs, panels, mesh or boards. Gates are put in with the Gate tool.",
+            Tool::Existing => "Outline a building that stands there already like a slab, corner by corner on the map, or as a rectangle. Pick in the bar whether it stands on the plot (counted in the built-up area) or next door (only shown). Both are in the site plan's legend.",
             Tool::Gate => "Click on a fence where the middle of the gate goes. Pick a pedestrian, two-leaf or sliding gate, its passage and the side it opens to in the bar; the rest is in the fence's Properties.",
             Tool::Ramp => "Click the middle of the ramp's lower end, then the way it climbs. It goes up to the next level (or the top in the bar) by its slope, split into flights with landings. Down from a porch: click its upper end first.",
             Tool::Lift => "Click where the middle of the elevator's shaft goes; Space turns it a quarter. It stops on every storey up to the highest one with walls, the floors open for it. Pick its kind, its doors and its shaft in the bar; the Properties set the doors of each stop, half-landings, the car, the pit and the machine room.",
@@ -426,6 +432,7 @@ impl Tool {
                 | Tool::Void
                 | Tool::Terrain
                 | Tool::Paving
+                | Tool::Existing
                 | Tool::Mass
                 | Tool::Room
                 | Tool::Ceiling
@@ -4956,15 +4963,17 @@ fn plan_click(
 ) -> Result<(), creabim_core::ModelError> {
     // hard landscape is drawn and shown on the site plan alone (George
     // 2026-12-03), and so are the plot's fences
-    if matches!(tool, Tool::Paving | Tool::Fence | Tool::Gate)
-        && state.in_view.is_some_and(|v| {
-            matches!(doc.model().get(v).map(|e| &e.kind),
+    if matches!(
+        tool,
+        Tool::Paving | Tool::Existing | Tool::Fence | Tool::Gate
+    ) && state.in_view.is_some_and(|v| {
+        matches!(doc.model().get(v).map(|e| &e.kind),
                 Some(ElementKind::View(w)) if matches!(w.kind, creabim_core::ViewKind::Plan { .. })
                     && !w.graphics.range.is_site())
-        })
-    {
+    }) {
         state.status = Some(match tool {
             Tool::Paving => "Hard landscape is drawn on the site plan.".into(),
+            Tool::Existing => "Existing buildings are outlined on the site plan.".into(),
             _ => "Fences and gates are drawn on the site plan.".into(),
         });
         return Ok(());
@@ -5047,6 +5056,7 @@ fn plan_click(
         | Tool::Void
         | Tool::Terrain
         | Tool::Paving
+        | Tool::Existing
         | Tool::Mass
         | Tool::Room
         | Tool::Ceiling

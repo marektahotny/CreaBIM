@@ -371,16 +371,7 @@ pub fn value(model: &Model, e: &Element, field: TagField) -> Option<String> {
                 {
                     creabim_core::takeoff::whole_of(model, e)?.area
                 }
-                ElementKind::Site(s) => match &s.form {
-                    creabim_core::site::SiteForm::Area {
-                        boundary, holes, ..
-                    } => {
-                        let of =
-                            |p: &[glam::DVec2]| creabim_core::polygon::signed_area2(p).abs() / 2.0;
-                        of(boundary) - holes.iter().map(|h| of(h)).sum::<f64>()
-                    }
-                    _ => return None,
-                },
+                ElementKind::Site(s) => s.plan_area()?,
                 _ => return None,
             };
             if a < 1e-6 {

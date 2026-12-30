@@ -424,7 +424,7 @@ pub fn tool_page(t: Tool) -> &'static str {
         Tool::Extrusion | Tool::Sweep => "parts",
         Tool::Chimney => "parts#chimneys",
         Tool::Void => "parts#voids",
-        Tool::Terrain | Tool::Paving | Tool::Planting => "site",
+        Tool::Terrain | Tool::Paving | Tool::Existing | Tool::Planting => "site",
         Tool::Room | Tool::RoomSeparator | Tool::Tiling => "rooms",
         Tool::Ceiling => "ceilings",
         Tool::Callout => "details#callouts",

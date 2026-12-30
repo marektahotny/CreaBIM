@@ -123,6 +123,9 @@ pub struct Reference {
     /// map's parcel boundaries thin black, its contours dashed brown.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layer_styles: Vec<LayerStyle>,
+    /// Left out of the site plan's legend.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_legend: bool,
 }
 
 /// How the lines of one layer of a drawing are drawn.
@@ -234,6 +237,17 @@ pub fn map_layer_meaning(layer: &str) -> Option<&'static str> {
     None
 }
 
+/// What a drawing put in the site plan (a surveyor's plan) is called in
+/// the legend: the name given to it in Properties as it stands; one still
+/// named after its file has none (George 2026-12-30: "Geodetické
+/// zameranie").
+pub fn given_name(name: &str) -> Option<&str> {
+    let n = name.trim();
+    let low = n.to_lowercase();
+    let file = [".dxf", ".dwg", ".pdf"].iter().any(|x| low.ends_with(x));
+    (!n.is_empty() && !file).then_some(n)
+}
+
 fn yes() -> bool {
     true
 }
@@ -276,6 +290,7 @@ impl Reference {
             layers_off: vec![],
             clip: None,
             layer_styles: vec![],
+            no_legend: false,
         }
     }
 

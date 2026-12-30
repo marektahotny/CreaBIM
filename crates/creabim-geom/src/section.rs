@@ -2030,6 +2030,10 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
             }
             d.items
                 .retain(|it| by_choice(it.id()) || !crate::sitefoot::hides(model, it.id()));
+            // the buildings that stand there already, on whichever level
+            // they were outlined (George 2026-12-30)
+            d.items.retain(|it| !is_existing_building(model, it.id()));
+            d.items.extend(crate::existing::site_items(model));
             d.items
                 .extend(crate::sitefoot::footprint(model, *level, *cut_height));
         } else if v.graphics.range.from_above {
@@ -4656,6 +4660,12 @@ impl DepthBuffer {
             .map(|(s, e)| (a + (b - a) * s, a + (b - a) * e))
             .collect()
     }
+}
+
+/// Is `id` the outline of an existing building?
+fn is_existing_building(model: &Model, id: ElementId) -> bool {
+    matches!(model.get(id).map(|e| &e.kind),
+        Some(ElementKind::Site(s)) if s.is_building())
 }
 
 #[cfg(test)]

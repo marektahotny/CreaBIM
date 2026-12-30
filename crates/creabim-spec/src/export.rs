@@ -1042,6 +1042,19 @@ fn site_element(e: &Element, id: &str, s: &site::Site, ids: &Ids) -> f::SiteElem
                 }),
             };
         }
+        site::SiteForm::Building {
+            boundary,
+            holes,
+            existing,
+        } => {
+            out.kind = if existing.neighbour {
+                f::SiteKind::Neighbour
+            } else {
+                f::SiteKind::Existing
+            };
+            out.outline = boundary.clone();
+            out.holes = holes.clone();
+        }
         site::SiteForm::Earthwork {
             boundary,
             bottom,

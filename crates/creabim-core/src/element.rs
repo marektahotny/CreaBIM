@@ -326,6 +326,7 @@ impl Element {
             ElementKind::Site(s) => match s.form {
                 crate::SiteForm::Terrain { .. } => "IfcGeographicElement",
                 crate::SiteForm::Area { .. } => "IfcCivilElement",
+                crate::SiteForm::Building { .. } => "IfcGeographicElement",
                 crate::SiteForm::Earthwork { .. } => "IfcEarthworksCut",
                 crate::SiteForm::Plant { .. } => "IfcGeographicElement",
             },
@@ -2794,6 +2795,12 @@ pub struct FreeMesh {
     /// quantities nor of its other drawings.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub context: bool,
+    /// Which existing building it is, one on our plot (counted in its
+    /// built-up area) or a neighbour's, outlined so in the site plan and
+    /// named in its legend; none: just its shape. Only for one `context`
+    /// marks ([`FreeMesh::existing`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub existing: Option<crate::site::Existing>,
 }
 
 fn one() -> f64 {
@@ -2820,7 +2827,13 @@ impl FreeMesh {
             scale: 1.0,
             form: None,
             context: false,
+            existing: None,
         }
+    }
+
+    /// The existing building it stands for, if any.
+    pub fn existing(&self) -> Option<&crate::site::Existing> {
+        self.existing.as_ref().filter(|_| self.context)
     }
 
     /// Its turn as a rotation: about x, then y, then z (XYZ Euler).

@@ -1748,10 +1748,55 @@ fn site_rows(
             },
         );
     }
+    // the buildings that stand there already, on the plot and next door,
+    // each look once (George 2026-12-30)
+    if sv.graphics.range.is_site() {
+        let k = 1000.0 / sv.scale.max(1.0);
+        let mut looks: Vec<creabim_core::site::Existing> = vec![];
+        for b in crate::existing::all(model) {
+            if !looks.contains(&b.existing) {
+                looks.push(b.existing);
+            }
+        }
+        looks.sort_by_key(|x| x.neighbour);
+        for x in looks {
+            let words = tr(if x.neighbour {
+                "existing building on a neighbouring plot"
+            } else {
+                "existing building on the plot"
+            });
+            y = row(items, view, y, ind, tw, &words, 5.0, |items, a| {
+                let pts = vec![
+                    a + DVec2::new(0.0, -2.5),
+                    a + DVec2::new(SAMPLE, -2.5),
+                    a + DVec2::new(SAMPLE, 2.5),
+                    a + DVec2::new(0.0, 2.5),
+                ];
+                let pattern = x.pattern.scaled(k);
+                for (p, q) in crate::parts::pattern_lines(&pattern, std::slice::from_ref(&pts)) {
+                    items.push(PlanItem::Line {
+                        id: view,
+                        pen: Pen::Fine,
+                        a: p,
+                        b: q,
+                    });
+                }
+                for i in 0..4 {
+                    items.push(PlanItem::Line {
+                        id: view,
+                        pen: Pen::Drafted(x.look),
+                        a: pts[i],
+                        b: pts[(i + 1) % 4],
+                    });
+                }
+            });
+        }
+    }
     // the map's layers, as its sheet prints them: in their styles, faded
     // as the map is
     let mut seen: Vec<String> = vec![];
     let mut parcel: Option<(String, [f32; 3])> = None;
+    let mut surveys: Vec<(String, [f32; 3], bool)> = vec![];
     let texts = crate::refs::items(model, site, false)
         .into_iter()
         .chain(crate::refs::items(model, site, true));
@@ -1781,7 +1826,27 @@ fn site_rows(
                 });
             });
         }
-        if parcel.is_none() {
+        // another drawing put in the plan, a surveyor's: its line in the
+        // colour it is drawn in, under the name given to it (George
+        // 2026-12-30)
+        if r.layer_styles.is_empty() && !r.no_legend {
+            let drawn = texts.iter().find_map(|i| match i {
+                PlanItem::Curve {
+                    id, rgb, dashed, ..
+                } if *id == rid => Some((*rgb, *dashed)),
+                _ => None,
+            });
+            if let Some((rgb, dashed)) = drawn {
+                let name = model.get(rid).map(|e| e.name.as_str()).unwrap_or("");
+                let words = creabim_core::reference::given_name(name)
+                    .map_or_else(|| tr("Geodetic survey"), str::to_string);
+                if !seen.contains(&words) {
+                    seen.push(words.clone());
+                    surveys.push((words, rgb, dashed));
+                }
+            }
+        }
+        if parcel.is_none() && !r.layer_styles.is_empty() {
             parcel = texts.iter().find_map(|i| match i {
                 PlanItem::Text { id, text, rgb, .. } if *id == rid && parcel_number(text) => {
                     Some((text.trim().to_string(), rgb.unwrap_or([0.0; 3])))
@@ -1813,6 +1878,17 @@ fn site_rows(
             },
         );
     }
+    for (words, rgb, dashed) in surveys {
+        y = row(items, view, y, ind, tw, &words, 3.0, |items, a| {
+            items.push(PlanItem::Curve {
+                id: view,
+                points: vec![a, a + DVec2::X * SAMPLE],
+                rgb,
+                dashed,
+                width: 0.0,
+            });
+        });
+    }
     // paving and planting, each kind once, at the site plan's scale
     let k = 1000.0 / sv.scale.max(1.0);
     let mut areas: Vec<(String, creabim_core::site::Pattern)> = vec![];
@@ -1833,29 +1909,7 @@ fn site_rows(
         }
     }
     for (name, pattern) in &areas {
-        let scaled = match *pattern {
-            creabim_core::site::Pattern::Units {
-                size,
-                stagger,
-                angle,
-            } => creabim_core::site::Pattern::Units {
-                size: size * k,
-                stagger,
-                angle,
-            },
-            creabim_core::site::Pattern::Lines { spacing, angle } => {
-                creabim_core::site::Pattern::Lines {
-                    spacing: spacing * k,
-                    angle,
-                }
-            }
-            creabim_core::site::Pattern::Stipple { spacing } => {
-                creabim_core::site::Pattern::Stipple {
-                    spacing: spacing * k,
-                }
-            }
-            creabim_core::site::Pattern::None => creabim_core::site::Pattern::None,
-        };
+        let scaled = pattern.scaled(k);
         y = row(items, view, y, ind, tw, name, 5.0, |items, a| {
             let pts = vec![
                 a + DVec2::new(0.0, -2.5),

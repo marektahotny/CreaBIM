@@ -70,6 +70,17 @@ The picks are only starting points. In *Properties*, change the area's *Top*, *D
 
 Plans draw the pattern over the area, and 3D shows the area in its material. An area drawn inside flat terrain sits flush: the ground leaves room for it.
 
+An area counts in the plot's figures only where it lies on a parcel the building stands on, so parking drawn on another parcel is left out. *Properties* say which parcels it lies on. **Counts in the plot** in its *Properties* sets this by hand. It needs the map package's parcels: without them every area counts.
+
+## Existing buildings
+
+Two tools on the *Cadastre* tab outline buildings that stand there already, like a slab:
+
+- **Existing building on the plot**: a heavy outline. It counts in the plot's built-up area and its index.
+- **Existing building next door**: a thin outline with a light hatch. It counts nowhere.
+
+Both are in the site plan's legend. *Properties* change the pen, line type, colour and hatch, and which of the two it is. A house already modelled as a [mass](masses) is switched the same way under **In the site plan**.
+
 ## Planting
 
 1. Pick the **Planting** tool.

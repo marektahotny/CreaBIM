@@ -237,6 +237,13 @@ pub fn rings(model: &Model, e: &Element) -> Vec<RingInfo> {
                     out.extend(holes(h, z + top));
                     out
                 }
+                SiteForm::Building {
+                    boundary, holes: h, ..
+                } => {
+                    let mut out = vec![flat(Ring::Outline, boundary, z)];
+                    out.extend(holes(h, z));
+                    out
+                }
                 SiteForm::Earthwork {
                     boundary, bottom, ..
                 } => vec![flat(Ring::Outline, boundary, z + bottom)],
@@ -415,8 +422,11 @@ pub fn ring_mut(kind: &mut ElementKind, ring: Ring) -> Option<&mut Vec<DVec2>> {
             (SiteForm::Area { road: Some(r), .. }, Ring::Outline) => Some(&mut r.axis),
             (SiteForm::Terrain { boundary, .. }, Ring::Outline)
             | (SiteForm::Area { boundary, .. }, Ring::Outline)
+            | (SiteForm::Building { boundary, .. }, Ring::Outline)
             | (SiteForm::Earthwork { boundary, .. }, Ring::Outline) => Some(boundary),
-            (SiteForm::Area { holes, .. }, Ring::Hole(k)) => holes.get_mut(k),
+            (SiteForm::Area { holes, .. } | SiteForm::Building { holes, .. }, Ring::Hole(k)) => {
+                holes.get_mut(k)
+            }
             _ => None,
         },
         _ => None,
@@ -665,7 +675,7 @@ fn remove_hole(e: &mut Element, k: usize) -> bool {
             _ => return false,
         },
         ElementKind::Site(s) => match &mut s.form {
-            SiteForm::Area { holes, .. } => holes,
+            SiteForm::Area { holes, .. } | SiteForm::Building { holes, .. } => holes,
             _ => return false,
         },
         _ => return false,
@@ -856,6 +866,9 @@ fn shape_problem(e: &Element, disc: bool) -> Option<String> {
             }
             SiteForm::Area { road: Some(r), .. } => (r.axis.clone(), false, vec![]),
             SiteForm::Area {
+                boundary, holes, ..
+            }
+            | SiteForm::Building {
                 boundary, holes, ..
             } => (boundary.clone(), true, holes.clone()),
             SiteForm::Plant { .. } => return None,

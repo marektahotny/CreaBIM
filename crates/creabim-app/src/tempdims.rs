@@ -193,7 +193,9 @@ fn level_of(model: &Model, id: ElementId) -> Option<ElementId> {
 fn site_measured(s: &creabim_core::Site) -> bool {
     matches!(
         s.form,
-        creabim_core::site::SiteForm::Area { .. } | creabim_core::site::SiteForm::Earthwork { .. }
+        creabim_core::site::SiteForm::Area { .. }
+            | creabim_core::site::SiteForm::Building { .. }
+            | creabim_core::site::SiteForm::Earthwork { .. }
     )
 }
 
@@ -988,9 +990,9 @@ pub fn set(model: &Model, d: &TempDim, value: f64) -> Result<(Transaction, Strin
             if let ElementKind::Site(s) = &mut now.kind {
                 use creabim_core::site::SiteForm;
                 let pts: Option<&mut Vec<DVec2>> = match &mut s.form {
-                    SiteForm::Area { boundary, .. } | SiteForm::Earthwork { boundary, .. } => {
-                        Some(boundary)
-                    }
+                    SiteForm::Area { boundary, .. }
+                    | SiteForm::Building { boundary, .. }
+                    | SiteForm::Earthwork { boundary, .. } => Some(boundary),
                     _ => None,
                 };
                 for p in pts.into_iter().flatten() {

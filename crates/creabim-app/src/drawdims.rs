@@ -190,6 +190,7 @@ pub fn shows(tool: Tool) -> bool {
             | Tool::Guide
             // measured from the house's outline already (George 2026-12-03)
             | Tool::Paving
+            | Tool::Existing
             | Tool::Terrain
     )
 }

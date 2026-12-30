@@ -36,7 +36,7 @@ struct Part {
 /// point lies in: exact for straight edges. Between two neighbouring
 /// heights at which an edge ends or two edges cross, the width of the
 /// picked part changes evenly, so its middle width does for the band.
-fn area_where(polys: &[&[DVec2]], inside: impl Fn(&[bool]) -> bool) -> f64 {
+pub(crate) fn area_where(polys: &[&[DVec2]], inside: impl Fn(&[bool]) -> bool) -> f64 {
     let edges: Vec<(usize, DVec2, DVec2)> = polys
         .iter()
         .enumerate()

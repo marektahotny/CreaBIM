@@ -347,6 +347,10 @@ pub fn ground_sketches(model: &Model) -> Vec<ElementId> {
             ElementKind::Sketch(s) if s.net.is_some() || s.mark.is_some() || s.view.is_some() => {
                 Some(e.id)
             }
+            // the buildings that stand on the ground already (George
+            // 2026-12-30)
+            ElementKind::Site(s) if s.is_building() => Some(e.id),
+            ElementKind::FreeMesh(m) if m.existing().is_some() => Some(e.id),
             ElementKind::Detail(d) if site_plan(d.view) => Some(e.id),
             ElementKind::Note(n) if site_plan(n.view) => Some(e.id),
             ElementKind::Dimension(d) if site_plan(d.view) && on_ground(d) => Some(e.id),

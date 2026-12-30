@@ -21,6 +21,9 @@ pub struct MassSettings {
     pub on_ground: bool,
     /// A building around ours ([`FreeMesh::context`]).
     pub context: bool,
+    /// One of those on our plot, counted in its built-up area
+    /// ([`FreeMesh::existing`]); else a neighbour's.
+    pub on_plot: bool,
 }
 
 impl Default for MassSettings {
@@ -30,6 +33,7 @@ impl Default for MassSettings {
             base: 0.0,
             on_ground: true,
             context: true,
+            on_plot: false,
         }
     }
 }
@@ -50,11 +54,16 @@ impl MassSettings {
             .map_or(0.0, |g| g - z);
         let mut m = self.form.mass(Some(level), outline, ground + self.base)?;
         m.context = self.context;
+        m.existing = self
+            .context
+            .then(|| creabim_core::site::Existing::new(!self.on_plot));
         Some(m)
     }
 
     pub fn element(&self, model: &Model, level: ElementId, outline: &[DVec2]) -> Option<Element> {
-        let name = if self.context {
+        let name = if self.context && self.on_plot {
+            "Existing building on the plot"
+        } else if self.context {
             "Neighbouring building"
         } else {
             "Mass"
@@ -152,6 +161,15 @@ pub fn tool_options(state: &PlanState) -> Vec<serde_json::Value> {
         "house",
         "A building around ours: it shades and shows in 3D and in site plans, not in the other drawings nor in the quantities",
     ));
+    if s.context {
+        v.push(toggle(
+            "onplot",
+            "Stands on the plot",
+            s.on_plot,
+            "existing-building",
+            "New buildings stand on our plot already: outlined heavy in the site plan, in its legend and counted in the built-up area; off, a neighbour's, hatched and counted nowhere",
+        ));
+    }
     v
 }
 
@@ -168,6 +186,7 @@ pub fn toggle_option(s: &mut MassSettings, what: &str) {
     match what {
         "ground" => s.on_ground = !s.on_ground,
         "context" => s.context = !s.context,
+        "onplot" => s.on_plot = !s.on_plot,
         w => {
             if let Some(r) = MassRoof::ALL.into_iter().find(|r| format!("{r:?}") == w) {
                 set_roof(&mut s.form, r);
@@ -223,6 +242,43 @@ pub fn preview(
     crate::ghost::draw(painter, project, &ghost, crate::theme::interaction());
 }
 
+/// Which existing building a mass around ours is in the site plan and its
+/// legend (George 2026-12-30: the old house on the plot counts in its
+/// built-up area).
+fn site_plan_fields(ui: &mut egui::Ui, model: &Model, m: &mut FreeMesh) -> &'static str {
+    use creabim_core::site::Existing;
+    let mut label = "";
+    let words = |x: Option<bool>| match x {
+        None => "Its shape only",
+        Some(n) => Existing::new(n).label(),
+    };
+    let now = m.existing.as_ref().map(|x| x.neighbour);
+    crate::app::helpui::combo(ui, "In the site plan")
+        .selected_text(crate::i18n::tw(words(now)))
+        .show_ui(ui, |ui| {
+            for x in [None, Some(false), Some(true)] {
+                if ui
+                    .selectable_label(now == x, crate::i18n::tw(words(x)))
+                    .clicked()
+                    && now != x
+                {
+                    m.existing = x.map(Existing::new);
+                    label = "Existing building's kind";
+                }
+            }
+        });
+    if let Some(x) = &mut m.existing {
+        let l = crate::partstool::existing_fields(ui, x);
+        if !l.is_empty() {
+            label = l;
+        }
+    }
+    if let Some(x) = m.existing() {
+        crate::partstool::standing_note(ui, model, &creabim_geom::existing::mass_parts(m), x);
+    }
+    label
+}
+
 /// The rows of a mass in Properties: the building it is shaped as. The
 /// edit's name when something changed.
 pub fn fields(ui: &mut egui::Ui, model: &Model, m: &mut FreeMesh) -> &'static str {
@@ -233,6 +289,12 @@ pub fn fields(ui: &mut egui::Ui, model: &Model, m: &mut FreeMesh) -> &'static st
         .changed()
     {
         label = "Neighbouring building";
+    }
+    if m.context {
+        let l = site_plan_fields(ui, model, m);
+        if !l.is_empty() {
+            label = l;
+        }
     }
     if m.form.is_none() {
         return label;

@@ -70,6 +70,17 @@ Voľby sú len východiskom. Vo *Vlastnostiach* zmeňte *Vrch*, *Hĺbku* a **Vzo
 
 Pôdorysy kreslia vzor cez plochu a 3D zobrazuje plochu v jej materiáli. Plocha nakreslená vnútri rovného terénu leží v jeho úrovni: terén jej uvoľní miesto.
 
+Plocha sa započíta do bilancie pozemku iba tam, kde leží na parcele, na ktorej stojí stavba, takže parkovisko nakreslené na inej parcele sa vynechá. Vo *Vlastnostiach* je napísané, na ktorých parcelách leží. **Započítanie do pozemku** vo *Vlastnostiach* to nastaví ručne. Potrebné sú parcely z podkladov z mapy: bez nich sa započítajú všetky plochy.
+
+## Jestvujúce stavby {#existing-buildings}
+
+Dva nástroje na karte *Kataster* obkreslia stavby, ktoré tam už stoja, rovnako ako dosku:
+
+- **Jestvujúca stavba na pozemku**: hrubý obrys. Započíta sa do zastavanej plochy pozemku a indexu zastavanosti.
+- **Susedná jestvujúca stavba**: tenký obrys s jemnou šrafou. Nikam sa nezapočítava.
+
+Obe sú v legende situácie. Vo *Vlastnostiach* sa mení pero, typ čiary, farba a šrafa, aj to, o ktorú z nich ide. Dom, ktorý už je nakreslený ako [hmota](masses), sa rovnako prepne v riadku **V situácii**.
+
 ## Zeleň {#planting}
 
 1. Zvoľte nástroj **Zeleň**.
