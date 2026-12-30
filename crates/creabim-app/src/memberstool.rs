@@ -3159,7 +3159,7 @@ fn stair_norm_rows(ui: &mut egui::Ui, model: &Model, s: &mut Stair, rise: f64) -
     let mut found = staircheck::check(s, rise, &rules);
     // headroom and clear height over it (čl. 22, 23): measured in the
     // model, again only when the model or the stair changed
-    let (h1, v) = stair_clearance_cached(model, s);
+    let (h1, v) = stair_clearance_cached(ui.ctx(), model, s);
     let angle = (s.layout(rise).riser / s.tread.max(1e-6))
         .atan()
         .to_degrees();
@@ -3267,28 +3267,31 @@ fn stair_norm_rows(ui: &mut egui::Ui, model: &Model, s: &mut Stair, rise: f64) -
     changed
 }
 
-/// A stair's clearances keyed by model revision and the stair itself.
-type ClearanceCache = Option<(u64, String, (Option<f64>, Option<f64>))>;
-
-thread_local! {
-    static CLEARANCE: std::cell::RefCell<ClearanceCache> =
-        const { std::cell::RefCell::new(None) };
-}
-
 /// [`creabim_geom::stairsteps::stair_clearance`], kept while neither the
-/// model nor the stair changes.
-fn stair_clearance_cached(model: &Model, s: &Stair) -> (Option<f64>, Option<f64>) {
-    let key = format!("{s:?}");
-    let rev = model.revision();
-    CLEARANCE.with(|c| {
-        if let Some((r, k, v)) = &*c.borrow() {
-            if *r == rev && *k == key {
-                return *v;
-            }
-        }
-        let v = creabim_geom::stairsteps::stair_clearance(model, s);
-        *c.borrow_mut() = Some((rev, key, v));
-        v
+/// model nor the stair changes; after a change a worker measures it (it
+/// takes the whole model but the stair) and the last stands meanwhile.
+fn stair_clearance_cached(
+    ctx: &egui::Context,
+    model: &Model,
+    s: &Stair,
+) -> (Option<f64>, Option<f64>) {
+    use crate::app::memo::{workers, Later};
+    use std::hash::{Hash, Hasher};
+    type Clearance = (Option<f64>, Option<f64>);
+    thread_local! {
+        static CLEARANCE: std::cell::RefCell<Later<(u64, u64), Clearance>> =
+            std::cell::RefCell::new(Later::default());
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    format!("{s:?}").hash(&mut h);
+    let key = (model.revision(), h.finish());
+    CLEARANCE.with_borrow_mut(|c| {
+        c.get(workers(ctx), key, || {
+            let (model, s) = (model.clone(), s.clone());
+            move || creabim_geom::stairsteps::stair_clearance(&model, &s)
+        })
+        .copied()
+        .unwrap_or_default()
     })
 }
 

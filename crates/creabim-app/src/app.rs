@@ -741,7 +741,7 @@ impl CreaBimApp {
         }
         crate::actlog::line(format!("system: {}", reportui::os_version()));
         app.builds.set_context(cc.egui_ctx.clone());
-        crate::schedulepane::use_workers(&cc.egui_ctx);
+        memo::use_workers(&cc.egui_ctx);
         app.plan.workers = Some(cc.egui_ctx.clone());
         app.shell.theme = theme;
         app.vis3d.categories = settings.hidden_3d.clone();

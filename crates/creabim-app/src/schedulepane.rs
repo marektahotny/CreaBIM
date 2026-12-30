@@ -80,12 +80,6 @@ fn parcels(model: &creabim_core::Model, category: ScheduleCategory) -> u64 {
     h.finish()
 }
 
-/// The tables long to work out go to a worker (set by the app; without it,
-/// in tests, every table is worked out on the spot).
-pub fn use_workers(ctx: &egui::Context) {
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new("schedule_workers"), true));
-}
-
 /// What the schedule `view` shows, kept while nothing it depends on
 /// changes: the table as it was while a worker does a long one, none while
 /// it does the first. The last few are kept: two panes may show two.
@@ -118,7 +112,7 @@ fn worked_out(
             )
         }
     };
-    let workers = ctx.data(|d| d.get_temp(egui::Id::new("schedule_workers"))) == Some(true);
+    let workers = crate::app::memo::workers(ctx).is_some();
     let stamp = crate::app::memo::Stamp::now(model);
     let asked = (category, by_type, parcels(model, category));
     KEEP.with(|m| {

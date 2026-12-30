@@ -78,6 +78,18 @@ impl Memo {
     }
 }
 
+/// What takes long goes to a worker from now on (set by the app; without
+/// it, in tests, everything is worked out on the spot).
+pub fn use_workers(ctx: &eframe::egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(eframe::egui::Id::new("workers"), true));
+}
+
+/// The window, when work may go to a worker (see [`use_workers`]).
+pub fn workers(ctx: &eframe::egui::Context) -> Option<&eframe::egui::Context> {
+    let on: Option<bool> = ctx.data(|d| d.get_temp(eframe::egui::Id::new("workers")));
+    (on == Some(true)).then_some(ctx)
+}
+
 /// A result a worker works out: the last one stands meanwhile, so nothing
 /// drawn waits for it.
 pub struct Later<K, V> {
