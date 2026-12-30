@@ -649,6 +649,10 @@ pub fn stage_words(stage: &str) -> String {
         Some("PSP") => "projekt stavby".into(),
         Some("PSO") => "projekt stavby na ohlásenie".into(),
         Some("VPP") => "vykonávací projekt".into(),
+        Some("SZZ") => "zmenu stavebného zámeru".into(),
+        Some("PSZ") => "zmenu projektu stavby".into(),
+        Some("DSZ") => "dokumentáciu skutočného zhotovenia stavby".into(),
+        Some("ZDS") => "zjednodušenú dokumentáciu stavby (pasport stavby)".into(),
         _ => fill("stupeň dokumentácie"),
     }
 }

@@ -127,8 +127,8 @@ impl Phase {
 /// the project both. Without a stage, the permit's.
 pub fn phases_of_stage(code: Option<&str>) -> Vec<Phase> {
     match code {
-        Some("SZP") | Some("PSO") => vec![Phase::Permit],
-        Some("PSP") | Some("VPP") => vec![Phase::Build],
+        Some("SZP") | Some("PSO") | Some("SZZ") => vec![Phase::Permit],
+        Some("PSP") | Some("VPP") | Some("PSZ") => vec![Phase::Build],
         Some("SZP/PSP") => vec![Phase::Permit, Phase::Build],
         _ => vec![Phase::Permit],
     }
@@ -1434,7 +1434,7 @@ pub fn class_of(model: &Model, e: &crate::Element) -> Option<&'static Class> {
 }
 
 /// The building's class: picked by hand, else by the kind of building the
-/// project information names ("1121 – …", the classification of decree
+/// project information names ("1112 – …", the classification of decree
 /// 59/2025), else a one-dwelling house. A kind with no class here is
 /// left without one, never taken for a house.
 pub fn building_class(model: &Model, d: &DssData) -> Option<&'static Class> {
@@ -1445,18 +1445,19 @@ pub fn building_class(model: &Model, d: &DssData) -> Option<&'static Class> {
         .project_info()
         .map(|(_, p)| p.building_kind.trim().to_string())
         .unwrap_or_default();
-    let digits: String = kind.chars().take_while(|c| c.is_ascii_digit()).collect();
-    class(match digits.as_str() {
-        "" | "1110" | "1111" => "AA01",
-        "1121" => "AB01",
-        "1122" => "AC00",
+    if kind.is_empty() {
+        return class("AA01");
+    }
+    class(match crate::project::kind_code(&kind) {
+        "1111" => "AA01",
+        "1112" => "AB01",
+        "1113" | "1120" => "AC00",
         "1211" => "AD03",
         "1220" => "CA00",
         "1230" => "CD00",
-        "1242" => "QD01",
-        "1251" => "NC01",
-        "1263" => "DB00",
-        "1264" => "BA00",
+        "1250" => "DB00",
+        "1260" => "BA00",
+        "1311" | "1312" | "1313" => "NC01",
         _ => return None,
     })
 }
@@ -3490,8 +3491,16 @@ mod coverage {
             tx.apply(&mut m).unwrap();
             building_class(&m, &d).map(|c| c.code)
         };
-        assert_eq!(set("1122 – Trojbytové a viacbytové budovy"), Some("AC00"));
+        assert_eq!(set("1112 – Dvojbytové budovy"), Some("AB01"));
+        assert_eq!(set("1113 – Trojbytové budovy"), Some("AC00"));
+        assert_eq!(set("1120 – Viacbytové budovy"), Some("AC00"));
+        assert_eq!(set("1250 – Budovy pre výchovu a vzdelávanie"), Some("DB00"));
+        assert_eq!(set("1260 – Budovy pre zdravotníctvo"), Some("BA00"));
+        assert_eq!(set("1312 – Budovy spracovateľského priemyslu"), Some("NC01"));
+        // a church, never the garage it was before
+        assert_eq!(set("1242 – Budovy pre cirkev"), None);
+        assert_eq!(set("1121 – Dvojbytové budovy"), None);
         assert_eq!(set("1220 – Budovy pre administratívu"), Some("CA00"));
-        assert_eq!(set("1272 – Budovy na kultové účely"), None);
+        assert_eq!(set("1272 – Budovy pre rekreáciu"), None);
     }
 }

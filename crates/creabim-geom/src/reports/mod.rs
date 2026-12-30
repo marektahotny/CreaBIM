@@ -64,7 +64,7 @@ impl Report {
     /// part, before its drawings.
     pub fn number(self) -> &'static str {
         match self {
-            Report::List => "A00_TXT_001",
+            Report::List => crate::doclist::LIST_NUMBER,
             Report::Summary => crate::doclist::SUMMARY_NUMBER,
             Report::Zti => "S01_ZTI_000_TXT",
             Report::Vyk => "S01_VYK_000_TXT",
@@ -143,7 +143,8 @@ pub fn texts(model: &Model, report: Report) -> Vec<Editable> {
 /// treba dopĺňať automaticky"):
 /// - the kind of building by decree 59/2025 from the building's name
 ///   (bytová budova s jedným bytom / rodinný dom: 1111 Jednobytové
-///   budovy; s dvoma bytmi: 1112 Dvojbytové budovy),
+///   budovy; s dvoma bytmi: 1112 Dvojbytové budovy; s troma bytmi: 1113
+///   Trojbytové budovy),
 /// - a new building when no wall, slab or roof is existing or demolished,
 /// - the client's right to the plot and to the building: owner, when the
 ///   plot's owner is the client,
@@ -157,6 +158,8 @@ pub fn derived(model: &Model) -> ProjectInfo {
     if i.building_kind.trim().is_empty() {
         if name.contains("dvoma bytmi") || name.contains("dvojbytov") {
             i.building_kind = "1112 – Dvojbytové budovy".into();
+        } else if name.contains("troma bytmi") || name.contains("trojbytov") {
+            i.building_kind = "1113 – Trojbytové budovy".into();
         } else if [
             "jedným bytom",
             "jednym bytom",
@@ -188,15 +191,16 @@ pub fn derived(model: &Model) -> ProjectInfo {
     if i.building_character.trim().is_empty() && built && all_new {
         i.building_character = "Nová stavba".into();
     }
-    // Stavebný zákon 25/2025 § 2 ods. 6: a) bytové budovy s najviac troma
+    // Stavebný zákon 25/2025 § 2 ods. 9 (od 1. 1. 2027): a) bytové budovy s najviac troma
     // bytmi, zastavaná plocha ≤ 300 m², najviac dve nadzemné podlažia (aj
     // jedno podzemné a podkrovie); b) individuálna rekreácia ≤ 300 m², jedno
     // nadzemné podlažie
     if i.building_type.trim().is_empty() && built {
         let f = crate::summary::figures(model);
         let kind = i.building_kind.trim();
-        let flats = kind.starts_with("1111") || kind.starts_with("1112");
-        let leisure = kind.starts_with("1272") || kind.starts_with("1212");
+        let code = creabim_core::project::kind_code(kind);
+        let flats = matches!(code, "1111" | "1112" | "1113");
+        let leisure = code == "1272";
         let small = f.built_up > 0.0 && f.built_up <= 300.0 && f.below <= 1;
         if small && ((flats && (1..=2).contains(&f.above)) || (leisure && f.above == 1)) {
             i.building_type = "Jednoduchá stavba".into();

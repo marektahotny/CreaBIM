@@ -10863,7 +10863,7 @@
  "Exported {written} reports to {dir}": "Exportované zprávy ({written}) do {dir}",
  "Reports for Word": "Zprávy do Wordu",
  "The text parts of the documentation in the form and wording of the office's samples, every figure, product and size from the model and its written calculations. What the program cannot know is marked [doplniť] (yellow in Word).": "Textové části dokumentace ve formě a znění vzorů kanceláře, každé číslo, výrobek a rozměr z modelu a jeho zapsaných výpočtů. Co program nemůže vědět, je označeno [doplniť] (ve Wordu žlutě).",
- "What the files start with, by annex 24 of the decree 60/2025 Z. z. (shared with Export sheets). Empty: the report's number alone, such as B00_TXT_001.docx.": "Čím začínají názvy souborů podle přílohy 24 vyhlášky 60/2025 Z. z. (společné s Exportem výkresů). Prázdné: jen číslo zprávy, např. B00_TXT_001.docx.",
+ "What the files start with, by annex 24 of the decree 60/2025 Z. z. (shared with Export sheets). Empty: the report's number alone, such as B00_SPR.docx.": "Čím začínají názvy souborů podle přílohy 24 vyhlášky 60/2025 Z. z. (společné s Exportem výkresů). Prázdné: jen číslo zprávy, např. B00_SPR.docx.",
  "Identification of the construction": "Identifikační údaje stavby",
  "Construction ID": "ID stavby",
  "Kind of building (decree 59/2025)": "Druh stavby (vyhl. 59/2025)",
@@ -14726,5 +14726,7 @@
  "To both sides": "Na obě strany",
  "Slides to the right": "Posouvá se doprava",
  "Slides to the left": "Posouvá se doleva",
- "What new doors are: ordinary ones, sliding along the wall or into a pocket in it, or a sectional, roller, up-and-over or side-sliding garage door. The rest of a garage door is set in Properties.": "Jaké budou nové dveře: obyčejné, posuvné po stěně nebo do pouzdra ve stěně, nebo garážová vrata sekční, rolovací, výklopná či boční posuvná. Ostatní se nastaví ve Vlastnostech."
+ "What new doors are: ordinary ones, sliding along the wall or into a pocket in it, or a sectional, roller, up-and-over or side-sliding garage door. The rest of a garage door is set in Properties.": "Jaké budou nové dveře: obyčejné, posuvné po stěně nebo do pouzdra ve stěně, nebo garážová vrata sekční, rolovací, výklopná či boční posuvná. Ostatní se nastaví ve Vlastnostech.",
+ "This code is not used since 1 January 2027 (decree 284/2026). Now:": "Tento kód se od 1. 1. 2027 nepoužívá (vyhláška 284/2026). Nyní:",
+ "The decree 59/2025 has no such code; pick one from the list.": "Vyhláška 59/2025 takový kód nemá, vyberte ze seznamu."
 }

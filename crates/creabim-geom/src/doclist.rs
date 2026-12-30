@@ -13,7 +13,13 @@ use creabim_core::{ElementId, ElementKind, Model, ScheduleCategory, ViewKind};
 use glam::DVec2;
 
 /// The number the summary report (part B) is filed under.
-pub const SUMMARY_NUMBER: &str = "B00_TXT_001";
+pub const SUMMARY_NUMBER: &str = "B00_SPR";
+
+/// The list of documentation's number, by annex 24 too.
+pub const LIST_NUMBER: &str = "A00_AAA";
+
+/// The list's number in projects from before 2026-12-30.
+pub const OLD_LIST_NUMBER: &str = "A00_TXT_001";
 
 /// The scale of a sheet's drawings: "1:50", several as "1:50, 1:100",
 /// "-" with none to scale (lists and legends).
