@@ -1259,6 +1259,25 @@ pub struct Tag {
     /// 2026-12-03: a site object's abbreviation sized on its own).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<f64>,
+    /// How the legend of materials beside its drawing lists it; none is
+    /// as its kind of element usually is (George 2026-12-30).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legend: Option<TagLegend>,
+}
+
+/// A tag's row in the legend of materials: the tag as it is drawn, with
+/// what it marks beside it (George 2026-12-30).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TagLegend {
+    /// Is it listed?
+    pub on: bool,
+    /// The designer's own words, first in the row.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub words: String,
+    /// The element's parameters written after them, in order. With no
+    /// words either, the row reads the element's usual description.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shows: Vec<crate::tagfield::TagField>,
 }
 
 impl Tag {
@@ -1282,6 +1301,7 @@ impl Tag {
             ufh_loop: None,
             back: false,
             size: None,
+            legend: None,
         }
     }
 

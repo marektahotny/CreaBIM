@@ -236,7 +236,7 @@ fn system_lintels_cut(model: &Model, view: ElementId) -> Vec<String> {
 }
 
 /// The sheets `view` is placed on.
-fn sheets_of(model: &Model, view: ElementId) -> Vec<ElementId> {
+pub(crate) fn sheets_of(model: &Model, view: ElementId) -> Vec<ElementId> {
     model
         .iter()
         .filter_map(|e| match &e.kind {
@@ -989,7 +989,62 @@ pub fn drawing(view: ElementId, title: &str, model: &Model) -> PlanView {
         }
         y -= h + 3.0;
     }
-    if rows.is_empty() && meshes.is_empty() && !foundations {
+    // the tags of the drawings beside it, each as drawn there, with what
+    // it marks (George 2026-12-30)
+    let tags = crate::taglegend::rows(model, view);
+    for r in &tags {
+        let mut look = r.look;
+        look.leader_end = None;
+        let shape = |look: &crate::annotation::TextLook, at: DVec2| {
+            let g = crate::annotate::tag_geometry(at, at, None, &r.mark, r.round, look, 1.0);
+            // (one of its letters alone by their width)
+            let w = r
+                .mark
+                .split('\n')
+                .map(|t| look.width(t))
+                .fold(0.0, f64::max)
+                / 2.0;
+            let n = r.mark.split('\n').count() as f64;
+            let half = DVec2::new(w, (n - 1.0) * 0.75 * look.size + look.size / 2.0);
+            let (lo, hi) = g
+                .outline
+                .iter()
+                .fold((at - half, at + half), |(lo, hi), p| {
+                    (lo.min(*p), hi.max(*p))
+                });
+            hi - lo
+        };
+        // a tag wider than half the legend is drawn smaller
+        let most = (ind + tw) / 2.0;
+        let wide = shape(&look, DVec2::ZERO).x;
+        if wide > most {
+            look.size *= most / wide;
+        }
+        let size = shape(&look, DVec2::ZERO);
+        // in the middle of the samples' column; a longer one starts with
+        // it and moves its words on
+        let left = ((PATCH.x - size.x) / 2.0).max(0.0);
+        let x = ind.max(left + size.x + 3.0);
+        let lines = wrap(&r.words, ind + tw - x, TEXT);
+        let h = PATCH.y.max(size.y).max(lines.len() as f64 * LINE);
+        let c = DVec2::new(left + size.x / 2.0, y - h / 2.0);
+        items.push(PlanItem::Tag {
+            id: view,
+            anchor: c,
+            at: c,
+            elbow: None,
+            text: r.mark.clone(),
+            round: r.round,
+            look,
+        });
+        let mut ty = y - h / 2.0 + (lines.len() as f64 - 1.0) * LINE / 2.0;
+        for l in &lines {
+            text(&mut items, DVec2::new(x, ty), l, TEXT);
+            ty -= LINE;
+        }
+        y -= h + 3.0;
+    }
+    if rows.is_empty() && meshes.is_empty() && tags.is_empty() && !foundations {
         text(
             &mut items,
             DVec2::new(0.0, y - LINE / 2.0),

@@ -413,25 +413,7 @@ pub fn tag_shows_ui(
     t: &mut creabim_core::Tag,
 ) -> (Option<&'static str>, bool, Option<Option<String>>) {
     use creabim_core::tagfield::TagField;
-    // the values once per revision, not every frame
-    type Kept = Option<(u64, ElementId, std::rc::Rc<Vec<(TagField, String)>>)>;
-    thread_local! {
-        static KEPT: std::cell::RefCell<Kept> = const { std::cell::RefCell::new(None) };
-    }
-    let rev = model.revision();
-    let has = KEPT.with_borrow_mut(|k| match k {
-        Some((r, id, v)) if *r == rev && *id == t.host => v.clone(),
-        _ => {
-            let mut v = creabim_geom::tagfields::available(model, t.host);
-            // the ID is always there, given or not (George 2026-12-25)
-            if v.first().is_none_or(|h| h.0 != TagField::Mark) {
-                v.insert(0, (TagField::Mark, "–".to_string()));
-            }
-            let v = std::rc::Rc::new(v);
-            *k = Some((rev, t.host, v.clone()));
-            v
-        }
-    });
+    let has = tag_values(model, t.host);
     let mut label = None;
     ui.label(crate::i18n::t("Shows"))
         .on_hover_text(crate::i18n::t(
@@ -520,6 +502,151 @@ pub fn tag_shows_ui(
         ))
         .clicked();
     (label, same, typed)
+}
+
+/// What tags can show of `host`, its ID first, given or not (George
+/// 2026-12-25): read once per revision, not every frame.
+fn tag_values(
+    model: &Model,
+    host: ElementId,
+) -> std::rc::Rc<Vec<(creabim_core::tagfield::TagField, String)>> {
+    use creabim_core::tagfield::TagField;
+    type Kept = Option<(u64, ElementId, std::rc::Rc<Vec<(TagField, String)>>)>;
+    thread_local! {
+        static KEPT: std::cell::RefCell<Kept> = const { std::cell::RefCell::new(None) };
+    }
+    let rev = model.revision();
+    KEPT.with_borrow_mut(|k| match k {
+        Some((r, id, v)) if *r == rev && *id == host => v.clone(),
+        _ => {
+            let mut v = creabim_geom::tagfields::available(model, host);
+            if v.first().is_none_or(|h| h.0 != TagField::Mark) {
+                v.insert(0, (TagField::Mark, "–".to_string()));
+            }
+            let v = std::rc::Rc::new(v);
+            *k = Some((rev, host, v.clone()));
+            v
+        }
+    })
+}
+
+/// The tags the legend of materials `view` can list, read once per
+/// revision, not every frame.
+pub fn legend_tags(
+    model: &Model,
+    view: ElementId,
+) -> std::rc::Rc<Vec<creabim_geom::taglegend::Row>> {
+    type Kept = Option<(
+        u64,
+        ElementId,
+        std::rc::Rc<Vec<creabim_geom::taglegend::Row>>,
+    )>;
+    thread_local! {
+        static KEPT: std::cell::RefCell<Kept> = const { std::cell::RefCell::new(None) };
+    }
+    let rev = model.revision();
+    KEPT.with_borrow_mut(|k| match k {
+        Some((r, id, v)) if *r == rev && *id == view => v.clone(),
+        _ => {
+            let v = std::rc::Rc::new(creabim_geom::taglegend::candidates(model, view));
+            *k = Some((rev, view, v.clone()));
+            v
+        }
+    })
+}
+
+/// How the legend of materials lists the tag `id` (George 2026-12-30):
+/// whether it does, and the description beside it, the designer's words
+/// and the element's parameters picked. Returns the edit's label.
+pub fn tag_legend_ui(
+    ui: &mut egui::Ui,
+    model: &Model,
+    id: ElementId,
+    t: &mut creabim_core::Tag,
+) -> Option<&'static str> {
+    use creabim_core::tagfield::TagField;
+    use creabim_geom::taglegend;
+    if !taglegend::can_list(model, t) {
+        return None;
+    }
+    // (its row's setting and usual words once per revision)
+    type Kept = Option<(u64, ElementId, creabim_core::TagLegend, String, String)>;
+    thread_local! {
+        static KEPT: std::cell::RefCell<Kept> = const { std::cell::RefCell::new(None) };
+    }
+    let rev = model.revision();
+    let (mut l, mark, usual) = KEPT.with_borrow_mut(|k| match k {
+        Some((r, i, l, m, u)) if *r == rev && *i == id => (l.clone(), m.clone(), u.clone()),
+        _ => {
+            let l = taglegend::setting(model, id);
+            let m = creabim_geom::annotate::tag_reads(model, t).0;
+            let u = taglegend::usual_words(model, t.host, &m);
+            *k = Some((rev, id, l.clone(), m.clone(), u.clone()));
+            (l, m, u)
+        }
+    });
+    const LABEL: &str = "Tag in the legend of materials";
+    let before = l.clone();
+    crate::props::section(ui, "Legend of materials");
+    crate::props::switch(ui, &mut l.on, "In the legend of materials").on_hover_text(
+        crate::i18n::t("The legend of materials on the drawing's sheet lists this tag with a description. It holds for every tag that reads the same"),
+    );
+    if l.on {
+        ui.label(crate::i18n::t("Description in the legend"));
+        ui.push_id(("tag-legend-words", id), |ui| {
+            ui.add(
+                egui::TextEdit::multiline(&mut l.words)
+                    .desired_rows(1)
+                    .desired_width(f32::INFINITY)
+                    .hint_text(if l.shows.is_empty() {
+                        usual
+                    } else {
+                        crate::i18n::tr("Own text before the parameters")
+                    }),
+            )
+        })
+        .inner
+        .on_hover_text(crate::i18n::t(
+            "Own text. Empty and nothing ticked below: the element's usual description",
+        ));
+        let on = l.shows.clone();
+        for (f, value) in tag_values(model, t.host)
+            .iter()
+            .filter(|h| h.0 != TagField::Mark)
+        {
+            let mut ticked = on.contains(f);
+            let name = crate::i18n::tr(f.label());
+            let head = value.lines().next().unwrap_or_default();
+            let more = if value.lines().count() > 1 {
+                " …"
+            } else {
+                ""
+            };
+            if ui
+                .push_id(("tag-legend", f), |ui| {
+                    ui.checkbox(&mut ticked, format!("{name}: {head}{more}"))
+                })
+                .inner
+                .on_hover_text(value)
+                .changed()
+            {
+                f.toggle(&mut l.shows);
+            }
+        }
+        crate::props::note(
+            ui,
+            format!(
+                "{} – {}",
+                mark.replace('\n', " / "),
+                taglegend::words(model, t.host, &mark, &l)
+            ),
+        );
+    }
+    if l == before {
+        return None;
+    }
+    t.legend = Some(l);
+    Some(LABEL)
 }
 
 /// The tools' clicks so far, and their options.

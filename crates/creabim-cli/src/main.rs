@@ -452,6 +452,10 @@ fn main() -> ExitCode {
                     for r in creabim_geom::matlegend::rows_of_view(&m, e.id) {
                         println!("  {:?}  {}", r.hatch, r.text);
                     }
+                    for r in creabim_geom::taglegend::candidates(&m, e.id) {
+                        let off = if r.on { "" } else { "  (left out)" };
+                        println!("  [{}]  {}{off}", r.mark.replace('\n', " / "), r.words);
+                    }
                 }
             }
         }),
