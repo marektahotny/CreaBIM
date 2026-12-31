@@ -1063,13 +1063,13 @@ fn site_plan(model: &Model, id: ElementId, s: &Site) -> Vec<PlanItem> {
             }
         }
         SiteForm::Earthwork { boundary, .. } => {
-            // a pit's bottom thin with its top edge heavy, both seen from
-            // above, and hachures down its slopes, long and short; levelled
+            // a pit's bottom very thick, its top edge and where its slopes
+            // meet thick, hachures down its slopes, long and short; levelled
             // ground comes after the digging: its outline a thin dash and
             // two dots, its slopes only where they cut the ground
             let is_pit = matches!(&s.form, SiteForm::Earthwork { pit: true, .. });
             let foot = if is_pit {
-                Pen::Projection
+                crate::excavplan::EDGE
             } else {
                 Pen::Overhead
             };
@@ -1098,7 +1098,11 @@ fn site_plan(model: &Model, id: ElementId, s: &Site) -> Vec<PlanItem> {
                     if top.distance(*q) > 0.05 || next.distance(ring[(i + 1) % n].0) > 0.05 {
                         out.push(PlanItem::Line {
                             id,
-                            pen: crate::excavplan::EDGE,
+                            pen: if is_pit {
+                                crate::excavplan::OUTLINE
+                            } else {
+                                Pen::Projection
+                            },
                             a: *top,
                             b: next,
                         });
@@ -1109,11 +1113,16 @@ fn site_plan(model: &Model, id: ElementId, s: &Site) -> Vec<PlanItem> {
                         // from it when it stands above the ground
                         let k = if i % 2 == 0 { 1.0 } else { 0.5 };
                         let (hi, lo) = (*top, *q);
+                        let corner = is_pit && boundary.iter().any(|c| c.distance(*q) < 1e-6);
                         out.push(PlanItem::Line {
                             id,
-                            pen: Pen::Fine,
+                            pen: if corner {
+                                crate::excavplan::OUTLINE
+                            } else {
+                                Pen::Fine
+                            },
                             a: hi,
-                            b: hi + (lo - hi) * k,
+                            b: if corner { lo } else { hi + (lo - hi) * k },
                         });
                     }
                 }
