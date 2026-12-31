@@ -33,7 +33,7 @@ pub fn csv(rows: &[Row]) -> String {
 }
 
 /// The schedule, and each layer of the fills measured on its solid.
-type Earthworks = (Vec<Row>, Vec<Taken>, Vec<(String, f64)>);
+pub(super) type Earthworks = (Vec<Row>, Vec<Taken>, Vec<(String, f64)>);
 
 fn work_out(model: &creabim_core::Model) -> Earthworks {
     let (rows, taken) = schedule(model);
