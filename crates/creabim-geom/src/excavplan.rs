@@ -6,13 +6,22 @@
 //! - a trench under each strip footing and a shaft under each pad, worked
 //!   out from the footings (so they follow them) as the schedule of
 //!   earthworks counts them, their edges heavy and joined into one
-//!   outline, a heavy dashed line where their bottoms step;
-//! - the building pit by [`crate::parts::plan_items`]: its top edge heavy,
-//!   its bottom thin, hachures down its slopes;
+//!   outline, and the outside of the bearing outer walls over them;
+//! - the building pit by [`crate::parts::plan_items`];
+//! - the figures' numbers with their bottoms' levels ([`figures`]) and a
+//!   vertical section ([`section`]);
+//! - lines, figures and the section as the school sheet on ČSN 01 3420
+//!   George gave (2026-12-31, VY_32_INOVACE_SV_POS_19) sets them;
 //! - its marks ([`marks`]) are ordinary dimensions, spot levels and tags,
 //!   each changed on its own; the levels read the bottom of what they
 //!   stand on, or the ground as it was;
 //! - its legend ([`legend`]): the lines, the volumes dug and the notes.
+
+mod figures;
+mod section;
+
+pub use figures::{figure_of, figures, Figure};
+pub use section::{is_section, section, sections};
 
 use crate::plan::{Pen, PlanItem, PlanView};
 use creabim_core::earthworks::{Dug, Trench, Work};
@@ -26,10 +35,22 @@ use creabim_core::{
 };
 use glam::DVec2;
 
-/// The edge of what is dug.
+/// The bottom of a main figure (a pit), and what a section cuts.
 pub const EDGE: Pen = Pen::Drafted(LineLook {
     pen: LinePen::VeryThick,
     kind: LineType::Solid,
+});
+
+/// The bottom of a part figure (a trench under a pit's bottom), the top
+/// edge of slopes and where they meet.
+pub const OUTLINE: Pen = Pen::Drafted(LineLook {
+    pen: LinePen::Medium,
+    kind: LineType::Solid,
+});
+/// The outside of the bearing outer walls over the footings.
+const WALLS: Pen = Pen::Drafted(LineLook {
+    pen: LinePen::Medium,
+    kind: LineType::DashDotDot,
 });
 
 /// The original ground's level.
@@ -70,8 +91,8 @@ fn dug(model: &Model) -> Vec<Trench> {
 pub fn height(model: &Model, host: Option<ElementId>, at: DVec2) -> Option<f64> {
     match host.and_then(|h| model.get(h)).map(|e| &e.kind) {
         Some(ElementKind::Footing(f)) => Some(f.top(model) - f.thickness),
-        None => Dug::of(model).at(at),
-        Some(ElementKind::Site(s)) if s.boundary().is_some() => Dug::of(model).at(at),
+        None => Dug::of(model).pits_only().at(at),
+        Some(ElementKind::Site(s)) if s.boundary().is_some() => Dug::of(model).pits_only().at(at),
         _ => None,
     }
 }
@@ -80,12 +101,7 @@ pub fn height(model: &Model, host: Option<ElementId>, at: DVec2) -> Option<f64> 
 pub fn pit_text(model: &Model, e: &Element, s: &Site) -> Option<String> {
     let w = Work::of(model, s).filter(|w| w.pit)?;
     let slope = if w.slope > 0.0 {
-        let mut n = format!("{:.2}", w.slope);
-        while n.ends_with('0') {
-            n.pop();
-        }
-        let n = n.trim_end_matches('.').replace('.', ",");
-        tr("slopes 1:{}").replace("{}", &n)
+        tr("slopes 1 : {}").replace("{}", &ratio(w.slope))
     } else {
         tr("vertical walls")
     };
@@ -188,10 +204,121 @@ pub fn apply(model: &Model, full: &Model, v: &View, items: &mut Vec<PlanItem>) {
         .into_iter()
         .filter(|t| !hidden.contains(&t.id))
         .collect();
-    for (id, a, b, step) in edges(&shown) {
-        let pen = if step { Pen::HiddenCut } else { EDGE };
+    // a trench dug from the ground itself is a main figure
+    let main: Vec<ElementId> = figures::numbered(full)
+        .into_iter()
+        .filter(|f| f.main)
+        .flat_map(|f| f.ids)
+        .collect();
+    for (id, a, b, _) in edges(&shown) {
+        let pen = if main.contains(&id) { EDGE } else { OUTLINE };
         items.push(PlanItem::Line { id, pen, a, b });
     }
+    // picked as the footing under the wall: the walls may be hidden here
+    let under = |wall: ElementId| {
+        full.iter()
+            .find(|e| matches!(&e.kind, ElementKind::Footing(f) if f.host == Some(wall)))
+            .map_or(wall, |e| e.id)
+    };
+    let pen = WALLS;
+    items.extend(
+        walls(full)
+            .into_iter()
+            .map(|(id, a, b)| (under(id), a, b))
+            .map(|(id, a, b)| PlanItem::Line { id, pen, a, b }),
+    );
+}
+
+/// The outside of the bearing outer walls (their load-bearing core) of the
+/// storey over the footings.
+fn walls(model: &Model) -> Vec<(ElementId, DVec2, DVec2)> {
+    let rules = creabim_core::masonry::rules(model);
+    let bearing = |w: &creabim_core::Wall| {
+        !w.is_arc() && w.length() > 1e-6 && creabim_core::masonry::is_bearing(model, w, &rules)
+    };
+    let top = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Footing(f) => Some(f.top(model)),
+            _ => None,
+        })
+        .fold(f64::NEG_INFINITY, f64::max);
+    // a storey, not the formwork blocks on the footings
+    let level = model
+        .levels()
+        .filter(|(e, l)| {
+            l.elevation > top - 0.05
+                && model.iter().any(|x| {
+                    matches!(&x.kind, ElementKind::Wall(w)
+                        if w.level == e.id && w.height > 1.5 && bearing(w))
+                })
+        })
+        .min_by(|a, b| a.1.elevation.total_cmp(&b.1.elevation))
+        .map(|(e, _)| e.id);
+    let Some(level) = level else {
+        return vec![];
+    };
+    let joins = creabim_core::wall_joins(model);
+    let cores: Vec<Trench> = crate::sitefoot::outer_walls(model, level)
+        .into_iter()
+        .filter_map(|id| {
+            let ElementKind::Wall(w) = &model.get(id)?.kind else {
+                return None;
+            };
+            if !bearing(w) {
+                return None;
+            }
+            let len = w.length();
+            let d = (w.end - w.start) / len;
+            let ends = joins.get(&id).cloned().unwrap_or_default();
+            let (s0, s1) = creabim_core::walls::core_span(model, w);
+            let at = |u: f64, s: f64| w.start + d * ends.place(w, u, s, true) + d.perp() * s;
+            Some(Trench {
+                id,
+                kind: FootingKind::Strip,
+                outline: vec![at(0.0, s0), at(len, s0), at(len, s1), at(0.0, s1)],
+                bottom: 0.0,
+                depth: 0.0,
+            })
+        })
+        .collect();
+    outermost(edges(&cores).into_iter().map(|e| (e.0, e.1, e.2)).collect())
+}
+
+/// Of the edges, those of loops no other loop lies round: the outside of a
+/// ring of walls without its inside.
+fn outermost(mut left: Vec<(ElementId, DVec2, DVec2)>) -> Vec<(ElementId, DVec2, DVec2)> {
+    const GAP: f64 = 0.02;
+    let mut loops: Vec<Vec<(ElementId, DVec2, DVec2)>> = vec![];
+    while let Some(first) = left.pop() {
+        let mut chain = vec![first];
+        while let Some(i) = left
+            .iter()
+            .position(|e| e.1.distance(chain[chain.len() - 1].2) < GAP)
+        {
+            chain.push(left.swap_remove(i));
+        }
+        loops.push(chain);
+    }
+    let rings: Vec<Vec<DVec2>> = loops
+        .iter()
+        .map(|l| l.iter().map(|e| e.1).collect())
+        .collect();
+    let within = |l: &[(ElementId, DVec2, DVec2)], r: &[DVec2]| {
+        r.len() > 2 && l.iter().all(|e| contains(r, (e.1 + e.2) / 2.0))
+    };
+    let outside = |i: usize| (0..loops.len()).all(|j| j == i || !within(&loops[i], &rings[j]));
+    (0..loops.len())
+        .filter(|i| outside(*i))
+        .flat_map(|i| loops[i].iter().copied())
+        .collect()
+}
+
+/// A slope's n in 1 : n.
+fn ratio(slope: f64) -> String {
+    let n = format!("{slope:.2}");
+    let n = n.trim_end_matches('0').trim_end_matches('.');
+    n.replace('.', ",")
 }
 
 /// The drawing's two directions: along most of the trenches' length (or a
@@ -261,7 +388,8 @@ pub fn marks(model: &Model, view: ElementId) -> Vec<Element> {
     if all.is_empty() && pits.is_empty() {
         return vec![];
     }
-    let (mut dims, mut spots, mut tagged) = (true, true, vec![]);
+    let (mut dims, mut spots) = (true, true);
+    let (mut tagged, mut numbered) = (vec![], vec![]);
     for e in model.iter() {
         match &e.kind {
             ElementKind::Dimension(d) if d.view == view => match d.kind {
@@ -269,6 +397,7 @@ pub fn marks(model: &Model, view: ElementId) -> Vec<Element> {
                 DimensionKind::Spot => spots = false,
                 _ => {}
             },
+            ElementKind::Tag(t) if t.view == view && t.underside => numbered.push(t.host),
             ElementKind::Tag(t) if t.view == view => tagged.push(t.host),
             _ => {}
         }
@@ -278,8 +407,9 @@ pub fn marks(model: &Model, view: ElementId) -> Vec<Element> {
         out.extend(chains(model, view, k, &all, &pits));
     }
     if spots {
-        out.extend(levels(view, k, &all, &pits, &ground));
+        out.extend(levels(model, view, k, &all, &pits, &ground));
     }
+    out.extend(numbers(model, view, k, &all, &pits, &numbered));
     for (id, o) in pits.iter().filter(|p| !tagged.contains(&p.0)) {
         // on its longest side, the words out past the slope
         let n = o.len();
@@ -427,9 +557,94 @@ fn chains(
     out
 }
 
-/// The levels: every bottom once where trenches lie close together, the
-/// pits' bottoms clear of the trenches, the ground at the corners.
+/// The figures' numbers with their bottoms, those not `done` yet: a pit's
+/// in the clear of it, a trench's in it where it runs level on the
+/// drawing, else beside it on a leader.
+fn numbers(
+    model: &Model,
+    view: ElementId,
+    k: f64,
+    all: &[Trench],
+    pits: &[(ElementId, Vec<DVec2>)],
+    done: &[ElementId],
+) -> Vec<Element> {
+    // the host, where the tag's leader ends and where it stands
+    let place = |f: &Figure| -> Option<(ElementId, DVec2, DVec2)> {
+        if let Some((id, o)) = pits.iter().find(|p| p.0 == f.ids[0]) {
+            let q = clear_spot(o, all)?;
+            return Some((*id, q, q));
+        }
+        let mine = || all.iter().filter(|t| f.ids.contains(&t.id));
+        let long = mine()
+            .map(|t| {
+                let (x, y) = (
+                    span(t.outline.iter().copied(), DVec2::X),
+                    span(t.outline.iter().copied(), DVec2::Y),
+                );
+                (t, x.1 - x.0, y.1 - y.0)
+            })
+            .filter(|(_, w, h)| *w > 30.0 * k && *h > 5.0 * k && *h < *w / 3.0)
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((t, w, _)) = long {
+            // off the middle, where a section often runs
+            let c = middle(&t.outline);
+            let q = c - DVec2::X * w / 4.0;
+            let q = if contains(&t.outline, q) { q } else { c };
+            return Some((t.id, q, q));
+        }
+        let t = mine().max_by(|a, b| a.depth.total_cmp(&b.depth))?;
+        let c = middle(&t.outline);
+        Some((t.id, c, c + DVec2::new(14.0, 9.0) * k))
+    };
+    figures::numbered(model)
+        .iter()
+        .filter(|f| !f.ids.iter().any(|i| done.contains(i)))
+        .filter_map(|f| {
+            let (host, end, at) = place(f)?;
+            let c = crate::annotate::centre(model, host)?.truncate();
+            let mut t = Tag::new(view, host, at - c);
+            t.end = Some(end - c);
+            t.underside = true;
+            t.placed = true;
+            t.back = true;
+            Some(Element::new("Tag", ElementKind::Tag(t)))
+        })
+        .collect()
+}
+
+fn middle(o: &[DVec2]) -> DVec2 {
+    o.iter().copied().sum::<DVec2>() / o.len().max(1) as f64
+}
+
+/// The place in a pit farthest from the trenches and its own edge.
+fn clear_spot(o: &[DVec2], all: &[Trench]) -> Option<DVec2> {
+    let (x0, x1) = span(o.iter().copied(), DVec2::X);
+    let (y0, y1) = span(o.iter().copied(), DVec2::Y);
+    let clear = |q: DVec2| {
+        all.iter()
+            .map(|t| &t.outline[..])
+            .chain(std::iter::once(o))
+            .flat_map(|p| (0..p.len()).map(move |i| (p[i], p[(i + 1) % p.len()])))
+            .map(|(a, b)| creabim_core::footing::segment_distance(q, a, b))
+            .fold(f64::INFINITY, f64::min)
+    };
+    const N: usize = 24;
+    (0..N * N)
+        .map(|i| {
+            let f = |j: usize| (j as f64 + 0.5) / N as f64;
+            DVec2::new(x0 + (x1 - x0) * f(i % N), y0 + (y1 - y0) * f(i / N))
+        })
+        .filter(|q| contains(o, *q) && !all.iter().any(|t| contains(&t.outline, *q)))
+        .map(|q| (clear(q), q))
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|c| c.1)
+}
+
+/// The levels where slopes meet: the ground at a pit's four outermost
+/// corners and its bottom at one; without a pit the ground just off the
+/// corners of what is dug.
 fn levels(
+    model: &Model,
     view: ElementId,
     k: f64,
     all: &[Trench],
@@ -442,82 +657,44 @@ fn levels(
             host,
             ..HostPoint::free(at)
         };
-        let mut d = Dimension::spot(
-            view,
-            p,
-            HostPoint::free(at + to * k),
-            pattern.map(str::to_string),
-        );
+        let to = HostPoint::free(at + to * k);
+        let mut d = Dimension::spot(view, p, to, pattern.map(str::to_string));
         d.back = true;
         out.push(Element::new("Spot level", ElementKind::Dimension(d)));
     };
-    // the longest trenches first; a bottom at the same level is not
-    // written again within 60 mm on paper
-    let middle = |o: &[DVec2]| o.iter().copied().sum::<DVec2>() / o.len().max(1) as f64;
-    let area = |t: &Trench| creabim_core::polygon::signed_area2(&t.outline).abs();
-    let mut by_size: Vec<&Trench> = all.iter().collect();
-    by_size.sort_by(|a, b| area(b).total_cmp(&area(a)));
-    let mut written: Vec<(DVec2, f64)> = vec![];
-    for t in by_size {
-        let c = middle(&t.outline);
-        // inside it (a bent piece's middle may not be)
-        if t.kind == FootingKind::Pile
-            || !contains(&t.outline, c)
-            || written
-                .iter()
-                .any(|(p, z)| (z - t.bottom).abs() < 1e-3 && p.distance(c) < 60.0 * k)
-        {
-            continue;
-        }
-        written.push((c, t.bottom));
-        spot(Some(t.id), c, DVec2::new(4.0, 6.0), None);
-    }
-    for (id, o) in pits {
-        // the place in it farthest from the trenches and its own edge
-        let (x0, x1) = span(o.iter().copied(), DVec2::X);
-        let (y0, y1) = span(o.iter().copied(), DVec2::Y);
-        let clear = |q: DVec2| {
-            all.iter()
-                .map(|t| &t.outline)
-                .chain(std::iter::once(o))
-                .flat_map(|p| (0..p.len()).map(move |i| (p[i], p[(i + 1) % p.len()])))
-                .map(|(a, b)| creabim_core::footing::segment_distance(q, a, b))
-                .fold(f64::INFINITY, f64::min)
-        };
-        const N: usize = 24;
-        let best = (0..N * N)
-            .map(|i| {
-                let f = |j: usize| (j as f64 + 0.5) / N as f64;
-                DVec2::new(x0 + (x1 - x0) * f(i % N), y0 + (y1 - y0) * f(i / N))
-            })
-            .filter(|q| contains(o, *q) && !all.iter().any(|t| contains(&t.outline, *q)))
-            .map(|q| (clear(q), q))
-            .max_by(|a, b| a.0.total_cmp(&b.0));
-        if let Some((_, q)) = best {
-            spot(Some(*id), q, DVec2::new(4.0, 6.0), None);
-        }
-    }
-    // the ground as it was, just off the four corners of what is dug
-    let every = || {
-        all.iter()
-            .flat_map(|t| t.outline.iter())
-            .chain(pits.iter().flat_map(|p| p.1.iter()))
-            .copied()
-    };
     let (x, y) = axes(all, pits);
-    let ((x0, x1), (y0, y1)) = (span(every(), x), span(every(), y));
-    for (px, sx) in [(x0, -1.0), (x1, 1.0)] {
-        for (py, sy) in [(y0, -1.0), (y1, 1.0)] {
-            let out = (x * sx + y * sy).normalize();
-            let corner = x * px + y * py;
-            // out past the slopes
-            let Some(at) = (1..60)
-                .map(|i| corner + out * (3.0 * k + i as f64 * 0.1))
-                .find(|p| ground.before(*p).is_some() && !ground.is_dug(*p))
-            else {
+    let signs = [(-1.0, 1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)];
+    let terrain = model.iter().find_map(|e| match &e.kind {
+        ElementKind::Site(s) => creabim_core::earthworks::Ground::of(model, s),
+        _ => None,
+    });
+    for (id, w) in ground.pits() {
+        let Some(g) = &terrain else { break };
+        let mut ring = creabim_core::earthworks::slope_ring(w, g);
+        ring.retain(|r| w.outline.iter().any(|c| c.distance(r.0) < 1e-6));
+        let mut used: Vec<DVec2> = vec![];
+        for (sx, sy) in signs {
+            let far = |p: DVec2| p.dot(x) * sx + p.dot(y) * sy;
+            let corner = ring.iter().max_by(|a, b| far(a.0).total_cmp(&far(b.0)));
+            let Some((q, top, _)) = corner.filter(|r| !used.contains(&r.0)) else {
                 continue;
             };
-            spot(None, at, DVec2::new(4.0 * sx, 6.0 * sy), Some(GROUND));
+            if used.is_empty() {
+                spot(Some(id), *q, DVec2::new(5.0, -7.0), None);
+            }
+            used.push(*q);
+            spot(None, *top, DVec2::new(4.0 * sx, 6.0 * sy), Some(GROUND));
+        }
+    }
+    if pits.is_empty() {
+        let every = || all.iter().flat_map(|t| t.outline.iter()).copied();
+        let ((x0, x1), (y0, y1)) = (span(every(), x), span(every(), y));
+        for (sx, sy) in signs {
+            let corner = x * if sx < 0.0 { x0 } else { x1 } + y * if sy < 0.0 { y0 } else { y1 };
+            let at = corner + (x * sx + y * sy) * 3.0 * k;
+            if ground.before(at).is_some() {
+                spot(None, at, DVec2::new(4.0 * sx, 6.0 * sy), Some(GROUND));
+            }
         }
     }
     out
@@ -554,6 +731,21 @@ pub fn complete(model: &Model) -> Option<(Transaction, ElementId, usize)> {
     };
     for e in marks(&m, id) {
         add(&mut m, e);
+    }
+    let scale = match m.get(id).map(|e| &e.kind) {
+        Some(ElementKind::View(v)) => v.scale,
+        _ => 50.0,
+    };
+    let across = section::section_view(&m, scale).filter(|_| sections(&m).is_empty());
+    if let Some(v) = across {
+        let c = section::letter(&m);
+        let name = format!("{} {c}-{c}", tr("Section of excavations"));
+        let e = Element::new(name, ElementKind::View(v.clone()));
+        let sid = e.id;
+        add(&mut m, e);
+        for x in section::section_marks(&m, sid, &v) {
+            add(&mut m, x);
+        }
     }
     let has_legend = m.iter().any(|e| is_legend(&m, e.id));
     if !has_legend {
@@ -604,7 +796,6 @@ pub fn legend(view: ElementId, title: &str, model: &Model) -> PlanView {
         Anchor::Start,
     );
     let ground = Dug::of(model);
-    let all = dug(model);
     let line = |items: &mut Vec<PlanItem>, pen, a: DVec2, b: DVec2| {
         items.push(PlanItem::Line {
             id: view,
@@ -633,24 +824,26 @@ pub fn legend(view: ElementId, title: &str, model: &Model) -> PlanView {
         }
         y -= h + 3.0;
     };
+    let list = figures(model);
     let (w, h) = (PATCH.x, PATCH.y / 2.0);
     let at = DVec2::new;
-    if !all.is_empty() {
-        let lines = [h * 0.7, -h * 0.7].map(|v| (EDGE, at(0.0, v), at(w, v)));
-        row(
-            &mut items,
-            &tr("Edges of trenches and shafts for the footings"),
-            &lines,
-        );
+    let across = |pen: Pen| [(pen, at(0.0, 0.0), at(w, 0.0))];
+    if !list.is_empty() {
+        let t = "Outline of a main figure's bottom (a pit; a trench dug from the ground)";
+        row(&mut items, &tr(t), &across(EDGE));
     }
-    if edges(&all).iter().any(|e| e.3) {
-        let lines = [(Pen::HiddenCut, at(0.0, 0.0), at(w, 0.0))];
-        row(&mut items, &tr("Step of the trench bottom"), &lines);
+    if list.iter().any(|f| !f.main) {
+        let t = "Outline of a part figure's bottom (trenches and shafts under the pit's bottom)";
+        row(&mut items, &tr(t), &across(OUTLINE));
+    }
+    if !walls(model).is_empty() {
+        let t = tr("Outside of the bearing outer walls");
+        row(&mut items, &t, &across(WALLS));
     }
     if ground.pits().next().is_some() {
         let mut lines = vec![
-            (EDGE, at(0.0, h), at(w, h)),
-            (Pen::Projection, at(0.0, -h), at(w, -h)),
+            (OUTLINE, at(0.0, h), at(w, h)),
+            (EDGE, at(0.0, -h), at(w, -h)),
         ];
         for i in 0..8 {
             let u = 1.0 + i as f64 * 2.0;
@@ -675,45 +868,66 @@ pub fn legend(view: ElementId, title: &str, model: &Model) -> PlanView {
             &lines,
         );
     }
-    // what is dug, as the schedule of earthworks counts it
-    let (rows, _) = creabim_core::earthworks::schedule(model);
-    let rows: Vec<_> = rows
-        .iter()
-        .filter(|r| matches!(r.key, "topsoil" | "cut" | "pit" | "trenches" | "shafts"))
-        .collect();
-    if !rows.is_empty() {
+    if !sections(model).is_empty() {
+        let t = tr("In the section: the original ground over what is dug");
+        row(&mut items, &t, &across(Pen::Overhead));
+        let t = tr("In the section: bottoms behind it, hidden by the ground");
+        row(&mut items, &t, &across(section::COVERED));
+    }
+    // what is dug, as the schedule of earthworks counts it, by figures
+    let number = |q: f64| format!("{q:.2}").replace('.', ",");
+    let mut table = vec![[
+        tr("Figure no."),
+        tr("What is dug"),
+        tr("Bottom level"),
+        tr("Volume, m³"),
+    ]];
+    table.extend(list.iter().map(|f| {
+        let words = match f.ids.first().and_then(|i| model.get(*i)).map(|e| &e.kind) {
+            Some(ElementKind::Footing(x)) if x.kind == FootingKind::Strip => "Trenches",
+            Some(ElementKind::Footing(x)) if x.kind == FootingKind::Pile => "Pile",
+            Some(ElementKind::Footing(_)) => "Shafts for pads",
+            _ => "Building pit",
+        };
+        let n = f.number.to_string();
+        [n, tr(words), f.level(model), number(f.volume)]
+    }));
+    for r in creabim_core::earthworks::schedule(model).0 {
+        let words = match r.key {
+            "topsoil" => "Topsoil stripped",
+            "cut" => "Cut of the ground levelling",
+            _ => continue,
+        };
+        table.push([String::new(), tr(words), String::new(), number(r.qty)]);
+    }
+    if table.len() > 1 {
         y -= 3.0;
-        let t = tr("VOLUMES DUG");
-        put(
-            &mut items,
-            0.0,
-            y - HEAD / 2.0,
-            &t,
-            HEAD + 0.8,
-            Anchor::Start,
-        );
+        let (t, c) = (tr("FIGURES AND VOLUMES DUG"), y - HEAD / 2.0);
+        put(&mut items, 0.0, c, &t, HEAD + 0.8, Anchor::Start);
         y -= HEAD + 3.0;
-        for r in rows {
-            let words = match r.key {
-                "topsoil" => "Topsoil stripped",
-                "cut" => "Cut of the ground levelling",
-                "pit" => "Building pit",
-                "trenches" => "Trenches",
-                _ => "Shafts for pads",
-            };
-            let qty = format!("{:.2} m³", r.qty).replace('.', ",");
-            put(
-                &mut items,
-                0.0,
-                y - LINE / 2.0,
-                &tr(words),
-                TEXT,
-                Anchor::Start,
-            );
-            put(&mut items, 80.0, y - LINE / 2.0, &qty, TEXT, Anchor::End);
+        for [n, words, z, qty] in table {
+            let c = y - LINE / 2.0;
+            put(&mut items, 0.0, c, &n, TEXT, Anchor::Start);
+            put(&mut items, 14.0, c, &words, TEXT, Anchor::Start);
+            put(&mut items, 78.0, c, &z, TEXT, Anchor::End);
+            put(&mut items, 100.0, c, &qty, TEXT, Anchor::End);
             y -= LINE + 1.0;
         }
     }
+    // the surface the digging starts from
+    let topsoil = ground.pits().map(|p| p.1.topsoil).fold(0.0, f64::max);
+    let surface = if topsoil > 0.0 {
+        tr("Working surface: the original ground (PT) with {} mm of topsoil stripped")
+            .replace("{}", &format!("{:.0}", topsoil * 1000.0))
+    } else {
+        tr("Working surface: the original ground (PT)")
+    };
+    y -= 1.0;
+    for l in wrap(&surface, ind + tw, TEXT) {
+        put(&mut items, 0.0, y - LINE / 2.0, &l, TEXT, Anchor::Start);
+        y -= LINE;
+    }
+    y -= 2.0;
     let notes: Vec<String> = match model.get(view).map(|e| &e.kind) {
         Some(ElementKind::View(v)) => v
             .notes
@@ -845,7 +1059,7 @@ mod tests {
         // nothing of the footings but their trenches
         let footing = |id| matches!(m.get(id).map(|e| &e.kind), Some(ElementKind::Footing(_)));
         assert!(d.items.iter().filter(|i| footing(i.id())).all(|i| matches!(
-            i, PlanItem::Line { pen, .. } if *pen == EDGE || *pen == Pen::HiddenCut)));
+            i, PlanItem::Line { pen, .. } if *pen == OUTLINE)));
         assert!(d.items.iter().any(|i| footing(i.id())));
         let texts: Vec<String> = d
             .items
@@ -860,18 +1074,66 @@ mod tests {
         let deep = |z: f64| {
             creabim_core::annotation::spot_text(&m, creabim_core::annotation::SPOT_PATTERN, z)
         };
-        assert!(
-            count(&deep(-1.2)) >= 1 && count(&deep(-1.5)) == 1,
-            "{texts:?}"
-        );
-        assert!(count(&deep(-0.8)) == 1, "{texts:?}");
+        // each figure's in its box, the pit's at one corner too
+        assert_eq!(count(&deep(-1.2)), 1, "{texts:?}");
+        assert_eq!(count(&deep(-1.5)), 1, "{texts:?}");
+        assert_eq!(count(&deep(-0.8)), 2, "{texts:?}");
         assert_eq!(count("PT "), 4, "{texts:?}");
-        assert_eq!(count("1:0,5"), 1, "{texts:?}");
+        assert_eq!(count("1 : 0,5"), 1, "{texts:?}");
         let legend = m.iter().find(|e| is_legend(&m, e.id)).unwrap().id;
         let l = crate::section::view_drawing(&m, legend).unwrap();
         assert!(l
             .items
             .iter()
-            .any(|i| matches!(i, PlanItem::Text { text, .. } if text.ends_with("m³"))));
+            .any(|i| matches!(i, PlanItem::Text { text, .. } if text == "11")));
+        // the pit 1, the strips round the house 10, the deeper one 11,
+        // together what the schedule counts
+        let f = figures(&m);
+        let numbers: Vec<usize> = f.iter().map(|x| x.number).collect();
+        assert_eq!(numbers, [1, 10, 11]);
+        let (rows, _) = creabim_core::earthworks::schedule(&m);
+        let counted: f64 = rows
+            .iter()
+            .filter(|r| matches!(r.key, "pit" | "trenches"))
+            .map(|r| r.qty)
+            .sum();
+        assert!((f.iter().map(|x| x.volume).sum::<f64>() - counted).abs() < 0.01);
+        // without a pit the trenches are the main figures
+        let f = figures(&model(false));
+        assert!(f.iter().all(|x| x.main) && f.len() == 2);
+    }
+
+    #[test]
+    fn a_section_shows_the_ground_dug_and_is_marked_in_its_plan_alone() {
+        let mut m = model(true);
+        let (tx, plan, _) = complete(&m).unwrap();
+        tx.apply(&mut m).unwrap();
+        let [s] = sections(&m)[..] else {
+            panic!("one section");
+        };
+        let d = crate::section::view_drawing(&m, s).unwrap();
+        // the ground at −0,3, the pit's bottom at −0,8, a trench's at −1,2
+        for z in [-0.3, -0.8, -1.2] {
+            assert!(
+                d.items
+                    .iter()
+                    .any(|i| matches!(i, PlanItem::Line { pen, a, b, .. }
+                    if *pen == EDGE && (a.y - z).abs() < 1e-3 && (b.y - z).abs() < 1e-3)),
+                "{z}"
+            );
+        }
+        assert!(d
+            .items
+            .iter()
+            .any(|i| matches!(i, PlanItem::Line { pen, .. } if *pen == section::COVERED)));
+        let level = m.levels().next().unwrap().0.id;
+        let other = Element::new("P", ElementKind::View(View::plan(level)));
+        let oid = other.id;
+        Transaction::new("t").insert(other).apply(&mut m).unwrap();
+        let marked = |v: ElementId| {
+            let d = crate::section::view_drawing(&m, v).unwrap();
+            d.items.iter().any(|i| i.id() == s)
+        };
+        assert!(marked(plan) && !marked(oid));
     }
 }

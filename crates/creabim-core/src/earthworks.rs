@@ -522,6 +522,13 @@ impl Dug {
         Dug { ground, works }
     }
 
+    /// The same with the building pits alone: the levelling comes after
+    /// the footings.
+    pub fn pits_only(mut self) -> Dug {
+        self.works.retain(|(_, w)| w.pit);
+        self
+    }
+
     /// The terrain as it was at `q`; none off it.
     pub fn before(&self, q: DVec2) -> Option<f64> {
         self.ground.as_ref()?.at(q)

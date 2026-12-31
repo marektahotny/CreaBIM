@@ -1341,6 +1341,10 @@ pub fn is_cut_section(model: &Model, view: ElementId) -> bool {
     let Some(ElementKind::View(v)) = model.get(view).map(|e| &e.kind) else {
         return false;
     };
+    // (a section of the excavations cuts nothing built)
+    if crate::excavplan::is_section(v) {
+        return false;
+    }
     let kind = v
         .callout
         .and_then(|c| match model.get(c.parent).map(|p| &p.kind) {
@@ -1483,6 +1487,29 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
                     || matches!(model.get(*id).map(|e| &e.kind),
                         Some(ElementKind::Tag(t)) if t.view == view && shown_site(t.host)))
         });
+    }
+    // a section of the excavations is marked in their plan alone, and
+    // drawn on its own: the ground dug, without the building
+    if matches!(v.kind, creabim_core::ViewKind::Plan { .. }) && !v.graphics.range.excavation {
+        hidden.extend(crate::excavplan::sections(model));
+    }
+    if crate::excavplan::is_section(v) {
+        let mut d = Drawing {
+            items: crate::excavplan::section(model, view, v),
+        };
+        d.items
+            .extend(crate::annotate::annotations_of(model, model, view, v));
+        d.items.retain(|it| !hidden.contains(&it.id()));
+        crate::annotate::place_dimension_texts(&mut d.items, v.scale / 1000.0);
+        crate::annotate::break_dimensions(&mut d.items, v.scale / 1000.0);
+        apply_drawing_style(model, &mut d.items, v.graphics.drawing_style);
+        apply_hatch_ground(
+            model,
+            &mut d.items,
+            v.graphics.drawing_style,
+            v.graphics.hatch_ground,
+        );
+        return Some(crop_heights(model, d, v.heights));
     }
     // a renovation stage: drawn from the model as it stands then, without
     // what is not there (doors not yet cut leave no hole)
@@ -2921,6 +2948,9 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
                 || matches!(full.get(id).map(|e| &e.kind),
                     Some(ElementKind::Tag(t)) if crate::tradepen::is_label_tag(full, t))
                 || matches!(model.get(id).map(|e| &e.kind), Some(ElementKind::Object(_)))
+                // a figure's number stands by its box
+                || matches!(model.get(id).map(|e| &e.kind),
+                    Some(ElementKind::Tag(t)) if t.underside && crate::excavplan::is_plan(v))
         };
         crate::declutter::place_labels_but(&mut d.items, v.scale / 1000.0, &square);
     }

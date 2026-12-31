@@ -181,6 +181,10 @@ pub enum LinePen {
     Thin,
     /// 0.20 mm: dimension ticks, fittings.
     Thick,
+    /// 0.35 mm: the program's own "thick" line between a very thick and a
+    /// thin one, as an excavation drawing's trenches; not in the tools'
+    /// choice.
+    Medium,
     /// 0.50 mm: outlines of what is cut, pipes.
     VeryThick,
 }
@@ -199,6 +203,7 @@ impl LinePen {
             LinePen::VeryThin => 0.10,
             LinePen::Thin => 0.15,
             LinePen::Thick => 0.20,
+            LinePen::Medium => 0.35,
             LinePen::VeryThick => 0.50,
         }
     }
@@ -208,6 +213,7 @@ impl LinePen {
             LinePen::VeryThin => "Very thin",
             LinePen::Thin => "Thin",
             LinePen::Thick => "Thick",
+            LinePen::Medium => "Medium",
             LinePen::VeryThick => "Very thick",
         }
     }

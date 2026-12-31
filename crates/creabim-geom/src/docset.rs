@@ -1713,18 +1713,19 @@ fn set(model: &Model, frame: bool) -> Option<(Transaction, Made)> {
         b.sheet(no, tr("Roof plan"), &on);
     }
     let pad = 2.0;
-    let mut sections: Vec<ElementId> = b
-        .m
-        .iter()
-        .filter_map(|e| match &e.kind {
-            ElementKind::View(v)
-                if v.callout.is_none() && matches!(v.kind, ViewKind::Section { cut: true, .. }) =>
-            {
-                Some(e.id)
-            }
-            _ => None,
-        })
-        .collect();
+    let mut sections: Vec<ElementId> =
+        b.m.iter()
+            .filter_map(|e| match &e.kind {
+                ElementKind::View(v)
+                    if v.callout.is_none()
+                        && matches!(v.kind, ViewKind::Section { cut: true, .. })
+                        && !crate::excavplan::is_section(v) =>
+                {
+                    Some(e.id)
+                }
+                _ => None,
+            })
+            .collect();
     if sections.is_empty() {
         for (name, a, c) in [
             (

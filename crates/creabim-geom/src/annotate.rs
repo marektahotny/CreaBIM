@@ -3354,7 +3354,10 @@ pub fn annotations_of(
                 }
                 // a material tag reads the build-up (Annotate step 5)
                 let own = t.is_custom();
-                let (text, round) = if own || t.material {
+                let figure = crate::excavplan::figure_of(whole, view, t);
+                let (text, round) = if let Some(f) = &figure {
+                    (f.level(model), false)
+                } else if own || t.material {
                     tag_reads(model, t)
                 } else if t.top {
                     // read where its leader ends (a gable's crown rises)
@@ -3551,6 +3554,10 @@ pub fn annotations_of(
                             }),
                         });
                     }
+                }
+                // a figure of the excavations: its number by the box
+                if let Some(f) = &figure {
+                    out.push(f.number_item(e.id, anchor, at, &text, &look, mm));
                 }
                 out.push(PlanItem::Tag {
                     id: e.id,
