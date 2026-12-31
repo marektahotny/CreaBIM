@@ -183,6 +183,12 @@ pub fn host_frame(model: &Model, id: ElementId) -> Option<DAffine3> {
             o.position.extend(elevation(Some(o.level))),
         ),
         ElementKind::Guide(g) => along(g.a + DVec3::Z * elevation(g.level), g.b - g.a),
+        // a building pit or levelled ground: along its outline's first edge
+        ElementKind::Site(s) => {
+            let w = creabim_core::earthworks::Work::of(model, s)?;
+            let a = *w.outline.first()?;
+            along(a.extend(w.z), (*w.outline.get(1)? - a).extend(0.0))
+        }
         // a drafted point, or a drafted circle's centre: a dimension to it
         // follows it (George 2026-12-11)
         ElementKind::Detail(d)
@@ -431,6 +437,12 @@ pub fn centre(model: &Model, id: ElementId) -> Option<DVec3> {
         // a dormer: the middle of its front, halfway up to its eaves (its
         // walls and roof are elements of their own)
         ElementKind::Dormer(d) => d.at.extend(elevation(d.level) + d.eave / 2.0),
+        // a building pit or levelled ground: the middle of its outline
+        ElementKind::Site(s) if creabim_core::earthworks::Work::of(model, s).is_some() => {
+            let w = creabim_core::earthworks::Work::of(model, s)?;
+            let c = w.outline.iter().copied().sum::<DVec2>() / w.outline.len().max(1) as f64;
+            c.extend(w.z)
+        }
         // columns, beams, roofs, stairs, railings, chimneys, pipes...: the
         // middle of their shape
         k if creabim_core::members::is_member(k) => {
@@ -941,6 +953,12 @@ pub fn tag_text(model: &Model, id: ElementId) -> (String, bool) {
         },
         ElementKind::Footing(f) => (crate::tagfields::footing_size(model, f), false),
         ElementKind::Room(_) => (room_tag_text(model, id, &[]), false),
+        // a building pit: its name and the slope of its sides
+        ElementKind::Site(s) => (
+            crate::excavplan::pit_text(model, e, s)
+                .unwrap_or_else(|| crate::tagfields::usual(model, e)),
+            false,
+        ),
         // a ceiling: its height above the floor, as reflected ceiling plans write it
         ElementKind::Ceiling(c) => (format!("CLG +{}", tag(c.height)), false),
         ElementKind::Pipe(p) => (crate::mep::pipe_text(p), false),
@@ -2608,6 +2626,13 @@ pub fn spot_height(
         ViewKind::Plan { level, .. } => {
             let elevation = |l: ElementId| model.level(l).map(|l| l.elevation);
             let host = d.a.host.filter(|h| model.get(*h).is_some());
+            // the excavation plan: a trench's or a pit's bottom, else the
+            // ground as it was
+            if view.graphics.range.excavation {
+                if let Some(z) = crate::excavplan::height(model, host, at) {
+                    return Some(z);
+                }
+            }
             if let Some(z) = host.and_then(|h| surface_height(model, h, at)) {
                 return Some(z);
             }

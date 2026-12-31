@@ -680,10 +680,7 @@ pub struct CreaBimApp {
     /// The graphics card drawing, for the Sun and shadows window.
     gpu: Option<sunui::Gpu>,
     /// The schedule of earthworks, while its window is open.
-    earthworks: Option<(
-        Vec<creabim_core::earthworks::Row>,
-        Vec<creabim_core::earthworks::Taken>,
-    )>,
+    earthworks: Option<earthworksui::Earthworks>,
     /// A note open in its own big editor window (MU26).
     note_editor: Option<ElementId>,
     /// A schedule export asked from its header ("csv" or "xlsx").

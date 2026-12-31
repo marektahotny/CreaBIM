@@ -201,12 +201,12 @@ pub struct PartSettings {
     /// The sweep path clicked so far.
     pub path: Vec<DVec2>,
     pub terrain_thickness: f64,
-    /// What the Terrain tool draws: 0 terrain, 1 a building pit, 2 a
-    /// platform.
+    /// What the Terrain tool draws: 0 terrain, 1 a building pit, 2 a place
+    /// levelled.
     pub terrain_kind: usize,
-    /// A new pit's bottom (a platform's height) above the level.
+    /// A new pit's bottom (a levelled place's height) above the level.
     pub earth_bottom: f64,
-    /// New pits' and platforms' slopes, 1:n.
+    /// New earthworks' slopes, 1:n.
     pub earth_slope: f64,
     pub area: usize,
     /// The Existing building tool outlines a neighbour's, not one on the
@@ -432,11 +432,17 @@ pub fn from_outline(
                 .levels()
                 .min_by(|a, b| a.1.elevation.abs().total_cmp(&b.1.elevation.abs()))
                 .map_or(level, |(e, _)| e.id);
-            let s = Site::earthwork(ground, outline, bottom, slope, pit);
+            let mut s = Site::earthwork(ground, outline, bottom, slope, pit);
+            if let (false, creabim_core::SiteForm::Earthwork { fill, .. }) = (pit, &mut s.form) {
+                *fill = vec![creabim_core::site::FillLayer {
+                    material: material("Zhutnený násyp zeminou 0,3 MPa"),
+                    thickness: 0.0,
+                }];
+            }
             let (name, label, msg) = if pit {
-                ("Building pit", "Draw building pit", "Building pit added: its sides slope up to the ground. Set its bottom and slopes in Properties; the schedule of earthworks takes it off.")
+                ("Building pit", "Draw building pit", "Building pit added: it only digs, its sides sloping up to the ground. Set its bottom and slopes in Properties; fill it again with Ground levelling.")
             } else {
-                ("Platform", "Draw platform", "Platform added: the ground is levelled at its height, sloping to the ground round it.")
+                ("Ground levelling", "Draw ground levelling", "Ground levelled at its height, pits under it filled. Set the layers of the fill round the house and under its floor in Properties.")
             };
             (
                 Element::new(name, ElementKind::Site(s)),
@@ -719,7 +725,7 @@ pub fn tool_options(state: &PlanState) -> Vec<serde_json::Value> {
             v
         }
         Tool::Terrain => {
-            let mut v = vec![seg(["Terrain", "Building pit", "Platform"]
+            let mut v = vec![seg(["Terrain", "Building pit", "Ground levelling"]
                 .iter()
                 .enumerate()
                 .map(|(i, l)| {
@@ -727,7 +733,11 @@ pub fn tool_options(state: &PlanState) -> Vec<serde_json::Value> {
                         format!("part:earth.{i}"),
                         l,
                         s.terrain_kind == i,
-                        "Ground; a pit dug and filled again; or the ground levelled at a height",
+                        [
+                            "The ground itself, flat or through spot heights",
+                            "Digs a pit down to its bottom; it never fills",
+                            "Sets the ground at a height: cuts what is higher, fills what is lower and the pits under it, in layers",
+                        ][i],
                     )
                 })
                 .collect())];
@@ -747,7 +757,7 @@ pub fn tool_options(state: &PlanState) -> Vec<serde_json::Value> {
                         "Height"
                     },
                     s.earth_bottom,
-                    "Above the level: a pit's bottom, a platform's top",
+                    "Above the level: a pit's bottom, the levelled ground's top",
                 ));
                 v.push(json!({
                     "kind": "number", "key": "part.earth_slope", "label": "Slopes 1:", "value": s.earth_slope,
@@ -1932,6 +1942,7 @@ fn fill_rows(
     model: &Model,
     title: &str,
     salt: &str,
+    down: bool,
     layers: &mut Vec<creabim_core::site::FillLayer>,
 ) -> bool {
     let materials: Vec<(ElementId, String)> = model
@@ -1941,6 +1952,16 @@ fn fill_rows(
         .collect();
     let mut changed = false;
     crate::props::section(ui, title);
+    if down && !layers.is_empty() {
+        weak(
+            ui,
+            crate::i18n::tr(if salt == "fill_under" {
+                "From the underside of the slab down:"
+            } else {
+                "From the top down:"
+            }),
+        );
+    }
     let mut remove = None;
     let n = layers.len();
     for (i, l) in layers.iter_mut().enumerate() {
@@ -1968,7 +1989,11 @@ fn fill_rows(
                         }
                     });
                 if last {
-                    ui.label(crate::i18n::tr("up to the ground"));
+                    ui.label(crate::i18n::tr(if down {
+                        "down to the ground"
+                    } else {
+                        "up to the ground"
+                    }));
                 } else if ui
                     .add_sized(
                         [64.0, ui.spacing().interact_size.y],
@@ -1994,7 +2019,11 @@ fn fill_rows(
         ui,
         "Back-fill layers",
         "Add",
-        "A new layer on top; the top layer runs up to the ground",
+        if down {
+            "A new layer below; the lowest one runs down to the ground or the pit's bottom"
+        } else {
+            "A new layer on top; the top layer runs up to the ground"
+        },
         true,
     )
     .clicked()
@@ -2013,7 +2042,14 @@ fn fill_rows(
         changed = true;
     }
     if layers.is_empty() {
-        weak(ui, crate::i18n::tr("No back-fill drawn: add a layer."));
+        weak(
+            ui,
+            crate::i18n::tr(match (down, salt) {
+                (true, "fill_under") => "The same layers as round the house.",
+                (true, _) => "Filled with what the ground is of; add a layer for another material.",
+                _ => "No back-fill drawn: add a layer.",
+            }),
+        );
     }
     changed
 }
@@ -2455,13 +2491,14 @@ fn site_fields(ui: &mut egui::Ui, model: &Model, s: &mut Site) -> &'static str {
             standing_note(ui, model, &[(boundary.clone(), holes.clone())], existing);
         }
         SiteForm::Earthwork {
+            boundary,
             bottom,
             slope,
             pit,
             topsoil,
+            to_ground,
             fill,
             fill_under,
-            ..
         } => {
             crate::props::row(ui, "Kind", |ui| {
                 crate::props::flow(ui, |ui| {
@@ -2471,20 +2508,49 @@ fn site_fields(ui: &mut egui::Ui, model: &Model, s: &mut Site) -> &'static str {
                         && !*pit
                     {
                         *pit = true;
+                        // a pit only digs
+                        fill.clear();
+                        fill_under.clear();
                         label = "Earthwork kind";
                     }
                     if ui
-                        .selectable_label(!*pit, crate::i18n::t("Platform"))
+                        .selectable_label(!*pit, crate::i18n::t("Ground levelling"))
                         .clicked()
                         && *pit
                     {
                         *pit = false;
+                        // its layers now run from the top down
+                        for l in [&mut *fill, &mut *fill_under] {
+                            l.reverse();
+                            // the lowest fills what is left, the top one
+                            // needs a thickness
+                            if let [first, .., last] = l.as_mut_slice() {
+                                first.thickness = last.thickness;
+                                last.thickness = 0.0;
+                            }
+                        }
                         label = "Earthwork kind";
                     }
                 })
             });
+            if !*pit {
+                crate::props::row(ui, "Fill up to", |ui| {
+                    crate::props::flow(ui, |ui| {
+                        for (g, l) in [(false, "A height"), (true, "The original ground")] {
+                            if ui
+                                .selectable_label(*to_ground == g, crate::i18n::t(l))
+                                .clicked()
+                                && *to_ground != g
+                            {
+                                *to_ground = g;
+                                label = "Earthwork height";
+                            }
+                        }
+                    })
+                });
+            }
             let what = if *pit { "Bottom" } else { "Height" };
-            if num(ui, what, bottom, -50.0, 50.0) {
+            if (*pit || !*to_ground) && num(ui, what, bottom, -50.0, 50.0) {
                 label = "Earthwork height";
             }
             if crate::props::row(ui, "Slopes", |ui| {
@@ -2506,22 +2572,39 @@ fn site_fields(ui: &mut egui::Ui, model: &Model, s: &mut Site) -> &'static str {
             weak(
                 ui,
                 crate::i18n::tr(if *pit {
-                    "Dug to its bottom with its sides sloping up to the ground; back-filled once the building stands, so the ground stays. The schedule of earthworks takes it off."
+                    "Only digs: down to its bottom, its sides sloping up to the ground. To fill it again and to raise the ground draw Ground levelling over it."
+                } else if *to_ground {
+                    "Fills the pits under it up to the ground as it was; the ground stays."
                 } else {
-                    "The ground levelled at its height, sloping to the ground round it: cut where it was higher, filled where lower. The terrain follows it."
+                    "The ground levelled at its height, sloping to the ground round it: cut where it was higher, filled where lower, the pits under it too. The terrain follows it."
                 }),
             );
             if *pit {
-                if fill_rows(ui, model, "Back-fill outside the house", "fill_out", fill) {
+                let low = creabim_core::earthworks::lowest_ground(model, boundary);
+                let z = base + *bottom;
+                if low.is_some_and(|l| l < z - 0.005) {
+                    weak(
+                        ui,
+                        format!(
+                            "{} {} m",
+                            crate::i18n::tr("Part of the pit's bottom is above the ground and digs nothing there. The lowest ground under it:"),
+                            crate::i18n::num(low.unwrap_or(z), 3)
+                        ),
+                    );
+                }
+            }
+            // a pit has a fill of its own only in projects from before
+            if !*pit || !fill.is_empty() || !fill_under.is_empty() {
+                let down = !*pit;
+                let (out, under) = if down {
+                    ("Fill round the house", "Fill under the floor")
+                } else {
+                    ("Back-fill outside the house", "Back-fill under the floor")
+                };
+                if fill_rows(ui, model, out, "fill_out", down, fill) {
                     label = "Back-fill";
                 }
-                if fill_rows(
-                    ui,
-                    model,
-                    "Back-fill under the floor",
-                    "fill_under",
-                    fill_under,
-                ) {
+                if fill_rows(ui, model, under, "fill_under", down, fill_under) {
                     label = "Back-fill";
                 }
             }

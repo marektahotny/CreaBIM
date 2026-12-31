@@ -199,12 +199,13 @@ fn tab_entries(tab: usize) -> Vec<Entry> {
             ),
             Sep,
             T(Tool::Terrain),
-            act(
-                "earthworks:schedule",
-                "Earthworks",
-                "earthworks",
-                "The schedule of earthworks: topsoil, the pit, platforms' cut and fill, trenches, back-fill and haul, with KROS codes. Draw pits and platforms with the Terrain tool",
-            ),
+            // the earthworks in the order they are done (George 2026-12-31)
+            Entry::Menu {
+                key: "tab:site.earthworks",
+                label: "Earthworks",
+                icon: "earthworks",
+                hint: "In the order they are done: 1. the building pit, which only digs; 2. levelling the ground, which fills round the house and under its floor in layers; 3. the schedule with the volumes",
+            },
             act(
                 "site:existing",
                 "Existing building on the plot",

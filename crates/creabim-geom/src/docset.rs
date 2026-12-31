@@ -1029,7 +1029,8 @@ pub fn skeleton(model: &Model) -> Option<(Transaction, Made)> {
 
 /// The excavation plan ("Pôdorys výkopov", George 2026-12-04) when the
 /// project has none yet: a plan of the footings' storey (else the lowest)
-/// that alone draws the building pit and the platforms. It goes on no
+/// that alone draws the building pit, the footings' trenches and the
+/// platforms (see [`crate::excavplan`]). It goes on no
 /// sheet: George places it on one himself when he needs it printed.
 pub fn excavation_view(model: &Model) -> Option<(String, View)> {
     let has = model.iter().any(|e| {

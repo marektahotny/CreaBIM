@@ -1503,7 +1503,7 @@ pub fn is_cutter(model: &Model, id: ElementId) -> bool {
 /// Apply every cut to the meshes of its target, using the cutters' own
 /// shapes (a cutter that is itself cut cuts with its uncut shape, so cuts
 /// can never loop), and turn the cutters into ghosts.
-fn apply_cuts(model: &Model, items: &mut [SceneItem]) {
+pub(crate) fn apply_cuts(model: &Model, items: &mut [SceneItem]) {
     apply_chimney_cuts(model, items);
     let cuts = all_cuts(model);
     if cuts.is_empty() {

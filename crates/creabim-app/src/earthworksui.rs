@@ -32,19 +32,69 @@ pub fn csv(rows: &[Row]) -> String {
     s
 }
 
+/// The schedule, and each layer of the fills measured on its solid.
+pub(super) type Earthworks = (Vec<Row>, Vec<Taken>, Vec<(String, f64)>);
+
+fn work_out(model: &creabim_core::Model) -> Earthworks {
+    let (rows, taken) = schedule(model);
+    let mut layers: Vec<(String, f64)> = vec![];
+    for l in creabim_geom::backfill::takeoff_lines(model, &creabim_geom::build_scene(model)) {
+        let (Some(name), v) = (l.label, l.quantity.volume) else {
+            continue;
+        };
+        match layers.iter_mut().find(|x| x.0 == name) {
+            Some(x) => x.1 += v,
+            None => layers.push((name, v)),
+        }
+    }
+    let regained: f64 = taken.iter().map(|t| t.regained).sum();
+    if regained > 0.005 {
+        layers.push((
+            crate::i18n::t("Fill in place of the stripped topsoil").to_string(),
+            regained,
+        ));
+    }
+    (rows, taken, layers)
+}
+
 impl CreaBimApp {
     /// `earthworks:schedule` from the Cadastre tab.
     pub(super) fn earthworks_action(&mut self, head: &str, arg: &str) -> bool {
+        if head == "earthworks" && arg == "drawing" {
+            self.excavation_drawing();
+            return true;
+        }
         if head != "earthworks" || arg != "schedule" {
             return false;
         }
-        self.earthworks = Some(schedule(self.doc.model()));
+        self.earthworks = Some(work_out(self.doc.model()));
         true
+    }
+
+    /// The excavation plan opened, with the dimensions, levels, tags and
+    /// legend it lacks (George 2026-12-31).
+    fn excavation_drawing(&mut self) {
+        let t = crate::i18n::tr;
+        let Some((tx, plan, n)) = creabim_geom::excavplan::complete(self.doc.model()) else {
+            self.status = t("The project has no level to draw the excavation plan on.");
+            return;
+        };
+        if n > 0 && self.doc.commit(tx).is_err() {
+            self.status = t("The excavation drawing could not be made.");
+            return;
+        }
+        self.active_view = Some(plan);
+        self.status = if n > 0 {
+            t("Excavation drawing: {} elements added (dimensions, levels, legend).")
+                .replace("{}", &n.to_string())
+        } else {
+            t("The excavation drawing has its dimensions, levels and legend already. To make them again, delete the old ones and click here again.")
+        };
     }
 
     /// The schedule's window, while it is open.
     pub(super) fn earthworks_window(&mut self, ctx: &egui::Context) {
-        let Some((rows, taken)) = &self.earthworks else {
+        let Some((rows, taken, layers)) = &self.earthworks else {
             return;
         };
         let t = crate::i18n::tr;
@@ -74,7 +124,7 @@ impl CreaBimApp {
                 });
                 if rows.is_empty() {
                     ui.label(t(
-                        "Nothing to take off: draw a terrain, then a building pit or a platform with the Terrain tool, or footings.",
+                        "Nothing to take off: draw a terrain, then a building pit and ground levelling (Earthworks), or footings.",
                     ));
                 }
                 egui::ScrollArea::both().show(ui, |ui| {
@@ -95,12 +145,12 @@ impl CreaBimApp {
                         row.text(crate::i18n::num(r.qty, 3));
                     }, None);
                     if !taken.is_empty() {
-                        crate::props::section(ui, &t("Pits and platforms"));
+                        crate::props::section(ui, &t("Pits and ground levelling"));
                         let cols = [
                             Col::text("Name"),
                             Col::num("Area", "m²"),
-                            Col::num("Cut", "m³"),
-                            Col::num("Fill", "m³"),
+                            Col::num("Excavated", "m³"),
+                            Col::num("Embankment", "m³"),
                             Col::num("Back-fill", "m³"),
                         ];
                         let total = |row: &mut sheet::Row| {
@@ -124,10 +174,35 @@ impl CreaBimApp {
                             row.text(crate::i18n::num(*backfill, 1));
                         }, Some(&total));
                     }
+                    if !layers.is_empty() {
+                        crate::props::section(ui, &t("Fill by layer and material"));
+                        let cols = [Col::text("Layer"), Col::num("Volume", "m³")];
+                        sheet::show(ui, "earthworks.layers", &cols, layers.len(), |row, i| {
+                            row.text(&layers[i].0);
+                            row.text(crate::i18n::num(layers[i].1, 2));
+                        }, None);
+                    }
+                    // more fill than soil dug out: the rest is brought
+                    let of = |k: &str| rows.iter().filter(|r| r.key == k).map(|r| r.qty).sum::<f64>();
+                    let short = of("backfill") + of("fill") + of("topsoil") - of("move");
+                    if short > 0.005 {
+                        ui.add_space(6.0);
+                        ui.label(format!(
+                            "{} {} m³",
+                            t("The fill needs more than is dug out; to be brought:"),
+                            crate::i18n::num(short, 1)
+                        ));
+                    }
+                    let open_pit = taken.iter().any(|w| w.pit && w.cut > 0.0)
+                        && taken.iter().all(|w| w.backfill <= 0.0);
+                    if open_pit {
+                        ui.add_space(6.0);
+                        ui.label(t("The pit is not filled again: a pit only digs. Draw Ground levelling over it to fill it and set the ground round the house."));
+                    }
                     ui.add_space(6.0);
                     ui.label(
                         egui::RichText::new(t(
-                            "The codes are a guide: pick the estimate's item by the soil class, the width dug and the haul. Volumes are the ground before less after, in cells of 0.5 m.",
+                            "The codes are a guide: pick the estimate's item by the soil class, the width dug and the haul. Volumes are the ground before less after, in cells of 0.5 m. What is taken away counts the fill as made of the soil dug out; fill of gravel or other brought material leaves more to take away.",
                         ))
                         .weak(),
                     );
@@ -137,7 +212,7 @@ impl CreaBimApp {
             self.selection.only(id);
         }
         if again {
-            self.earthworks = Some(schedule(self.doc.model()));
+            self.earthworks = Some(work_out(self.doc.model()));
         }
         if !open {
             self.earthworks = None;
