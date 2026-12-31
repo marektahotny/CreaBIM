@@ -9,7 +9,7 @@
 //! over a door or a radiator under a window is fine.
 
 use crate::objects::{self, Object, ObjectType};
-use crate::{ElementId, ElementKind, Model, Opening, OpeningKind, Wall};
+use crate::{Element, ElementId, ElementKind, Model, Opening, OpeningKind, Wall};
 use glam::DVec2;
 
 /// How far in front of a door, on the side it doesn't open to, is kept
@@ -200,6 +200,10 @@ pub fn stacked_copies(model: &Model) -> Vec<crate::ElementId> {
                 | K::FreeMesh(_)
                 | K::Sketch(_)
                 | K::Stair(_)
+                | K::Lift(_)
+                | K::Escalator(_)
+                | K::RetainingWall(_)
+                | K::Fence(_)
                 | K::Railing(_)
                 | K::Shaft(_)
         );
@@ -436,6 +440,158 @@ pub fn clear_spot(u: f64, span: (f64, f64), blocked: &[(f64, f64)], len: f64) ->
         .into_iter()
         .filter(|v| free(*v))
         .min_by(|a, b| (a - u).abs().total_cmp(&(b - u).abs()))
+}
+
+/// An element edited by hand: detached from another one, or a free form.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HandEdited {
+    pub id: crate::ElementId,
+    /// What it was made from (it may be gone); none for a free form.
+    pub from: Option<crate::ElementId>,
+    /// The calculation data a free form lacks.
+    pub missing: Vec<crate::freeform::Datum>,
+    /// The views its lines are redrawn in by hand; none when it is the
+    /// element itself that was edited.
+    pub views: Vec<crate::ElementId>,
+}
+
+/// What of `e`'s shape was drawn by hand instead of following from its
+/// sizes, in words; none when nothing was.
+pub fn own_shape(e: &Element) -> Option<&'static str> {
+    match &e.kind {
+        ElementKind::Wall(w) if w.shape.is_some() => Some("Own outline or lean"),
+        ElementKind::Roof(r) if r.planes.is_some() => Some("Own roof planes"),
+        ElementKind::Stair(s) if s.drawn.is_some() => Some("Drawn steps"),
+        _ => None,
+    }
+}
+
+/// `e` with its shape following from its sizes again.
+pub fn without_own_shape(e: &Element) -> Element {
+    let mut out = e.clone();
+    match &mut out.kind {
+        ElementKind::Wall(w) => w.shape = None,
+        ElementKind::Roof(r) => r.planes = None,
+        ElementKind::Stair(s) => s.drawn = None,
+        _ => {}
+    }
+    out
+}
+
+/// The elements detached from what they were made from
+/// ([`crate::detach`]), so nothing keeps them in step with it, the free
+/// forms ([`crate::freeform`]) and those redrawn in a view
+/// ([`crate::Redrawn`]).
+pub fn hand_edited(model: &Model) -> Vec<HandEdited> {
+    // the elements redrawn in some view, by element
+    let mut redrawn: std::collections::HashMap<crate::ElementId, Vec<crate::ElementId>> =
+        Default::default();
+    for e in model.iter() {
+        if let ElementKind::Detail(d) = &e.kind {
+            if let Some(r) = d.of {
+                let views = redrawn.entry(r.element).or_default();
+                if !views.contains(&d.view) {
+                    views.push(d.view);
+                }
+            }
+        }
+    }
+    model
+        .iter()
+        .flat_map(|e| {
+            let detached = crate::detach::detached(e).map(|(_, from)| HandEdited {
+                id: e.id,
+                from: Some(from),
+                missing: vec![],
+                views: vec![],
+            });
+            let free = e.free.is_some().then(|| HandEdited {
+                id: e.id,
+                from: None,
+                missing: crate::freeform::missing(e),
+                views: vec![],
+            });
+            let shaped = own_shape(e).map(|_| HandEdited {
+                id: e.id,
+                from: Some(e.id),
+                missing: vec![],
+                views: vec![],
+            });
+            let redrawn = redrawn.get(&e.id).map(|views| HandEdited {
+                id: e.id,
+                from: None,
+                missing: vec![],
+                views: views.clone(),
+            });
+            detached
+                .into_iter()
+                .chain(shaped)
+                .chain(free)
+                .chain(redrawn)
+        })
+        .collect()
+}
+
+/// [`hand_edited`], a line each.
+pub fn hand_report(model: &Model, found: &[HandEdited]) -> Vec<String> {
+    let name = |id| model.get(id).map_or("deleted", |e| e.name.as_str());
+    found
+        .iter()
+        .map(|h| match h.from {
+            _ if !h.views.is_empty() => {
+                let views: Vec<&str> = h.views.iter().map(|v| name(*v)).collect();
+                format!("{} is redrawn by hand in {}", name(h.id), views.join(", "))
+            }
+            Some(from)
+                if from == h.id && model.get(from).is_some_and(|e| own_shape(e).is_some()) =>
+            {
+                format!("{} is edited by hand: its shape was drawn", name(h.id))
+            }
+            Some(from) if from == h.id => format!(
+                "{} is edited by hand: its fittings or members were chosen",
+                name(h.id)
+            ),
+            Some(from) => format!(
+                "{} is edited by hand: detached from {}",
+                name(h.id),
+                name(from)
+            ),
+            None if h.missing.is_empty() => format!("{} is a free form", name(h.id)),
+            None => {
+                let lacks: Vec<&str> = h.missing.iter().map(|d| d.label()).collect();
+                format!(
+                    "{} is a free form; its calculation data lack {}",
+                    name(h.id),
+                    lacks.join(", ")
+                )
+            }
+        })
+        .collect()
+}
+
+/// The downpipes that run through the building (George 2026-12-21), a
+/// line each: what they meet first and at what height.
+pub fn downpipe_report(
+    model: &Model,
+    found: &[(crate::ElementId, Vec<crate::downroute::Hit>)],
+) -> Vec<String> {
+    let name = |id| model.get(id).map_or("?", |e| e.name.as_str());
+    found
+        .iter()
+        .filter_map(|(id, hits)| {
+            let h = hits.first()?;
+            let more = match hits.len() - 1 {
+                0 => String::new(),
+                n => format!(" and {n} more"),
+            };
+            Some(format!(
+                "{} runs through {} at {:+.2} m{more}",
+                name(*id),
+                name(h.id),
+                h.at.z
+            ))
+        })
+        .collect()
 }
 
 #[cfg(test)]

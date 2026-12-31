@@ -21,6 +21,8 @@ While a drawing tool is active, any point or edge can send out dashed guide line
 
 They work in plans, sections and elevations.
 
+Dragging a corner or an end works too, in 3D as well: run the pointer over an edge of something else, and the line from the neighbouring point holds parallel or perpendicular to it. The edge it follows is marked. Hold `Alt` to drag free of it.
+
 ## The Guide tool
 
 **Guides** are construction lines kept in the model: dashed, snapped to, never printed or exported.

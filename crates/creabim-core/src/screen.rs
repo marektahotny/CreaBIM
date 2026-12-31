@@ -185,6 +185,9 @@ pub fn holes(host: ElementId, w: &Wall, pattern: &ScreenPattern) -> Vec<Opening>
         .cuts(w.length(), w.height)
         .into_iter()
         .map(|[u0, v0, u1, v1]| Opening {
+            niche_depth: None,
+            head: None,
+            garage: None,
             host,
             kind: OpeningKind::Hole,
             offset: u0,
@@ -195,6 +198,17 @@ pub fn holes(host: ElementId, w: &Wall, pattern: &ScreenPattern) -> Vec<Opening>
             frame: OpeningFrame::default(),
             flip_hand: false,
             flip_facing: false,
+            no_outer_sill: false,
+            no_inner_sill: false,
+            threshold: false,
+            threshold_material: None,
+            penetration: None,
+            setback: None,
+            reveal: None,
+            division: None,
+            door: None,
+            texts: None,
+            performance: None,
         })
         .collect()
 }

@@ -10,6 +10,9 @@
 //!   plans draw over it.
 //! - **Plants** are trees and shrubs: a symbol the size of their canopy in
 //!   plan, and a simple form (a trunk and a crown) in 3D and elevation.
+//! - **Existing buildings** are outlines in the site plan: one standing on
+//!   the plot, which counts in its built-up area, or a neighbour's, which
+//!   counts nowhere.
 //!
 //! Cars, people and other entourage are catalogue objects (see
 //! [`crate::catalogue`]). What each pattern or plant stands for is data:
@@ -56,12 +59,37 @@ pub enum SiteForm {
         thickness: f64,
         #[serde(default)]
         pattern: Pattern,
+        /// Its layers from the top down, a maker's build-up
+        /// ([`crate::paving`]); none is one layer `thickness` deep.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        layers: Vec<crate::paving::AreaLayer>,
+        /// The build-up its layers came from ("PREMAC – footpaths").
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        buildup: String,
+        /// A road or footpath it is laid from: its outline follows the
+        /// axis ([`crate::road`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        road: Option<crate::road::Road>,
+        /// Whether it counts among the plot's paved areas.
+        #[serde(default, skip_serializing_if = "OnPlot::is_auto")]
+        on_plot: OnPlot,
+    },
+    /// A building that stands there already, outlined in the site plan
+    /// (George 2026-12-30). One on the plot counts in its built-up area; a
+    /// `neighbour`'s is only shown.
+    Building {
+        boundary: Vec<DVec2>,
+        /// Courtyards.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        holes: Vec<Vec<DVec2>>,
+        existing: Existing,
     },
     /// Earthworks (PilonDesigner's terrain edits): a building pit dug to
     /// `bottom` (above the level) with sides sloping 1:`slope` up to the
-    /// ground and back-filled after, so the ground stays; or (not `pit`) a
-    /// platform levelled at `bottom` with slopes to the ground round it,
-    /// which changes the ground for good. `topsoil` metres are stripped
+    /// ground, which only digs (George 2026-12-31); or (not `pit`) the
+    /// ground levelled at `bottom` with slopes to the ground round it,
+    /// which changes the ground for good: cut where it was higher, filled
+    /// in layers where it was lower or a pit was dug. `topsoil` metres are stripped
     /// first. See [`crate::earthworks`].
     Earthwork {
         boundary: Vec<DVec2>,
@@ -70,6 +98,21 @@ pub enum SiteForm {
         pit: bool,
         #[serde(default, skip_serializing_if = "is_zero")]
         topsoil: f64,
+        /// Levelling fills only the pits under it, up to the ground as it
+        /// was, and `bottom` counts for nothing.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        to_ground: bool,
+        /// The fill outside the house, each layer its material and
+        /// thickness (George 2026-12-03: "zasyp ... kombinovat v
+        /// hrubkach"). Levelling: from the top down, the last down to the
+        /// ground or the pit's bottom. A pit of a project from before
+        /// 2026-12-31: from the bottom up, the last up to the ground.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        fill: Vec<FillLayer>,
+        /// The same under the house's floor, between its footings;
+        /// levelling with none takes `fill`'s.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        fill_under: Vec<FillLayer>,
     },
     /// A tree or shrub standing at `position`, its base `base` above the
     /// level: `canopy` across its crown, `height` to its top.
@@ -85,6 +128,91 @@ pub enum SiteForm {
 
 fn is_zero(v: &f64) -> bool {
     *v == 0.0
+}
+
+/// Whether a paved area counts among the paved areas of the plot the
+/// building stands on (George 2026-12-30: a car park on another parcel
+/// was counted in the house's plot).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OnPlot {
+    /// As much of it as lies on the plot's parcels in the map.
+    #[default]
+    Auto,
+    /// All of it.
+    Yes,
+    /// None of it.
+    No,
+}
+
+impl OnPlot {
+    pub const ALL: [OnPlot; 3] = [OnPlot::Auto, OnPlot::Yes, OnPlot::No];
+
+    fn is_auto(&self) -> bool {
+        *self == OnPlot::Auto
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            OnPlot::Auto => "By the parcel it lies on",
+            OnPlot::Yes => "Count all of it",
+            OnPlot::No => "Do not count",
+        }
+    }
+}
+
+/// What an existing building is to the plot and how the site plan draws
+/// it: an outline of its own ([`SiteForm::Building`]) or a mass
+/// ([`crate::FreeMesh::existing`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Existing {
+    /// Next door: shown, counted nowhere.
+    #[serde(default)]
+    pub neighbour: bool,
+    /// Its outline's pen and line type.
+    #[serde(default)]
+    pub look: crate::LineLook,
+    /// The hatch over it.
+    #[serde(default)]
+    pub pattern: Pattern,
+}
+
+impl Existing {
+    /// On the plot a heavy outline, a neighbour's a thin one with a light
+    /// hatch.
+    pub fn new(neighbour: bool) -> Self {
+        let look = |pen| crate::LineLook {
+            pen,
+            kind: crate::LineType::Solid,
+        };
+        if neighbour {
+            Self {
+                neighbour,
+                look: look(crate::LinePen::Thin),
+                pattern: Pattern::Lines {
+                    spacing: 0.8,
+                    angle: 45.0,
+                },
+            }
+        } else {
+            Self {
+                neighbour,
+                look: look(crate::LinePen::VeryThick),
+                pattern: Pattern::None,
+            }
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        if self.neighbour {
+            "Existing building next door"
+        } else {
+            "Existing building on the plot"
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        self.pattern.validate()
+    }
 }
 
 /// The pattern drawn over an area's surface in plan.
@@ -115,6 +243,29 @@ pub enum Pattern {
 }
 
 impl Pattern {
+    /// Its sizes `k` times as large (a site's metres on a legend's paper).
+    pub fn scaled(self, k: f64) -> Pattern {
+        match self {
+            Pattern::None => Pattern::None,
+            Pattern::Units {
+                size,
+                stagger,
+                angle,
+            } => Pattern::Units {
+                size: size * k,
+                stagger,
+                angle,
+            },
+            Pattern::Lines { spacing, angle } => Pattern::Lines {
+                spacing: spacing * k,
+                angle,
+            },
+            Pattern::Stipple { spacing } => Pattern::Stipple {
+                spacing: spacing * k,
+            },
+        }
+    }
+
     pub fn label(&self) -> &'static str {
         match self {
             Pattern::None => "None",
@@ -141,6 +292,16 @@ impl Pattern {
             Err("a surface pattern's sizes must be positive".into())
         }
     }
+}
+
+/// One layer of a fill: its material from the library and how thick it
+/// is; the last layer fills what is left whatever its thickness.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FillLayer {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<ElementId>,
+    /// Metres.
+    pub thickness: f64,
 }
 
 /// The shape a plant is drawn as.
@@ -208,6 +369,24 @@ impl Site {
                 top: 0.0,
                 thickness,
                 pattern,
+                layers: vec![],
+                buildup: String::new(),
+                road: None,
+                on_plot: OnPlot::Auto,
+            },
+            material: None,
+        }
+    }
+
+    /// An existing building over `boundary`.
+    pub fn building(level: ElementId, mut boundary: Vec<DVec2>, neighbour: bool) -> Self {
+        ccw(&mut boundary);
+        Self {
+            level,
+            form: SiteForm::Building {
+                boundary,
+                holes: vec![],
+                existing: Existing::new(neighbour),
             },
             material: None,
         }
@@ -231,6 +410,9 @@ impl Site {
                 slope,
                 pit,
                 topsoil: 0.0,
+                to_ground: false,
+                fill: vec![],
+                fill_under: vec![],
             },
             material: None,
         }
@@ -262,8 +444,9 @@ impl Site {
         match &self.form {
             SiteForm::Terrain { .. } => "Terrain",
             SiteForm::Area { .. } => "Hard landscape",
+            SiteForm::Building { existing, .. } => existing.label(),
             SiteForm::Earthwork { pit: true, .. } => "Building pit",
-            SiteForm::Earthwork { .. } => "Platform",
+            SiteForm::Earthwork { .. } => "Ground levelling",
             SiteForm::Plant { form, .. } => form.label(),
         }
     }
@@ -276,10 +459,29 @@ impl Site {
         matches!(self.form, SiteForm::Earthwork { .. })
     }
 
+    pub fn is_building(&self) -> bool {
+        matches!(self.form, SiteForm::Building { .. })
+    }
+
     /// Ground and areas can be cut by voids (a pool, a light well);
-    /// plants and earthworks can't.
+    /// plants, earthworks and existing buildings' outlines can't.
     pub fn cuttable(&self) -> bool {
-        !self.is_plant() && !self.is_earthwork()
+        !self.is_plant() && !self.is_earthwork() && !self.is_building()
+    }
+
+    /// The area in plan of a paved area or an existing building, less its
+    /// holes, m².
+    pub fn plan_area(&self) -> Option<f64> {
+        let of = |p: &[DVec2]| crate::polygon::signed_area2(p).abs() / 2.0;
+        match &self.form {
+            SiteForm::Area {
+                boundary, holes, ..
+            }
+            | SiteForm::Building {
+                boundary, holes, ..
+            } => Some(of(boundary) - holes.iter().map(|h| of(h)).sum::<f64>()),
+            _ => None,
+        }
     }
 
     /// The outline of a terrain or an area.
@@ -287,6 +489,7 @@ impl Site {
         match &self.form {
             SiteForm::Terrain { boundary, .. }
             | SiteForm::Area { boundary, .. }
+            | SiteForm::Building { boundary, .. }
             | SiteForm::Earthwork { boundary, .. } => Some(boundary),
             SiteForm::Plant { .. } => None,
         }
@@ -331,14 +534,35 @@ impl Site {
                 top,
                 thickness,
                 pattern,
+                layers,
+                ..
             } => {
                 outline(boundary)?;
+                // a coat sprayed between layers has no thickness of its
+                // own (TP 01/2014's tack coat), but the whole has
+                if layers
+                    .iter()
+                    .any(|l| !(l.thickness.is_finite() && l.thickness >= 0.0))
+                    || (!layers.is_empty()
+                        && layers.iter().map(|l| l.thickness).sum::<f64>() <= 0.0)
+                {
+                    return Err("an area's layers must be thicker than nothing".into());
+                }
                 holes.iter().try_for_each(|h| outline(h))?;
                 positive(*thickness, "area thickness")?;
                 if !top.is_finite() {
                     return Err("an area's top must be finite".into());
                 }
                 pattern.validate()
+            }
+            SiteForm::Building {
+                boundary,
+                holes,
+                existing,
+            } => {
+                outline(boundary)?;
+                holes.iter().try_for_each(|h| outline(h))?;
+                existing.validate()
             }
             SiteForm::Earthwork {
                 boundary,
@@ -409,6 +633,7 @@ impl Site {
                 surface_height(*top, &controls(boundary, *top, points), p)
             }
             SiteForm::Area { top, .. } => *top,
+            SiteForm::Building { .. } => 0.0,
             SiteForm::Earthwork { bottom, .. } => *bottom,
             SiteForm::Plant { base, .. } => *base,
         }
@@ -441,6 +666,10 @@ impl Site {
                 let (lo, hi) = flat_bounds(boundary)?;
                 Some((lo.extend(z + top - thickness), hi.extend(z + top)))
             }
+            SiteForm::Building { boundary, .. } => {
+                let (lo, hi) = flat_bounds(boundary)?;
+                Some((lo.extend(z), hi.extend(z)))
+            }
             SiteForm::Earthwork {
                 boundary, bottom, ..
             } => {
@@ -470,9 +699,40 @@ impl Site {
     }
 }
 
+type Tin = (Vec<DVec2>, Vec<[usize; 3]>);
+
 /// A triangulation of `boundary` with `inner` points added as corners,
-/// its edges flipped towards a Delaunay triangulation.
-pub fn tin(boundary: &[DVec2], inner: &[DVec2]) -> (Vec<DVec2>, Vec<[usize; 3]>) {
+/// its edges flipped towards a Delaunay triangulation. The last few are
+/// kept: a terrain from the map's points is asked for several times at
+/// every edit of the model.
+pub fn tin(boundary: &[DVec2], inner: &[DVec2]) -> Tin {
+    type Kept = (Vec<DVec2>, Vec<DVec2>, std::sync::Arc<Tin>);
+    static KEPT: std::sync::Mutex<Vec<Kept>> = std::sync::Mutex::new(vec![]);
+    let hit = KEPT.lock().ok().and_then(|mut k| {
+        let i = k.iter().position(|k| k.0 == boundary && k.1 == inner)?;
+        let one = k.remove(i);
+        let t = one.2.clone();
+        k.push(one);
+        Some(t)
+    });
+    if let Some(t) = hit {
+        return (*t).clone();
+    }
+    let t = triangulated(boundary, inner);
+    if let Ok(mut k) = KEPT.lock() {
+        if k.len() >= 8 {
+            k.remove(0);
+        }
+        k.push((
+            boundary.to_vec(),
+            inner.to_vec(),
+            std::sync::Arc::new(t.clone()),
+        ));
+    }
+    t
+}
+
+fn triangulated(boundary: &[DVec2], inner: &[DVec2]) -> Tin {
     let mut verts = boundary.to_vec();
     let mut tris = crate::polygon::triangulate(boundary);
     let n0 = verts.len();
@@ -590,6 +850,11 @@ pub(crate) fn controls(boundary: &[DVec2], top: f64, points: &[DVec3]) -> Vec<DV
         .filter(|c| !points.iter().any(|q| q.truncate().distance(**c) < 1e-3))
         .map(|c| c.extend(top));
     points.iter().copied().chain(corners).collect()
+}
+
+/// Turn `pts` counter-clockwise, as site outlines are kept.
+pub fn make_ccw(pts: &mut [DVec2]) {
+    ccw(pts)
 }
 
 fn ccw(pts: &mut [DVec2]) {
@@ -721,6 +986,14 @@ pub fn transform(site: &mut Site, t: &Xform) -> Option<()> {
             }
             ccw(boundary);
             *top += dz;
+        }
+        SiteForm::Building {
+            boundary, holes, ..
+        } => {
+            for p in boundary.iter_mut().chain(holes.iter_mut().flatten()) {
+                *p = t.point2(*p);
+            }
+            ccw(boundary);
         }
         SiteForm::Earthwork {
             boundary, bottom, ..

@@ -21,6 +21,10 @@ struct Log {
 
 static LOG: Mutex<Option<Log>> = Mutex::new(None);
 
+/// Lines written before the log started (the element library's, read as
+/// the program starts): written right after the header.
+static EARLY: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
 /// The last lines, for the Log view (MU40): what the file holds lately,
 /// without reading it back.
 static RECENT: Mutex<std::collections::VecDeque<String>> =
@@ -101,12 +105,21 @@ pub fn start() {
         file,
         start: Instant::now(),
     });
+    drop(log);
+    let early = std::mem::take(&mut *EARLY.lock().unwrap_or_else(|e| e.into_inner()));
+    for l in early {
+        line(l);
+    }
 }
 
 /// Write one line, stamped with the seconds since the app started.
 pub fn line(text: impl AsRef<str>) {
     let mut log = LOG.lock().unwrap_or_else(|e| e.into_inner());
     let Some(log) = log.as_mut() else {
+        let mut early = EARLY.lock().unwrap_or_else(|e| e.into_inner());
+        if early.len() < 100 {
+            early.push(text.as_ref().to_string());
+        }
         return;
     };
     let t = log.start.elapsed().as_secs_f64();
@@ -163,6 +176,19 @@ pub fn slow(what: &'static str, ms: f64) {
     if write {
         line(format!("slow: {what} took {ms:.0} ms"));
     }
+}
+
+/// The lag noted since the last call, taken out: each kind of step, how
+/// often it was slow and its worst, the worst first.
+#[cfg(test)]
+pub fn take_slow() -> Vec<(&'static str, u32, f64)> {
+    let t = std::mem::take(&mut *SLOW.lock().unwrap_or_else(|e| e.into_inner()));
+    let mut rows: Vec<_> = t
+        .into_iter()
+        .map(|(w, (n, worst, _, _))| (w, n, worst))
+        .collect();
+    rows.sort_by(|a, b| b.2.total_cmp(&a.2));
+    rows
 }
 
 /// The lag of this run as a table: each kind of step, how often it was

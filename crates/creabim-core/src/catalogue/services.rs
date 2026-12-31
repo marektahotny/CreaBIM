@@ -255,6 +255,88 @@ fn consumer_unit() -> CatalogueObject {
     )
 }
 
+/// A distribution board in enclosure `x` of the reference range (see
+/// [`crate::boardbox`]): its real front and depth, a flush one sunk in
+/// the wall behind its frame; the plan symbol its width, half hatched.
+/// Its body is the part "Enclosure <code>", which
+/// [`crate::boardbox::fitted`] reads back.
+pub fn board_enclosure(x: &crate::boardbox::Enclosure) -> crate::objects::ObjectType {
+    let mut b = Build::new();
+    let (w, h) = (x.width, x.height);
+    let back = x.niche.map_or(0.0, |n| n.2);
+    let front = -x.proud;
+    b.add(
+        &format!("Enclosure {}", x.code),
+        appliance_white(),
+        soft_box(v3(-w / 2.0, front, 0.0), v3(w / 2.0, back, h), 0.004, 0.002),
+        true,
+    );
+    // the door's seam a little in from the edge
+    b.add(
+        "Door",
+        appliance_white(),
+        cuboid(
+            v3(-w / 2.0 + 0.02, front - 0.002, 0.02),
+            v3(w / 2.0 - 0.02, front, h - 0.02),
+        ),
+        false,
+    );
+    // the symbol: its outline, one half hatched
+    let (y0, y1) = (front, back);
+    let d = y1 - y0;
+    b.line(v2(-w / 2.0, y0), v2(w / 2.0, y1));
+    for t in [0.25, 0.5, 0.75] {
+        let a = v2(-w / 2.0 + w * t, y0);
+        b.line(a, a + v2(w * (1.0 - t), d * (1.0 - t)));
+    }
+    b.finish(
+        "consumer-unit",
+        "Consumer unit",
+        "Distribution board",
+        ObjectCategory::Electrical,
+        ("IfcElectricDistributionBoard", "CONSUMERUNIT"),
+        Mount::Wall,
+    )
+    .object
+}
+
+/// The main earthing terminal (hlavná uzemňovacia svorka, HUS): a
+/// bonding bar under its cover, 160 × 60 × 60 (DEHN K12, part 563 200,
+/// the reference product: 10 terminals 2,5–95 mm², one for a strip 30 ×
+/// 4), on the wall; the bonding conductors of [creabim-services
+/// bonding] meet at it.
+fn main_earthing_terminal() -> CatalogueObject {
+    let mut b = Build::new();
+    let (w, d, h) = (0.16, 0.06, 0.06);
+    b.add(
+        "Cover",
+        look(
+            "Plastic, grey",
+            "plastic",
+            Hatch::Empty,
+            [150, 152, 150],
+            0.4,
+        ),
+        cuboid(v3(-w / 2.0, -d, 0.0), v3(w / 2.0, 0.0, h)),
+        true,
+    );
+    // its symbol: the bar, a line along it with the earth's three strokes
+    b.line(v2(-w / 2.0, -d), v2(w / 2.0, -d));
+    b.line(v2(w / 2.0, -d), v2(w / 2.0, 0.0));
+    b.line(v2(w / 2.0, 0.0), v2(-w / 2.0, 0.0));
+    b.line(v2(-w / 2.0, 0.0), v2(-w / 2.0, -d));
+    b.line(v2(-w / 2.0, -d / 2.0), v2(w / 2.0, -d / 2.0));
+    b.at(0.3);
+    b.finish(
+        "main-earthing-terminal",
+        "Main earthing terminal",
+        "Main earthing terminal (HUS): bonding bar 160 × 60 × 60 under a cover, 10 terminals 2,5–95 mm², one for the foundation earth electrode's strip; set its height on the wall",
+        ObjectCategory::Electrical,
+        ("IfcCableFitting", "JUNCTION"),
+        Mount::Wall,
+    )
+}
+
 fn smoke_detector() -> CatalogueObject {
     let mut b = Build::new();
     let (r, c) = (0.055, v2(0.0, -0.055));
@@ -726,6 +808,7 @@ pub(super) fn starters() -> Vec<CatalogueObject> {
         light_switch(1),
         light_switch(2),
         consumer_unit(),
+        main_earthing_terminal(),
         smoke_detector(),
         pendant(),
         downlight(),
@@ -739,4 +822,183 @@ pub(super) fn starters() -> Vec<CatalogueObject> {
         split_ac(),
         extract_fan(),
     ]
+}
+
+// ---- heat recovery (the recuperation design places these) ----
+
+/// Its catalogue key moved from `starter/…` to `key`.
+fn keyed(mut c: CatalogueObject, key: &str) -> CatalogueObject {
+    c.key = key.into();
+    c.object.catalogue = Some(key.into());
+    c
+}
+
+/// A central heat-recovery unit, `w × d × h` m: standing on the floor
+/// against a wall, or (`ceiling`) hung under the ceiling. Its plan
+/// symbol is the exchanger's box with its cross, as STN EN 12792 draws
+/// a plate heat exchanger. `drain`: its condensate drain, DN (mm),
+/// where the maker says it, under the casing's middle (the sheets don't
+/// dimension where it comes out).
+pub fn hrv_unit(
+    key: &str,
+    name: &str,
+    w: f64,
+    d: f64,
+    h: f64,
+    ceiling: bool,
+    drain: Option<f64>,
+) -> CatalogueObject {
+    let mut b = Build::new();
+    b.add(
+        "Casing",
+        appliance_white(),
+        soft_box(v3(-w / 2.0, -d, 0.0), v3(w / 2.0, 0.0, h), 0.01, 0.005),
+        true,
+    );
+    if let Some(dn) = drain {
+        let r = (dn / 2000.0).max(0.008);
+        b.add(
+            &format!("Connection K DN{}", dn.round()),
+            look("PP, grey", "plastic", Hatch::Empty, [150, 150, 150], 0.5),
+            cuboid(v3(-r, -d / 2.0 - r, -0.05), v3(r, -d / 2.0 + r, 0.0)),
+            false,
+        );
+    }
+    b.line(v2(-w / 2.0, -d), v2(w / 2.0, 0.0));
+    b.line(v2(-w / 2.0, 0.0), v2(w / 2.0, -d));
+    b.text(v2(0.0, -d - 0.15), "R");
+    if ceiling {
+        b.at(0.0);
+    }
+    let c = b.finish(
+        "hrv-unit",
+        name,
+        "Central ventilation unit with heat recovery (counterflow exchanger)",
+        ObjectCategory::Hvac,
+        ("IfcUnitaryEquipment", "AIRHANDLER"),
+        if ceiling { Mount::Ceiling } else { Mount::Wall },
+    );
+    keyed(c, key)
+}
+
+/// An electrode steam humidifier on a wall, `w × h × d` m (width,
+/// height, depth), its underside 0,4 m over the floor (the maker's least
+/// clearance under it): water ¾" and waste DN 25 under its casing, fed
+/// at `power_w` W (`three_phase`: 400 V 3N) on its own circuit.
+pub fn steam_humidifier(
+    key: &str,
+    name: &str,
+    (w, h, d): (f64, f64, f64),
+    power_w: f64,
+    three_phase: bool,
+) -> CatalogueObject {
+    let mut b = Build::new();
+    b.add(
+        "Casing",
+        appliance_white(),
+        soft_box(v3(-w / 2.0, -d, 0.0), v3(w / 2.0, 0.0, h), 0.01, 0.005),
+        true,
+    );
+    // the water inlet and the waste come out under the casing
+    b.add(
+        "Connection SV DN20",
+        stainless(),
+        cuboid(
+            v3(-0.08, -d / 2.0 - 0.015, -0.05),
+            v3(-0.05, -d / 2.0 + 0.015, 0.0),
+        ),
+        false,
+    );
+    b.add(
+        "Connection K DN25",
+        look("PP, grey", "plastic", Hatch::Empty, [150, 150, 150], 0.5),
+        cuboid(
+            v3(0.05, -d / 2.0 - 0.02, -0.05),
+            v3(0.09, -d / 2.0 + 0.02, 0.0),
+        ),
+        false,
+    );
+    b.outline(rrect(v2(0.0, -d / 2.0), w, d, 0.0, 4));
+    b.text(v2(0.0, -d / 2.0), "ZV");
+    b.at(0.4);
+    let mut c = b.finish(
+        "steam-humidifier",
+        name,
+        "Electrode steam humidifier, its steam into the supply duct",
+        ObjectCategory::Hvac,
+        ("IfcHumidifier", "STEAMINJECTION"),
+        Mount::Wall,
+    );
+    c.object.supply = Some(crate::objects::Supply {
+        power_w: Some(power_w),
+        three_phase,
+        own_circuit: true,
+        gas_kw: None,
+    });
+    keyed(c, key)
+}
+
+/// A distribution box of a radial duct system, laid in the floor or
+/// the ceiling, `w × d × h` m.
+pub fn duct_box(key: &str, name: &str, w: f64, d: f64, h: f64) -> CatalogueObject {
+    let mut b = Build::new();
+    b.add(
+        "Box",
+        look("EPP, grey", "plastic", Hatch::Empty, [120, 124, 128], 0.6),
+        cuboid(v3(-w / 2.0, -d, 0.0), v3(w / 2.0, 0.0, h)),
+        true,
+    );
+    let n = 6;
+    for i in 0..n {
+        let x = -w / 2.0 + w * (i as f64 + 0.5) / n as f64;
+        b.outline(rrect(v2(x, -d + 0.04), 0.05, 0.05, 0.024, 6));
+    }
+    let c = b.finish(
+        "duct-box",
+        name,
+        "Distribution box of a radial duct system",
+        ObjectCategory::Hvac,
+        ("IfcDuctFitting", "JUNCTION"),
+        Mount::Floor,
+    );
+    keyed(c, key)
+}
+
+/// A room heat-recovery unit in an outer wall: its sleeve through the
+/// wall `wall` m thick (back towards +y, the outside), the room cover
+/// on the inner face, at `at` m above the floor.
+pub fn room_hrv(key: &str, name: &str, sleeve: f64, wall: f64, at: f64) -> CatalogueObject {
+    let mut b = Build::new();
+    let r = sleeve / 2.0;
+    b.add(
+        "Cover",
+        accessory_white(),
+        soft_box(
+            v3(-0.13, -0.05, -0.13 + r),
+            v3(0.13, 0.0, 0.13 + r),
+            0.02,
+            0.01,
+        ),
+        true,
+    );
+    b.add(
+        "Sleeve",
+        look("PVC, grey", "plastic", Hatch::Empty, [170, 170, 170], 0.5),
+        cuboid(v3(-r, 0.0, 0.0), v3(r, wall.max(0.1), sleeve)),
+        true,
+    );
+    b.line(v2(-0.13, -0.05), v2(0.13, 0.0));
+    b.line(v2(-0.13, 0.0), v2(0.13, -0.05));
+    // no "RD" bubble by it: it sat on the hole's label and George marks
+    // the units himself (George 2026-12-08)
+    b.at(at);
+    let c = b.finish(
+        "room-hrv",
+        name,
+        "Decentral (room) ventilation unit with heat recovery, through the outer wall",
+        ObjectCategory::Hvac,
+        ("IfcUnitaryEquipment", "AIRHANDLER"),
+        Mount::Wall,
+    );
+    keyed(c, key)
 }

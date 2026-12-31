@@ -24,8 +24,6 @@ pub struct MapLink {
     pub port: u16,
     /// Packages received (JSON), not yet put in.
     inbox: Arc<Mutex<Vec<String>>>,
-    /// The project's name and the plan's, for the site to show.
-    info: Arc<Mutex<(String, String)>>,
 }
 
 impl MapLink {
@@ -35,19 +33,18 @@ impl MapLink {
         let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         let inbox: Arc<Mutex<Vec<String>>> = Default::default();
-        let info: Arc<Mutex<(String, String)>> = Default::default();
         let mut listeners = vec![listener];
         // `localhost` may mean ::1 to the browser
         if let Ok(l) = TcpListener::bind(("::1", port)) {
             listeners.push(l);
         }
         for l in listeners {
-            let (inbox, info, ctx) = (inbox.clone(), info.clone(), ctx.clone());
+            let (inbox, ctx) = (inbox.clone(), ctx.clone());
             std::thread::spawn(move || {
                 for stream in l.incoming().flatten() {
-                    let (inbox, info, ctx) = (inbox.clone(), info.clone(), ctx.clone());
+                    let (inbox, ctx) = (inbox.clone(), ctx.clone());
                     std::thread::spawn(move || {
-                        if let Some(body) = serve(stream, &info) {
+                        if let Some(body) = serve(stream) {
                             inbox.lock().unwrap().push(body);
                             ctx.request_repaint();
                         }
@@ -55,18 +52,11 @@ impl MapLink {
                 }
             });
         }
-        Ok(Self { port, inbox, info })
+        Ok(Self { port, inbox })
     }
 
     pub fn take(&self) -> Vec<String> {
         std::mem::take(&mut *self.inbox.lock().unwrap())
-    }
-
-    pub fn set_info(&self, project: &str, level: &str) {
-        let mut i = self.info.lock().unwrap();
-        if i.0 != project || i.1 != level {
-            *i = (project.into(), level.into());
-        }
     }
 
     /// The site's address, linked to this listener.
@@ -75,8 +65,10 @@ impl MapLink {
     }
 }
 
-/// Answer one request; a package posted to `/insert` is returned.
-fn serve(stream: TcpStream, info: &Mutex<(String, String)>) -> Option<String> {
+/// Answer one request; a package posted to `/insert` is returned. The
+/// site is told that CreaBIM listens and nothing of the project: not its
+/// name, nor the plan's (George 2026-12-24).
+fn serve(stream: TcpStream) -> Option<String> {
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(60)));
     let mut r = BufReader::new(stream);
     let mut line = String::new();
@@ -118,21 +110,18 @@ fn serve(stream: TcpStream, info: &Mutex<(String, String)>) -> Option<String> {
             r#"{"ok":false,"error":"origin not allowed"}"#.to_string(),
         ),
         ("OPTIONS", _) => (204, String::new()),
-        ("GET", "/status") => {
-            let i = info.lock().unwrap();
-            (
-                200,
-                serde_json::json!({
-                    "ok": true,
-                    "app": "CreaBIM",
-                    "version": env!("CARGO_PKG_VERSION"),
-                    "revit": "CreaBIM",
-                    "project": i.0,
-                    "level": i.1,
-                })
-                .to_string(),
-            )
-        }
+        ("GET", "/status") => (
+            200,
+            serde_json::json!({
+                "ok": true,
+                "app": "CreaBIM",
+                "version": env!("CARGO_PKG_VERSION"),
+                "revit": "CreaBIM",
+                "project": "CreaBIM",
+                "level": "",
+            })
+            .to_string(),
+        ),
         ("POST", "/insert") if length > 0 && length <= MAX_BODY => {
             let mut b = vec![0u8; length];
             match r.read_exact(&mut b) {
@@ -314,17 +303,6 @@ impl CreaBimApp {
             }
         }
         let Some(link) = &self.maplink else { return };
-        let model = self.doc.model();
-        let project = model
-            .project_info()
-            .map(|(_, p)| p.name.clone())
-            .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| "CreaBIM".into());
-        let plan = self
-            .map_plan(None)
-            .and_then(|(v, _)| model.get(v))
-            .map_or(String::new(), |e| e.name.clone());
-        link.set_info(&project, &plan);
         let url = link.url();
         let mut open = true;
         let mut rect = None;
@@ -335,7 +313,7 @@ impl CreaBimApp {
             .id(egui::Id::new("maps.window"))
             .open(&mut open)
             .default_pos(area.center() - size / 2.0)
-            .default_size(size)
+            .default_size(crate::app::shell::at_least(size))
             .constrain_to(area)
             .show(ctx, |ui| {
                 ui.label(
@@ -414,11 +392,90 @@ mod tests {
         assert!((size - glam::DVec2::new(40.0, 20.0)).length() < 1e-6);
     }
 
+    /// A map's terrain goes on a level of its own, "3D terén", with its
+    /// own plan: no floor plan shows it, no section marks the level.
+    #[test]
+    fn the_maps_terrain_gets_a_level_of_its_own() {
+        use creabim_core::ElementKind;
+        let mut app = crate::app::test_app();
+        let mut pts = vec![];
+        for i in 0..6 {
+            for j in 0..6 {
+                pts.extend([i as f64 * 4.0, j as f64 * 4.0, i as f64 * 0.3 - 0.5]);
+            }
+        }
+        let v = serde_json::json!({
+            "app": "PilonMapDownloader",
+            "origin": [-450123.456, -1250456.789],
+            "h0": 312.45,
+            "terrain": {"points": pts},
+        });
+        let dir = std::env::temp_dir().join(format!("creabim-map-test-{}", std::process::id()));
+        // a roof plan: seen from above like the site plan, but no terrain
+        // (George: the roof plan showed the map and the terrain)
+        let top = app.doc.model().levels().last().unwrap().0.id;
+        let mut roof = creabim_core::View::plan(top);
+        roof.graphics.range.from_above = true;
+        app.doc
+            .commit(
+                creabim_core::Transaction::new("roof").insert(creabim_core::Element::new(
+                    "Strecha",
+                    ElementKind::View(roof),
+                )),
+            )
+            .unwrap();
+        app.map_put_in(files_of(&v), &dir, None);
+        let model = app.doc.model();
+        assert!(
+            model.iter().any(|e| matches!(&e.kind,
+                ElementKind::View(v) if v.graphics.range.is_site())),
+            "a map brings the site plan"
+        );
+        let site = model.site_level().expect("a site level");
+        assert_eq!(model.get(site).unwrap().name, "3D terén");
+        assert!(model.levels().all(|(e, _)| e.id != site), "not a storey");
+        let terrain = model
+            .iter()
+            .find(|e| matches!(&e.kind, ElementKind::Site(s) if s.level == site))
+            .expect("the terrain on it")
+            .id;
+        let mut own = 0;
+        for e in model.iter() {
+            let ElementKind::View(v) = &e.kind else {
+                continue;
+            };
+            let creabim_core::ViewKind::Plan { level, .. } = v.kind else {
+                continue;
+            };
+            let d = creabim_geom::section::view_drawing(model, e.id).unwrap();
+            let shows = d.items.iter().any(|it| it.id() == terrain);
+            if level == site {
+                own += 1;
+                assert_eq!(e.name, "3D terén");
+                assert!(shows, "its own plan shows it");
+            } else if !v.graphics.range.is_site() {
+                assert!(!shows, "{} shows the terrain", e.name);
+            }
+        }
+        assert_eq!(own, 1);
+        // a second map reuses it
+        app.map_put_in(files_of(&v), &dir, None);
+        let model = app.doc.model();
+        assert_eq!(model.site_level(), Some(site));
+        assert_eq!(
+            model
+                .all_levels()
+                .filter(|(e, _)| e.name == "3D terén")
+                .count(),
+            1
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_listener_answers_the_map_site_only() {
         let ctx = egui::Context::default();
         let link = MapLink::start(&ctx).unwrap();
-        link.set_info("Dom", "Prízemie");
         let ask = |req: String| {
             let mut s = TcpStream::connect(("127.0.0.1", link.port)).unwrap();
             s.write_all(req.as_bytes()).unwrap();
@@ -429,7 +486,7 @@ mod tests {
         let site = crate::webui::origin(crate::webui::MAPS_URL);
         let ok = ask(format!("GET /status HTTP/1.1\r\nOrigin: {site}\r\n\r\n"));
         assert!(
-            ok.starts_with("HTTP/1.1 200") && ok.contains("\"project\":\"Dom\""),
+            ok.starts_with("HTTP/1.1 200") && ok.contains("\"project\":\"CreaBIM\""),
             "{ok}"
         );
         assert!(ok.contains(&format!("Access-Control-Allow-Origin: {site}")));

@@ -173,3 +173,56 @@ fn views_showing_hidden_elements_draw_a_beam_inside_a_wall_dashed() {
         assert_eq!(hidden_lines_of(&m, plan, o), 0);
     }
 }
+
+/// The project's table of drawing kinds switches a category on and off in
+/// a kind of drawing; the view's own setting wins over it.
+#[test]
+fn the_table_of_drawing_kinds_says_what_a_site_plan_draws() {
+    use creabim_core::drawingkinds::{self, DrawingKind};
+    use creabim_core::flashing::Flashing;
+    use glam::DVec2;
+    let mut m = sample::sample_house();
+    let level = m.levels().next().unwrap().0.id;
+    let trace = vec![DVec2::new(-1.0, -1.0), DVec2::new(9.0, -1.0)];
+    let gutter = Element::new(
+        "Žľab",
+        ElementKind::Flashing(Flashing::gutter(level, None, trace)),
+    );
+    let mut site = View::plan(level);
+    site.graphics.range.from_above = true;
+    site.graphics.range.footprint = true;
+    let site = Element::new("Situácia", ElementKind::View(site));
+    let (g, v) = (gutter.id, site.id);
+    Transaction::new("Add")
+        .insert(gutter)
+        .insert(site.clone())
+        .apply(&mut m)
+        .unwrap();
+    assert!(!ids(&m, v).contains(&g));
+
+    let mut pack = styles::StylePack::standard();
+    drawingkinds::set(
+        &mut pack.drawings,
+        DrawingKind::Site,
+        Category::Gutters,
+        true,
+    );
+    Transaction::new("Table")
+        .insert(Element::new(
+            "Balík",
+            ElementKind::StylePack(Box::new(pack)),
+        ))
+        .apply(&mut m)
+        .unwrap();
+    assert!(ids(&m, v).contains(&g));
+
+    let mut own = site.clone();
+    if let ElementKind::View(v) = &mut own.kind {
+        v.hidden.set_category(Category::Gutters, true);
+    }
+    Transaction::new("Hide")
+        .replace(site, own)
+        .apply(&mut m)
+        .unwrap();
+    assert!(!ids(&m, v).contains(&g));
+}

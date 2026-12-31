@@ -963,6 +963,13 @@ impl Reader<'_> {
                 }
             }
             let p = |x: f64, y: f64| apply(m, DVec2::new(x, y));
+            // a flat entity drawn looking up (extrusion 0,0,-1, as a
+            // survey's arcs often are) has its own x the world's -x: read
+            // as written it lay mirrored, kilometres off in S-JTSK
+            let up = e.num(230, 1.0) < 0.0
+                && e.num(210, 0.0).abs() < 1.0 / 64.0
+                && e.num(220, 0.0).abs() < 1.0 / 64.0;
+            let o = |q: DVec2| if up { DVec2::new(-q.x, q.y) } else { q };
             let zz = |z: f64| (zt.1 + zt.0 * z) * u;
             let dashed = self.dashed(e, &layer);
             match e.kind.as_str() {
@@ -1010,7 +1017,7 @@ impl Reader<'_> {
                         self.push(
                             &layer,
                             dashed,
-                            pts.into_iter().map(|q| p(q.x, q.y)).collect(),
+                            pts.into_iter().map(o).map(|q| p(q.x, q.y)).collect(),
                             closed,
                             (z != 0.0).then(|| vec![zz(z)]),
                         );
@@ -1103,14 +1110,15 @@ impl Reader<'_> {
                     let z = e.num(30, 0.0);
                     if r * u < 1.5 {
                         // a survey mark
-                        self.mark(&layer, p(c.x, c.y), zz(z));
+                        let w = o(c);
+                        self.mark(&layer, p(w.x, w.y), zz(z));
                     }
                     let mut pts = arc_pts(c, r, 0.0, std::f64::consts::TAU);
                     pts.pop();
                     self.push(
                         &layer,
                         dashed,
-                        pts.into_iter().map(|q| p(q.x, q.y)).collect(),
+                        pts.into_iter().map(o).map(|q| p(q.x, q.y)).collect(),
                         true,
                         (z != 0.0).then(|| vec![zz(z)]),
                     );
@@ -1127,7 +1135,7 @@ impl Reader<'_> {
                     self.push(
                         &layer,
                         dashed,
-                        pts.into_iter().map(|q| p(q.x, q.y)).collect(),
+                        pts.into_iter().map(o).map(|q| p(q.x, q.y)).collect(),
                         false,
                         (z != 0.0).then(|| vec![zz(z)]),
                     );
@@ -1295,6 +1303,10 @@ impl Reader<'_> {
                     }
                 }
                 "SOLID" | "TRACE" => {
+                    let p = |x: f64, y: f64| {
+                        let w = o(DVec2::new(x, y));
+                        p(w.x, w.y)
+                    };
                     let q = vec![
                         p(e.num(10, 0.0), e.num(20, 0.0)) * u,
                         p(e.num(11, 0.0), e.num(21, 0.0)) * u,
@@ -1316,11 +1328,8 @@ impl Reader<'_> {
                 }
                 "INSERT" => {
                     if depth < 2 {
-                        self.mark(
-                            &layer,
-                            p(e.num(10, 0.0), e.num(20, 0.0)),
-                            zz(e.num(30, 0.0)),
-                        );
+                        let w = o(DVec2::new(e.num(10, 0.0), e.num(20, 0.0)));
+                        self.mark(&layer, p(w.x, w.y), zz(e.num(30, 0.0)));
                     }
                     if let Some((base, ents)) = self.blocks.get(&e.str(2, "")) {
                         let (sx, sy) = (e.num(41, 1.0), e.num(42, 1.0));
@@ -1337,6 +1346,9 @@ impl Reader<'_> {
                                 let mut k: M = [cs * sx, sn * sx, -sn * sy, cs * sy, 0.0, 0.0];
                                 k[4] = tx - (k[0] * base.x + k[2] * base.y);
                                 k[5] = ty - (k[1] * base.x + k[3] * base.y);
+                                if up {
+                                    k = mul(&[-1.0, 0.0, 0.0, 1.0, 0.0, 0.0], &k);
+                                }
                                 let zt2 = (zt.0 * e.num(43, 1.0), zt.1 + zt.0 * e.num(30, 0.0));
                                 self.emit(ents, &mul(m, &k), depth + 1, Some(&layer), zt2);
                             }
@@ -1496,6 +1508,42 @@ mod tests {
             "the arc bulges out to x = 1.5"
         );
         assert!(!r.has3d && !r.is_far());
+    }
+
+    #[test]
+    fn an_arc_drawn_looking_up_lies_where_the_world_has_it() {
+        // a surveyor's arc in S-JTSK with extrusion 0,0,-1 (geometric
+        // plan 123_26): its centre's own x is the world's -x
+        let t = dxf(
+            "9\n$INSUNITS\n70\n6\n",
+            "",
+            "",
+            "0\nARC\n8\nZAPPAR\n10\n542578.1179\n20\n-1254264.3424\n30\n0\n40\n0.05\n210\n0\n220\n0\n230\n-1\n50\n304.04\n51\n44.05\n",
+        );
+        let r = read(&t, None);
+        let [a, b] = r.bounds.unwrap();
+        assert!(
+            (a.x + 542578.1679).abs() < 1e-3 && (b.x + 542578.146).abs() < 1e-3,
+            "{a} {b}"
+        );
+        assert!((a.y + 1254264.3838).abs() < 1e-3, "{a}");
+        // an own-angle 0 point of the arc goes to the world's west
+        assert!(r.polys[0]
+            .pts
+            .iter()
+            .any(|p| (p.x + 542578.1679).abs() < 1e-3));
+        // a block put in so: at its own x mirrored, its lines too
+        let t = dxf(
+            "9\n$INSUNITS\n70\n6\n",
+            "",
+            "0\nBLOCK\n2\nB\n10\n0\n20\n0\n0\nLINE\n8\n0\n10\n0\n20\n0\n11\n1\n21\n0\n0\nENDBLK\n",
+            "0\nINSERT\n8\nZNACKY\n2\nB\n10\n10\n20\n5\n210\n0\n220\n0\n230\n-1\n",
+        );
+        let r = read(&t, None);
+        assert_eq!(
+            r.polys[0].pts,
+            vec![DVec2::new(-10.0, 5.0), DVec2::new(-11.0, 5.0)]
+        );
     }
 
     #[test]

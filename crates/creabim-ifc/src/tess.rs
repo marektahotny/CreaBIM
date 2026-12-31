@@ -7,53 +7,13 @@
 //! the first kind into convex pieces, [`merge_coplanar`] glues the second
 //! back into polygons.
 
+pub use creabim_core::meshclean::{area2, clean_loop, merge_coplanar, newell, weld};
+use creabim_core::meshclean::{plane_basis, segments_cross};
 use creabim_core::EditMesh;
 use glam::{DVec2, DVec3};
-use std::collections::HashMap;
-
-/// Newell's normal of a loop, not normalised; zero for a degenerate loop.
-pub fn newell(points: &[DVec3]) -> DVec3 {
-    let mut n = DVec3::ZERO;
-    for (i, p) in points.iter().enumerate() {
-        let q = points[(i + 1) % points.len()];
-        n += DVec3::new(
-            (p.y - q.y) * (p.z + q.z),
-            (p.z - q.z) * (p.x + q.x),
-            (p.x - q.x) * (p.y + q.y),
-        );
-    }
-    n
-}
-
-/// Twice the signed area of a 2D loop; positive when counter-clockwise.
-pub fn area2(poly: &[DVec2]) -> f64 {
-    (0..poly.len())
-        .map(|i| poly[i].perp_dot(poly[(i + 1) % poly.len()]))
-        .sum()
-}
-
-/// Drop repeated consecutive points, including a closing copy of the first.
-pub fn clean_loop<T: Copy>(points: &[T], same: impl Fn(T, T) -> bool) -> Vec<T> {
-    let mut out: Vec<T> = Vec::with_capacity(points.len());
-    for &p in points {
-        if out.last().is_none_or(|&q| !same(p, q)) {
-            out.push(p);
-        }
-    }
-    while out.len() > 1 && same(out[0], out[out.len() - 1]) {
-        out.pop();
-    }
-    out
-}
 
 fn same3(a: DVec3, b: DVec3) -> bool {
     a.distance_squared(b) < 1e-18
-}
-
-/// An orthonormal (u, v) for the plane with normal `n`, with u × v = n.
-fn plane_basis(n: DVec3) -> (DVec3, DVec3) {
-    let u = n.any_orthonormal_vector();
-    (u, n.cross(u))
 }
 
 /// Add a planar face (counter-clockwise seen from outside) with optional
@@ -102,30 +62,6 @@ pub fn add_face(mesh: &mut EditMesh, outer: &[DVec3], holes: &[Vec<DVec3>]) {
         mesh.faces
             .push(t.iter().map(|&i| base + i as u32).collect());
     }
-}
-
-/// Counter-clockwise with no two edges crossing, so the face can be ear-clipped.
-fn is_simple(poly: &[DVec2]) -> bool {
-    let n = poly.len();
-    if area2(poly) <= 0.0 {
-        return false;
-    }
-    if n > 64 {
-        return true; // large merged faces are rare; skip the O(n²) check
-    }
-    for i in 0..n {
-        for j in i + 2..n {
-            if i == 0 && j == n - 1 {
-                continue;
-            }
-            let (a, b) = (poly[i], poly[(i + 1) % n]);
-            let (c, d) = (poly[j], poly[(j + 1) % n]);
-            if segments_cross(a, b, c, d) {
-                return false;
-            }
-        }
-    }
-    true
 }
 
 /// Convex (or with collinear runs) and counter-clockwise.
@@ -238,19 +174,6 @@ pub fn triangulate(outer: &[DVec2], holes: &[Vec<DVec2>]) -> Vec<[usize; 3]> {
     ear_clip(&pts, ring)
 }
 
-/// Do segments ab and cd cross at a point interior to both?
-fn segments_cross(a: DVec2, b: DVec2, c: DVec2, d: DVec2) -> bool {
-    let same = |p: DVec2, q: DVec2| p.distance_squared(q) < 1e-20;
-    if same(a, c) || same(a, d) || same(b, c) || same(b, d) {
-        return false;
-    }
-    let o = |p: DVec2, q: DVec2, r: DVec2| (q - p).perp_dot(r - p);
-    let (d1, d2) = (o(c, d, a), o(c, d, b));
-    let (d3, d4) = (o(a, b, c), o(a, b, d));
-    ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0))
-        && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
-}
-
 /// Even-odd point in polygon.
 pub fn inside(p: DVec2, poly: &[DVec2]) -> bool {
     let mut c = false;
@@ -335,160 +258,6 @@ fn in_triangle(p: DVec2, a: DVec2, b: DVec2, c: DVec2) -> bool {
     let d2 = (c - b).perp_dot(p - b);
     let d3 = (a - c).perp_dot(p - c);
     d1 >= 0.0 && d2 >= 0.0 && d3 >= 0.0
-}
-
-/// Merge vertices closer than `tol` and drop faces that collapse.
-pub fn weld(mesh: &mut EditMesh, tol: f64) {
-    let key = |p: DVec3| {
-        (
-            (p.x / tol).round() as i64,
-            (p.y / tol).round() as i64,
-            (p.z / tol).round() as i64,
-        )
-    };
-    let mut map: HashMap<(i64, i64, i64), u32> = HashMap::new();
-    let mut vertices = Vec::new();
-    let remap: Vec<u32> = mesh
-        .vertices
-        .iter()
-        .map(|&p| {
-            *map.entry(key(p)).or_insert_with(|| {
-                vertices.push(p);
-                (vertices.len() - 1) as u32
-            })
-        })
-        .collect();
-    let mut faces = Vec::with_capacity(mesh.faces.len());
-    for f in &mesh.faces {
-        let mapped: Vec<u32> = f
-            .iter()
-            .filter_map(|&v| remap.get(v as usize).copied())
-            .collect();
-        let mut face = clean_loop(&mapped, |a, b| a == b);
-        // a face that touches one vertex twice cannot be drawn as a fan
-        let mut seen = face.clone();
-        seen.sort_unstable();
-        seen.dedup();
-        if seen.len() != face.len() {
-            face.dedup();
-        }
-        if seen.len() >= 3 && seen.len() == face.len() {
-            faces.push(face);
-        }
-    }
-    mesh.vertices = vertices;
-    mesh.faces = faces;
-}
-
-/// Glue adjacent coplanar faces into larger convex polygons, so a
-/// triangulated box comes back as six quads.
-pub fn merge_coplanar(mesh: &mut EditMesh) {
-    for _ in 0..32 {
-        let planes: Vec<(DVec3, f64)> = mesh
-            .faces
-            .iter()
-            .map(|f| {
-                let pts: Vec<DVec3> = f.iter().map(|&v| mesh.vertices[v as usize]).collect();
-                let n = newell(&pts).normalize_or_zero();
-                (n, n.dot(pts[0]))
-            })
-            .collect();
-        let mut edges: HashMap<(u32, u32), Vec<usize>> = HashMap::new();
-        for (fi, f) in mesh.faces.iter().enumerate() {
-            for i in 0..f.len() {
-                edges
-                    .entry((f[i], f[(i + 1) % f.len()]))
-                    .or_default()
-                    .push(fi);
-            }
-        }
-        let mut alive = vec![true; mesh.faces.len()];
-        let mut touched = vec![false; mesh.faces.len()];
-        let mut merged_any = false;
-        for fi in 0..mesh.faces.len() {
-            if touched[fi] || !alive[fi] || planes[fi].0 == DVec3::ZERO {
-                continue;
-            }
-            let f = mesh.faces[fi].clone();
-            for i in 0..f.len() {
-                let (a, b) = (f[i], f[(i + 1) % f.len()]);
-                // exactly one neighbour across this edge, running the other way
-                let Some([gi]) = edges.get(&(b, a)).map(Vec::as_slice) else {
-                    continue;
-                };
-                let gi = *gi;
-                if gi == fi || touched[gi] || !alive[gi] {
-                    continue;
-                }
-                if edges.get(&(a, b)).is_some_and(|v| v.len() != 1) {
-                    continue;
-                }
-                let (n, d) = planes[fi];
-                let (m, e) = planes[gi];
-                if n.dot(m) < 1.0 - 1e-9 || (d - e).abs() > 1e-7 {
-                    continue;
-                }
-                let g = &mesh.faces[gi];
-                let Some(gj) = g.iter().position(|&v| v == a) else {
-                    continue;
-                };
-                // f from b round to a, then g's vertices strictly between a and b
-                let fs = (i + 1) % f.len();
-                let mut merged: Vec<u32> = (0..f.len()).map(|k| f[(fs + k) % f.len()]).collect();
-                merged.extend((1..g.len() - 1).map(|k| g[(gj + k) % g.len()]));
-                let mut uniq = merged.clone();
-                uniq.sort_unstable();
-                uniq.dedup();
-                if uniq.len() != merged.len() {
-                    continue;
-                }
-                let (u, v) = plane_basis(n);
-                let flat: Vec<DVec2> = merged
-                    .iter()
-                    .map(|&k| {
-                        let p = mesh.vertices[k as usize];
-                        DVec2::new(p.dot(u), p.dot(v))
-                    })
-                    .collect();
-                if !is_simple(&flat) {
-                    continue;
-                }
-                mesh.faces[fi] = merged;
-                alive[gi] = false;
-                touched[fi] = true;
-                touched[gi] = true;
-                merged_any = true;
-                break;
-            }
-        }
-        let faces = std::mem::take(&mut mesh.faces);
-        mesh.faces = faces
-            .into_iter()
-            .zip(alive)
-            .filter_map(|(f, a)| a.then_some(f))
-            .collect();
-        if !merged_any {
-            break;
-        }
-    }
-    drop_unused_vertices(mesh);
-}
-
-/// Remove vertices no face uses.
-pub fn drop_unused_vertices(mesh: &mut EditMesh) {
-    let mut remap = vec![u32::MAX; mesh.vertices.len()];
-    let mut vertices = Vec::new();
-    for f in &mut mesh.faces {
-        for v in f.iter_mut() {
-            let r = &mut remap[*v as usize];
-            if *r == u32::MAX {
-                *r = vertices.len() as u32;
-                vertices.push(mesh.vertices[*v as usize]);
-            }
-            *v = *r;
-        }
-    }
-    mesh.vertices = vertices;
 }
 
 /// Axis-aligned bounds of a set of points.

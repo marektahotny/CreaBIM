@@ -108,14 +108,50 @@ impl DrawingFont {
         })
     }
 
+    /// Does the face draw `c`?
+    pub fn has(&self, c: char) -> bool {
+        self.glyphs.contains_key(&c)
+    }
+
+    /// Is `c` set in the [`fallback`] face, this one not having it (λ in
+    /// a face of Latin letters only, George 2026-12-15)?
+    pub fn falls_back(&self, c: char) -> bool {
+        !self.has(c)
+            && !matches!(c, '\u{a0}' | '\u{202f}' | '\u{2009}')
+            && fallback().is_some_and(|f| !std::ptr::eq(f.as_ref(), self) && f.has(c))
+    }
+
+    /// How far `c` advances, font units: in the fallback face's measure
+    /// when it is set there.
+    fn advance(&self, c: char) -> f64 {
+        match fallback() {
+            Some(f) if self.falls_back(c) => f64::from(f.glyph(c).1) / f.units * self.units,
+            _ => f64::from(self.glyph(c).1),
+        }
+    }
+
+    /// The face without `c`: as one of Latin letters only lacks λ.
+    #[cfg(test)]
+    pub(crate) fn without(mut self, c: char) -> Self {
+        self.glyphs.remove(&c);
+        self
+    }
+
     /// Width of `text` set `size` high (its em), unstretched.
     pub fn width(&self, text: &str, size: f64) -> f64 {
-        text.chars()
-            .map(|c| f64::from(self.glyph(c).1))
-            .sum::<f64>()
-            / self.units
-            * size
+        text.chars().map(|c| self.advance(c)).sum::<f64>() / self.units * size
     }
+}
+
+/// The face for the letters the drawings' face has not (Greek λ, …) and
+/// for those the standard PDF faces can't set: Ubuntu, the screen's own,
+/// which falls back to it the same way.
+pub fn fallback() -> Option<&'static Arc<DrawingFont>> {
+    static FACE: std::sync::OnceLock<Option<Arc<DrawingFont>>> = std::sync::OnceLock::new();
+    FACE.get_or_init(|| {
+        DrawingFont::parse(epaint_default_fonts::UBUNTU_LIGHT.to_vec()).map(Arc::new)
+    })
+    .as_ref()
 }
 
 /// How the drawings' text is set: the face in place of Sans, and the
@@ -144,6 +180,39 @@ impl TextSetup {
             _ => None,
         }
     }
+}
+
+/// How high the capitals of the standard faces stand, a share of their
+/// em: Helvetica (and Arial), Times, Courier.
+pub const SANS_CAP: f64 = 0.718;
+pub const SERIF_CAP: f64 = 0.662;
+pub const MONO_CAP: f64 = 0.571;
+
+impl TextSetup {
+    /// How high capitals stand in `font`, a share of its em: the drawings'
+    /// own face by its own measure, else the standard face's.
+    pub fn cap_ratio(&self, font: creabim_core::Font) -> f64 {
+        match self.face(font) {
+            Some(f) if f.units > 0.0 => f.cap_height / f.units,
+            _ => match font {
+                creabim_core::Font::Sans => SANS_CAP,
+                creabim_core::Font::Serif => SERIF_CAP,
+                creabim_core::Font::Mono => MONO_CAP,
+            },
+        }
+    }
+
+    /// The em (the size a face is set at) of letters whose capitals stand
+    /// `cap` high. A drawing's text size is the height of its capitals, as
+    /// ISO 3098 measures it: 2.5 mm text has 2.5 mm high capitals on paper.
+    pub fn em(&self, cap: f64, font: creabim_core::Font) -> f64 {
+        cap / self.cap_ratio(font)
+    }
+}
+
+/// [`TextSetup::em`] in the setup in use.
+pub fn em(cap: f64, font: creabim_core::Font) -> f64 {
+    setup().em(cap, font)
 }
 
 static SETUP: RwLock<Option<TextSetup>> = RwLock::new(None);

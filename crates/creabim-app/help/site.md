@@ -26,6 +26,8 @@ New terrain is flat at its level and covered in *Grass* from the material librar
 
 The app listens for the map on this computer only, and answers the map's own site only.
 
+**Parcel numbers from the cadastre** (*Cadastre › Map underlays*) asks the cadastre's public service for the numbers of the parcels the map leaves without one, for the long profiles. Only the parcels' coordinates are sent, and only when you click it. When a long profile is made and numbers are missing, CreaBIM asks whether to get them.
+
 ### A map package
 
 **Map package** on the *Cadastre* tab puts in a ZIP from Pilon Map Downloader, as PilonDesigner does: pick the ZIP with a plan open, and its files are unpacked into a folder of the same name beside it.
@@ -39,13 +41,24 @@ When the package has both local and S-JTSK files, the local ones are taken; S-JT
 
 ### Earthworks
 
-The **Terrain** tool also draws earthworks, as PilonDesigner's terrain edits: pick **Building pit** or **Platform** in its bar, set the bottom (or height) above the level and the slopes 1:n, and draw the outline like a slab.
+**Earthworks** on the *Cadastre* tab holds the tools in the order the work is done. Each is drawn as an outline, like a slab, in the excavation plan.
 
-- A **building pit** is dug to its bottom with its sides sloping up to the ground, and back-filled once the building stands: the ground stays as it was. Plans draw its bottom, the slopes' top edge dashed and hachures down the slopes.
-- A **platform** levels the ground at its height with slopes down or up to the ground round it. It changes the terrain for good: the 3D view and the contours follow it.
-- In *Properties*: the kind, bottom or height, slopes and the topsoil stripped first.
+1. **Building pit** only digs. Draw the outline of its bottom, set the bottom above the level and the slopes 1:n; the sides slope up to the ground. Where the ground is lower than the bottom it does nothing. Plans draw its bottom, the slopes' top edge dashed and hachures down the slopes.
+2. Draw the footings and the slab.
+3. **Ground levelling** sets the ground at a height. It cuts what is higher and fills what is lower, and fills the pits it reaches into whole. Draw its outline with the house in it. For places at other heights draw more of them.
 
-**Earthworks** on the *Cadastre* tab opens the schedule of earthworks: topsoil, the cut of platforms, the pit, trenches under strip footings and shafts under pad footings, moving the spoil, back-fill (the pit less the building's underground), fill and the surplus to a tip, each with its KROS/Cenkros code as a guide. Volumes are the ground before less after on its triangulated surface, in cells of 0.5 m. *Copy for a spreadsheet* copies it with semicolons, for Excel or Cenkros.
+In *Properties* of ground levelling:
+
+- **Fill round the house**: layers from the top down, each its material and thickness. The lowest one runs down to the ground or the pit's bottom.
+- **Fill under the floor**: layers from the underside of the slab down. With none, the ones round the house are taken.
+- **Fill up to › The original ground**: only fills the pits again; the terrain stays as it was.
+- The slopes and the topsoil stripped first.
+
+Sections and the 3D view show each layer in its material. A pit from an older project keeps the back-fill set on it, but it never rises above the ground.
+
+**Schedule of earthworks** takes off topsoil, the levelling's cut, the pit, trenches under strip footings and shafts under pad footings, moving the spoil, back-fill of the pits, fill above the original ground and the surplus to a tip, each with its KROS/Cenkros code as a guide, and the fills by layer and material. A pit is taken as filled only where it is filled in the drawing. *Copy for a spreadsheet* copies it with semicolons, for Excel or Cenkros.
+
+**Excavation drawing** opens the plan of excavations and completes it. The plan leaves the building out and draws what is dug: the pit with its slopes, and a trench under each strip footing and a shaft under each pad, taken from the footings, so they follow them. Where a pit is as deep as the footings, nothing is left to dig for them. What is dug to one level is one figure with a number and its bottom's level in a box: a pit from 1, the trenches and shafts in it from 10 (without a pit the trenches are numbered from 1). A dash and two dots show the outside of the bearing outer walls. The menu item adds dimensions, the figures' numbers, the original ground (PT) at the corners, the pit's slopes, a vertical section of the excavations and a legend with the volume of each figure; put the plan, the section and *Legend of excavations* on a sheet yourself. The section's line is marked in this plan only. Each mark is moved, changed or deleted like any other. What the plan already has is not added twice; to have the dimensions made again, delete the old ones and pick the item again. Trenches have vertical walls along the footings, without working space or shoring.
 
 ## Hard landscape
 
@@ -67,6 +80,17 @@ The picks are only starting points. In *Properties*, change the area's *Top*, *D
 - **Stipple**: its spacing.
 
 Plans draw the pattern over the area, and 3D shows the area in its material. An area drawn inside flat terrain sits flush: the ground leaves room for it.
+
+An area counts in the plot's figures only where it lies on a parcel the building stands on, so parking drawn on another parcel is left out. *Properties* say which parcels it lies on. **Counts in the plot** in its *Properties* sets this by hand. It needs the map package's parcels: without them every area counts.
+
+## Existing buildings
+
+Two tools on the *Cadastre* tab outline buildings that stand there already, like a slab:
+
+- **Existing building on the plot**: a heavy outline. What of it stands on the plot's parcels counts in the built-up area and its index; what stands on another parcel is only drawn.
+- **Existing building next door**: a thin outline with a light hatch. It counts nowhere.
+
+Both are in the site plan's legend. *Properties* change the pen, line type, colour and hatch, and which of the two it is. A house already modelled as a [mass](masses) is switched the same way under **In the site plan**.
 
 ## Planting
 

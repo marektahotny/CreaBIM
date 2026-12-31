@@ -1,11 +1,16 @@
 use crate::{Element, ElementId, ElementKind, Level, ModelError};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 /// The single source of truth every view reads from.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Model {
-    elements: IndexMap<ElementId, Element>,
+    /// Shared with every copy of the model until one changes them: the
+    /// workers' snapshots, a view's model with what it hides left out and
+    /// the footprint of a site plan each copy it whole, the project's norm
+    /// tables included, several times at every edit (George 2026-12-30).
+    elements: IndexMap<ElementId, Arc<Element>>,
     /// Bumped on every change so views know when to rebuild. Revisions
     /// are unique across every model in the process (a clone shares its
     /// original's until either changes), so caches can key on the
@@ -79,18 +84,34 @@ impl Model {
     }
 
     pub fn get(&self, id: ElementId) -> Option<&Element> {
-        self.elements.get(&id)
+        self.elements.get(&id).map(|e| &**e)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Element> {
-        self.elements.values()
+        self.elements.values().map(|e| &**e)
     }
 
+    /// The storeys: every level but the site's ([`Model::site_level`]),
+    /// which no plan, section or elevation marks.
     pub fn levels(&self) -> impl Iterator<Item = (&Element, &Level)> {
+        let site = self.site_level();
+        self.all_levels().filter(move |(e, _)| Some(e.id) != site)
+    }
+
+    /// Every level, the site's too.
+    pub fn all_levels(&self) -> impl Iterator<Item = (&Element, &Level)> {
         self.iter().filter_map(|e| match &e.kind {
             ElementKind::Level(l) => Some((e, l)),
             _ => None,
         })
+    }
+
+    /// The level a terrain from the map is modelled on (its plan "3D
+    /// terén"): drawn in its own plan and the site plan only, marked on no
+    /// other plan, section or elevation.
+    pub fn site_level(&self) -> Option<ElementId> {
+        let id = self.project_info()?.1.site_level?;
+        self.level(id).map(|_| id)
     }
 
     pub fn level(&self, id: ElementId) -> Option<&Level> {
@@ -125,6 +146,31 @@ impl Model {
     pub fn retain(&mut self, mut keep: impl FnMut(&Element) -> bool) {
         self.elements.retain(|_, e| keep(e));
         self.bump(true);
+    }
+
+    /// Put `e` in place of the element of its id without checking it, the
+    /// revision left alone: only for read-only copies, before
+    /// [`Model::retain_derived`] gives them their own.
+    pub(crate) fn put(&mut self, e: Element) {
+        self.elements.insert(e.id, Arc::new(e));
+    }
+
+    /// [`Model::retain`] for a copy that is always the same for the same
+    /// model and `key` (what was left out): its revision is worked out from
+    /// both instead of handed out afresh, so caches keyed by revision (the
+    /// shared 3D scene) serve every such copy, as each view of a drawing
+    /// set that hides the same things makes one. Derived revisions have
+    /// the top bit set, so they never meet a handed-out one.
+    pub fn retain_derived(&mut self, key: u64, keep: impl FnMut(&Element) -> bool) {
+        let source = self.revision;
+        self.retain(keep);
+        if source != 0 {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (source, key).hash(&mut h);
+            self.revision = h.finish() | 1 << 63;
+            self.drawn = self.revision;
+        }
     }
 
     /// Elements that directly reference `id`.
@@ -165,7 +211,7 @@ impl Model {
         }
         self.check_refs(&e)?;
         let drawn = !self.paper_only(&e);
-        self.elements.insert(e.id, e);
+        self.elements.insert(e.id, Arc::new(e));
         self.bump(drawn);
         Ok(())
     }
@@ -183,7 +229,7 @@ impl Model {
             .shift_remove(&id)
             .ok_or(ModelError::NotFound(id))?;
         self.bump(drawn);
-        Ok(e)
+        Ok(Arc::unwrap_or_clone(e))
     }
 
     pub(crate) fn replace(&mut self, e: Element) -> Result<Element, ModelError> {
@@ -192,9 +238,12 @@ impl Model {
         }
         self.check_refs(&e)?;
         let drawn = !self.paper_only(&e) || self.get(e.id).is_some_and(|o| !self.paper_only(o));
-        let old = self.elements.insert(e.id, e).expect("checked above");
+        let old = self
+            .elements
+            .insert(e.id, Arc::new(e))
+            .expect("checked above");
         self.bump(drawn);
-        Ok(old)
+        Ok(Arc::unwrap_or_clone(old))
     }
 
     /// Build a model from elements in the given order, checking references
@@ -207,13 +256,60 @@ impl Model {
             if m.elements.contains_key(&e.id) {
                 return Err(ModelError::Duplicate(e.id));
             }
-            m.elements.insert(e.id, e);
+            m.elements.insert(e.id, Arc::new(e));
         }
         for e in m.elements.values() {
             m.check_refs(e)?;
         }
         m.bump(true);
         Ok(m)
+    }
+
+    /// Like [`Model::from_elements`], but never refuses: a second copy of
+    /// an id is left out, and so is an element whose references are
+    /// missing or which is invalid (and then what referenced it, in turn).
+    /// Returns the model and what was left out, with why.
+    pub fn from_elements_mended(
+        elements: impl IntoIterator<Item = Element>,
+    ) -> (Self, Vec<(ElementId, String)>) {
+        Self::from_shared_mended(elements.into_iter().map(Arc::new))
+    }
+
+    /// The elements as the model holds them, to build another model of
+    /// ([`Model::from_shared_mended`]) without copying what is in them.
+    pub fn shared(&self) -> impl Iterator<Item = Arc<Element>> + '_ {
+        self.elements.values().cloned()
+    }
+
+    /// [`Model::from_elements_mended`] of elements another model shares.
+    pub fn from_shared_mended(
+        elements: impl IntoIterator<Item = Arc<Element>>,
+    ) -> (Self, Vec<(ElementId, String)>) {
+        let mut dropped = vec![];
+        let mut m = Model::new();
+        for e in elements {
+            if m.elements.contains_key(&e.id) {
+                dropped.push((e.id, "a second copy of the same element".to_string()));
+                continue;
+            }
+            m.elements.insert(e.id, e);
+        }
+        loop {
+            let bad: Vec<(ElementId, String)> = m
+                .elements
+                .values()
+                .filter_map(|e| m.check_refs(e).err().map(|err| (e.id, err.to_string())))
+                .collect();
+            if bad.is_empty() {
+                break;
+            }
+            for (id, why) in bad {
+                m.elements.shift_remove(&id);
+                dropped.push((id, why));
+            }
+        }
+        m.bump(true);
+        (m, dropped)
     }
 
     pub fn to_json(&self) -> String {
@@ -225,7 +321,11 @@ impl Model {
         let raw: Model = serde_json::from_str(s).map_err(|e| e.to_string())?;
         let mut m = Model::new();
         // Insert in dependency order: an element goes in once its references exist.
-        let mut pending: Vec<Element> = raw.elements.into_values().collect();
+        let mut pending: Vec<Element> = raw
+            .elements
+            .into_values()
+            .map(Arc::unwrap_or_clone)
+            .collect();
         while !pending.is_empty() {
             let before = pending.len();
             let mut rest = Vec::new();

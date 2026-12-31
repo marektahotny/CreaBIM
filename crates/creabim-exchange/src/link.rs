@@ -283,7 +283,7 @@ fn update(
             let kind = match o.kind {
                 creabim_core::OpeningKind::Door => Assign::Door,
                 creabim_core::OpeningKind::Window => Assign::Window,
-                creabim_core::OpeningKind::Hole => {
+                creabim_core::OpeningKind::Hole | creabim_core::OpeningKind::Niche => {
                     return Err("a bare opening can't be updated from a mesh".into())
                 }
             };

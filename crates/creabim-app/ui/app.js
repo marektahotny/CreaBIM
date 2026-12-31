@@ -178,6 +178,32 @@
 
   // ---- top pane ----
 
+  // A tool button's name and what it does, shown at once in the strip
+  // under the tools while the pointer is over it (George 2026-12-03:
+  // "aby som nemusel rozmýšľať, ktorý nástroj idem vybrať"): no waiting
+  // for a tip, and the whole sentence, not a cut one.
+  let peek = null;
+  function peekHtml() {
+    const t = peek && (S.tools || []).find((x) => (x.id || x.key) === peek);
+    if (!t) return "";
+    return `<div class="peek">${icon(t.icon)}<b>${esc(t.label)}</b>${t.kind === "menu" ? `<span class="peek-k">${T("menu")}</span>` : ""}<span class="peek-h">${esc(t.hint || "")}</span></div>`;
+  }
+  function setPeek(k) {
+    if (k === peek) return;
+    peek = k;
+    const bar = document.querySelector(".bar3:not(.measure)");
+    if (!bar) return;
+    const old = bar.querySelector(".peek");
+    if (old) old.remove();
+    if (peek) bar.insertAdjacentHTML("afterbegin", peekHtml());
+  }
+  document.addEventListener("mouseover", (e) => {
+    if (pane !== "top") return;
+    const b = e.target.closest && e.target.closest(".bar2 .tool[data-peek]");
+    setPeek(b ? b.getAttribute("data-peek") : null);
+  });
+  document.addEventListener("mouseleave", () => setPeek(null));
+
   function drawTop() {
     const menus = S.menus.map((m) => `<button class="menubtn ${S.popup === m.key ? "open" : ""}" data-popup="${esc(m.key)}" data-menubar="1">${esc(m.name)}</button>`).join("");
     const quick = S.quick.map((q) => q === null ? `<span class="qsep"></span>` :
@@ -187,8 +213,8 @@
     const tabs = (S.tabs || []).map((t) => `<button class="ttab ${t.on ? "on" : ""}" data-act="${esc(t.id)}">${esc(t.label)}</button>`).join("");
     const tools = S.tools.map((t) =>
       t.kind === "sep" ? `<span class="vsep"></span>` :
-      t.kind === "menu" ? `<button class="tool ${t.open ? "on" : ""}" data-popup="${esc(t.key)}" title="${esc(t.label + ": " + t.hint)}">${icon(t.icon)}${icon("chevron-down", "tchev")}</button>` :
-      `<button class="tool ${t.active ? "on" : ""} ${t.off ? "off" : ""}" data-act="${esc(t.id)}" title="${esc(t.label + ": " + t.hint)}">${icon(t.icon)}</button>`).join("");
+      t.kind === "menu" ? `<button class="tool ${t.open ? "on" : ""}" data-popup="${esc(t.key)}" data-peek="${esc(t.key)}">${icon(t.icon)}${icon("chevron-down", "tchev")}</button>` :
+      `<button class="tool ${t.active ? "on" : ""} ${t.off ? "off" : ""}" data-act="${esc(t.id)}" data-peek="${esc(t.id)}">${icon(t.icon)}</button>`).join("");
     const html =
       `<div class="bar1"><button class="brand menubtn ${S.popup === S.app.key ? "open" : ""}" data-popup="${esc(S.app.key)}" data-menubar="1" title="${T("About, updates, settings and exit")}"><span class="logo">${mark(true)}</span><span class="name">${esc(S.app.label)}</span>${icon("chevron-down", "chev")}</button>${menus}<span class="vsep"></span>` +
       `<div class="quick">${quick}</div><span class="spacer"></span><div class="doc" title="${esc(S.doc.path)}${S.doc.unsaved === false ? "" : " · unsaved changes"}">${S.doc.unsaved === false ? "" : `<span class="dot"></span>`}${esc(S.doc.name)}</div>${S.right.map(control).join("")}</div>` +
@@ -197,7 +223,7 @@
       // then the active view's own settings at the right. What doesn't fit
       // goes in a More menu at the end (the app picks what, from the
       // widths measured below).
-      `<div class="bar3"><div class="toolname">${S.tool.icon ? icon(S.tool.icon) : ""}<b>${esc(S.tool.label)}</b>` +
+      `<div class="bar3">${peekHtml()}<div class="toolname">${S.tool.icon ? icon(S.tool.icon) : ""}<b>${esc(S.tool.label)}</b>` +
       (S.tool.help ? `<button class="qhelp ${S.popup === "toolhelp" ? "open" : ""}" data-popup="toolhelp" title="How to use the ${esc(S.tool.label)} tool (F1 opens its page)">${icon("circle-help")}</button>` : "") + `</div>` +
       (S.tool_options.length ? `<div class="options tool-opts">${shown(S.tool_options).map((c) => control(c)).join("")}</div>` +
         // Select keeps its hint after its tools: what is selected (MU39)
@@ -293,7 +319,8 @@
       // a click lists the group's items beside the rail, to pick one
       // without opening the browser (MU29); the wheel scrolls the rail
       let rail = `<div class="rail">`;
-      for (const g of S.groups) rail += `<button class="rail-btn" data-popup="rail:${esc(g.key)}" title="${esc(g.title)} (${g.rows.length})">${icon(g.icon)}</button>`;
+      // a folder inside a group (plans by profession) is in its group's list
+      for (const g of S.groups) if (!g.search && !(g.parents && g.key.startsWith("views:"))) rail += `<button class="rail-btn" data-popup="rail:${esc(g.key)}" title="${esc(g.title)} (${g.total ?? g.rows.length})">${icon(g.icon)}</button>`;
       root.innerHTML = rail + `</div>`;
       return;
     }
@@ -304,17 +331,27 @@
     let any = false;
     for (const g of S.groups) {
       const rows = f ? g.rows.filter((r) => r.name.toLowerCase().includes(f) || (r.mark && r.mark.toLowerCase().includes(f))) : g.rows;
-      if (f && rows.length === 0) continue;
+      // the elements' own groups (walls, doors...) come up only in a search
+      if ((f && rows.length === 0) || (!f && g.search)) continue;
       any = true;
-      const open = f ? true : (local.open[g.key] !== undefined ? local.open[g.key] : g.open);
+      const isOpen = (k, dflt) => (local.open[k] !== undefined ? local.open[k] : dflt);
+      // a group inside another (the parts under Drawings to print) shows
+      // only while every group it is in is open
+      if (!f && (g.parents || []).some((k) => { const p = S.groups.find((x) => x.key === k); return p && !isOpen(k, p.open); })) continue;
+      any = true;
+      const open = f ? true : isOpen(g.key, g.open);
       const acts = (g.acts || []).map((a) => `<button class="gact" data-act="${esc(a.id)}" title="${esc(a.hint)}">${icon(a.icon)}</button>`).join("");
       const note = g.note ? `<span class="gnote">${esc(g.note)}</span>` : "";
-      html += `<div class="group ${open ? "open" : ""}" data-group="${esc(g.key)}">${icon("chevron-right", "chev")}${icon(g.icon)}<span>${esc(g.title)}</span>${note}${acts}<span class="n">${g.rows.length}</span></div>`;
+      const depth = g.depth || 0;
+      const pad = depth ? ` style="padding-left:${6 + depth * 14}px"` : "";
+      const rowPad = depth ? ` style="padding-left:${28 + depth * 14}px"` : "";
+      const n = g.total !== undefined ? `<span class="n">${g.total}</span>` : (g.rows.length || !S.groups.some((x) => (x.parents || []).includes(g.key))) ? `<span class="n">${g.rows.length}</span>` : "";
+      html += `<div class="group ${open ? "open" : ""}" data-group="${esc(g.key)}"${pad}>${icon("chevron-right", "chev")}${icon(g.icon)}<span>${esc(g.title)}</span>${note}${acts}${n}</div>`;
       if (open) {
         // rows of a sortable group can be dragged to another place in it
         const sort = g.sortable && !f ? ` data-sort="${esc(g.key)}"` : "";
         for (const r of rows) {
-          html += `<div class="row ${r.sel ? "sel" : ""}" data-id="${r.id}"${sort} title="${esc(r.hint || r.name)}${sort ? " · drag to reorder" : ""}">${icon(r.icon)}<span>${esc(r.name)}</span>${r.active ? `<span class="dot"></span>` : ""}</div>`;
+          html += `<div class="row ${r.sel ? "sel" : ""}" data-id="${r.id}"${sort}${rowPad} title="${esc(r.hint || r.name)}${sort ? " · drag to reorder" : ""}">${icon(r.icon)}<span>${esc(r.name)}</span>${r.active ? `<span class="dot"></span>` : ""}</div>`;
         }
       }
     }
@@ -433,6 +470,7 @@
   // ---- popup menus ----
 
   function drawPopup() {
+    if (S.overwrite) return drawOverwrite(S.overwrite);
     if (S.close) return drawClose(S.close);
     if (S.dialog) return drawDialog(S.dialog);
     if (S.key === "palette" && S.items && S.items.length) return drawPalette();
@@ -535,6 +573,29 @@
       `<g class="wm-bird"><path d="M44.5 8.0 C51.2 2.1 63.8 3.0 67.2 12.2 C69.7 18.9 66.4 24.8 63.0 29.0 C61.3 39.9 52.9 50.0 38.6 50.8 C32.8 51.3 27.7 50.0 23.5 48.3 L8.4 56.7 L16.8 43.3 C14.3 35.7 16.0 27.3 21.8 22.3 C27.7 17.2 37.8 14.7 44.5 8.0 Z"/><path d="M65.5 10.5 L80.6 16.4 L65.5 21.4 Z"/><circle class="wm-eye" cx="61.5" cy="11.4" r="2.8"/></g></g></svg>`;
   }
 
+  // Replace the file?: Save as picked a file that is there already. A page
+  // of the app window, so it is never behind it. The texts come translated.
+  function drawOverwrite(o) {
+    const key = [o.file, o.dir, o.title].join("|");
+    let dlg = root.querySelector(".cs");
+    if (!dlg || dlg.dataset.k !== key) {
+      root.innerHTML = `<div class="cs ow" role="alertdialog" aria-modal="true" aria-labelledby="cs-t">` +
+        `<div class="cs-body"><div class="cs-tile">${icon("file", "ic")}</div>` +
+        `<div><h2 id="cs-t">${esc(o.title)}</h2><div class="cs-sub"><b>${esc(o.file)}</b><br>${esc(o.dir)}</div>` +
+        `<div class="cs-sub">${esc(o.line)}</div></div></div>` +
+        `<div class="cs-foot"><span class="cs-hints"><kbd>Esc</kbd> ${esc(o.hint)}</span><span class="cs-sp"></span>` +
+        `<button class="cs-btn" data-ow="no">${icon("undo-2", "ic")}<span class="tx">${esc(o.no)}</span></button>` +
+        `<button class="cs-btn primary" data-ow="yes">${icon("save", "ic")}<span class="tx">${esc(o.yes)}</span></button></div></div>`;
+      dlg = root.querySelector(".cs");
+      dlg.dataset.k = key;
+      local.closeH = null;
+      // the keyboard is on Cancel: Enter does no harm
+      const no = dlg.querySelector('[data-ow="no"]');
+      if (no) no.focus();
+    }
+    closeSize();
+  }
+
   // Drawn once for a question; Saving… and Saved change it in place, so
   // the nest's motion carries on into its settling.
   function drawClose(c) {
@@ -624,6 +685,11 @@
   }
 
   function dialogKey(e) {
+    if (S && S.overwrite) {
+      if (e.key === "Escape") { e.preventDefault(); post({ t: "overwrite", do: "no" }); return true; }
+      // Enter and Space press the button that has the keyboard
+      return e.key === "Enter" || e.key === " " || e.key === "Tab";
+    }
     if (closeKey(e)) return true;
     const d = S && S.dialog;
     if (!d) return false;
@@ -639,6 +705,8 @@
   }
 
   document.addEventListener("click", (e) => {
+    const ow = S && S.overwrite && e.target.closest && e.target.closest("[data-ow]");
+    if (ow) { post({ t: "overwrite", do: ow.dataset.ow }); return; }
     const cs = S && S.close && e.target.closest && e.target.closest("[data-cs]");
     if (cs) { closeAct(cs.dataset.cs); return; }
     if (!(S && S.dialog)) return;
@@ -881,7 +949,10 @@
       if ((m = l.match(/^(#{1,4})\s+(.*)$/))) {
         flush();
         const n = m[1].length;
-        html += `<h${n} id="h-${slug(m[2])}">${inline(m[2])}</h${n}>`;
+        // `## Uhly {#angles}` keeps the English page's link
+        const own = m[2].match(/^(.*?)\s*\{#([^}]+)\}\s*$/);
+        const words = own ? own[1] : m[2];
+        html += `<h${n} id="h-${own ? own[2] : slug(words)}">${inline(words)}</h${n}>`;
         i++;
         continue;
       }

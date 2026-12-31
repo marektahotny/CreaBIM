@@ -45,7 +45,8 @@ pub struct Span {
 
 /// The span of `id`, if it has one.
 pub fn span(model: &Model, id: ElementId) -> Option<Span> {
-    let e = model.get(id)?;
+    // a free form is no straight length
+    let e = model.get(id).filter(|e| e.free.is_none())?;
     let line = |level: Option<ElementId>, a: DVec2, b: DVec2, width: f64, z0: f64, z1: f64| {
         let len = a.distance(b);
         (len > 1e-6).then(|| {
@@ -301,6 +302,11 @@ pub fn divide_grid(
             let ElementKind::Wall(w0) = &e.kind else {
                 unreachable!()
             };
+            if up.is_some() && w0.shape.is_some() {
+                return Err(
+                    "A wall with a shape of its own is cut only along it, not up it.".into(),
+                );
+            }
             for (k, ((t, size), (tz, sz), top)) in cells.iter().enumerate() {
                 let mut now = named(k);
                 if let ElementKind::Wall(w) = &mut now.kind {
@@ -308,6 +314,10 @@ pub fn divide_grid(
                         let d = w0.direction();
                         w.start = w0.start + d * *t;
                         w.end = w.start + d * *size;
+                        if let Some(shape) = &w0.shape {
+                            let len = w0.length();
+                            w.shape = Some(Box::new(shape.part(t / len, (t + size) / len)));
+                        }
                     }
                     if up.is_some() {
                         w.base_offset = w0.base_offset + tz;
@@ -485,6 +495,8 @@ mod tests {
                 material: None,
                 ifc_class: "IfcBuildingElementProxy".into(),
                 profile: None,
+                chimney: None,
+                was: None,
             }),
         );
         let id = p.id;

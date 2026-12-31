@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RevitAddIns>
+  <AddIn Type="Application">
+    <Name>CreaBIM export rodín</Name>
+    <Assembly>CreaBIM\CreaBim.RevitExport.dll</Assembly>
+    <AddInId>29866ac3-1acd-427f-bec5-a0cced2da972</AddInId>
+    <FullClassName>CreaBim.RevitExport.App</FullClassName>
+    <VendorId>CreaBIM</VendorId>
+    <VendorDescription>CreaBIM – knižnica prvkov</VendorDescription>
+  </AddIn>
+</RevitAddIns>

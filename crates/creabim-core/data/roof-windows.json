@@ -1,0 +1,3986 @@
+{
+ "_about": "Strešné okná podľa katalógov a technických listov výrobcov (len interný zdroj údajov; vo výstupoch sa píše všeobecný typ podľa otvárania a materiálu). Rozmery w × h = vonkajší rozmer rámu v mm (h pozdĺž sklonu), area = účinná plocha zasklenia m². Zasklenie: Ug, Uw W/(m2K) (uw_thermo s tepelnoizolačným lemovaním/rámom), g, tv (EN 410), rw dB. Výšky v m nad podlahou.",
+ "series": [
+  {
+   "id": "pivot-wood-pu-top-a",
+   "opening": "pivot",
+   "finish": "wood-pu",
+   "control": "top",
+   "pitch": [
+    15,
+    90
+   ],
+   "rafter_gap": [
+    0.04,
+    0.06
+   ],
+   "rafter_source": "VELUX Katalóg SK 2026, s. 13: rozostup krokiev = šírka okna + 4 až 6 cm",
+   "depths": [
+    {
+     "code": "standard",
+     "offset": 0.0
+    }
+   ],
+   "depth_source": "VELUX Katalóg SK 2026, s. 46: štandardná montáž",
+   "flashings": [
+    {
+     "code": "EDW",
+     "roofing": "profiled"
+    },
+    {
+     "code": "EDS",
+     "roofing": "flat"
+    }
+   ],
+   "flashing_source": "VELUX Katalóg SK 2026, s. 44–47: lemovanie EDW profilovaná krytina 15–90°, EDS plochá krytina 15–90°; súprava Basic = lemovanie + hydroizolačná manžeta BFX, Energy = + zatepľovací rám BDX, Energy+ = + parotesná fólia BBX",
+   "cladding": "RAL 7043",
+   "sizes": [
+    {
+     "code": "CK02",
+     "w": 550,
+     "h": 778,
+     "area": 0.22
+    },
+    {
+     "code": "CK04",
+     "w": 550,
+     "h": 978,
+     "area": 0.29
+    },
+    {
+     "code": "FK04",
+     "w": 660,
+     "h": 978,
+     "area": 0.38
+    },
+    {
+     "code": "MK04",
+     "w": 780,
+     "h": 978,
+     "area": 0.47
+    },
+    {
+     "code": "UK04",
+     "w": 1340,
+     "h": 978,
+     "area": 0.91
+    },
+    {
+     "code": "CK06",
+     "w": 550,
+     "h": 1178,
+     "area": 0.37
+    },
+    {
+     "code": "FK06",
+     "w": 660,
+     "h": 1178,
+     "area": 0.47
+    },
+    {
+     "code": "MK06",
+     "w": 780,
+     "h": 1178,
+     "area": 0.59
+    },
+    {
+     "code": "PK06",
+     "w": 942,
+     "h": 1178,
+     "area": 0.75
+    },
+    {
+     "code": "SK06",
+     "w": 1140,
+     "h": 1178,
+     "area": 0.95
+    },
+    {
+     "code": "FK08",
+     "w": 660,
+     "h": 1398,
+     "area": 0.58
+    },
+    {
+     "code": "MK08",
+     "w": 780,
+     "h": 1398,
+     "area": 0.72
+    },
+    {
+     "code": "PK08",
+     "w": 942,
+     "h": 1398,
+     "area": 0.92
+    },
+    {
+     "code": "SK08",
+     "w": 1140,
+     "h": 1398,
+     "area": 1.16
+    },
+    {
+     "code": "UK08",
+     "w": 1340,
+     "h": 1398,
+     "area": 1.4
+    },
+    {
+     "code": "MK10",
+     "w": 780,
+     "h": 1600,
+     "area": 0.85
+    },
+    {
+     "code": "PK10",
+     "w": 942,
+     "h": 1600,
+     "area": 1.07
+    },
+    {
+     "code": "SK10",
+     "w": 1140,
+     "h": 1600,
+     "area": 1.35
+    },
+    {
+     "code": "UK10",
+     "w": 1340,
+     "h": 1600,
+     "area": 1.63
+    }
+   ],
+   "glazings": [
+    {
+     "code": "70",
+     "build": "6,8 lam – 16 Ar – 4T",
+     "words": "dvojsklo s vrstveným vnútorným sklom, argón",
+     "ug": 1.0,
+     "uw": 1.3,
+     "tv": 0.68,
+     "g": 0.46,
+     "rw": 35
+    },
+    {
+     "code": "70Q",
+     "build": "7,5 lam – 16 Ar – 4T",
+     "words": "dvojsklo s vrstveným vnútorným sklom, argón",
+     "uw": 1.3,
+     "tv": 0.68,
+     "g": 0.45,
+     "rw": 35
+    },
+    {
+     "code": "68",
+     "build": "6,8 – 12 Ar – 3 – 12 Ar – 4",
+     "words": "trojsklo, argón",
+     "ug": 0.7,
+     "uw": 1.1,
+     "tv": 0.68,
+     "g": 0.49,
+     "rw": 35
+    },
+    {
+     "code": "66",
+     "build": "6,8 – 13 Ar – 3 – 13 Ar – 4",
+     "words": "trojsklo, argón",
+     "ug": 0.6,
+     "uw": 1.0,
+     "tv": 0.62,
+     "g": 0.44,
+     "rw": 37
+    },
+    {
+     "code": "62",
+     "build": "6,8 – 11 Kr – 3 – 11 Kr – 8",
+     "words": "trojsklo, kryptón, zvýšená zvuková izolácia",
+     "ug": 0.5,
+     "uw": 0.92,
+     "tv": 0.68,
+     "g": 0.47,
+     "rw": 42
+    },
+    {
+     "code": "67",
+     "build": "6,8 – 12 Kr – 3 – 12 Kr – 4",
+     "words": "trojsklo, kryptón",
+     "ug": 0.4,
+     "uw": 0.83,
+     "tv": 0.62,
+     "g": 0.44,
+     "rw": 38
+    }
+   ],
+   "bottom": [
+    0.9,
+    1.2
+   ],
+   "top": [
+    1.85,
+    2.2
+   ],
+   "heights_source": "VELUX Katalóg výrobkov SK, ceny od 1. 7. 2026, s. 10: kyvné okno s ovládaním hore, sklon 15–90°: horná hrana 185–220 cm, spodná 90–120 cm",
+   "source": "VELUX GGU technický list SK (Type_GGU_sk-SK_SK.pdf, contenthub.velux.com 2417e-fdf5e-b745f); Ug z katalógu SK 2026 s. 15 a GGL 70 en-WW s. 5"
+  },
+  {
+   "id": "pivot-wood-clear-top-a",
+   "opening": "pivot",
+   "finish": "wood-clear",
+   "control": "top",
+   "pitch": [
+    15,
+    90
+   ],
+   "rafter_gap": [
+    0.04,
+    0.06
+   ],
+   "rafter_source": "VELUX Katalóg SK 2026, s. 13: rozostup krokiev = šírka okna + 4 až 6 cm",
+   "depths": [
+    {
+     "code": "standard",
+     "offset": 0.0
+    }
+   ],
+   "depth_source": "VELUX Katalóg SK 2026, s. 46: štandardná montáž",
+   "flashings": [
+    {
+     "code": "EDW",
+     "roofing": "profiled"
+    },
+    {
+     "code": "EDS",
+     "roofing": "flat"
+    }
+   ],
+   "flashing_source": "VELUX Katalóg SK 2026, s. 44–47: lemovanie EDW profilovaná krytina 15–90°, EDS plochá krytina 15–90°; súprava Basic = lemovanie + hydroizolačná manžeta BFX, Energy = + zatepľovací rám BDX, Energy+ = + parotesná fólia BBX",
+   "cladding": "RAL 7043",
+   "sizes": [
+    {
+     "code": "CK02",
+     "w": 550,
+     "h": 778,
+     "area": 0.22
+    },
+    {
+     "code": "CK04",
+     "w": 550,
+     "h": 978,
+     "area": 0.29
+    },
+    {
+     "code": "FK04",
+     "w": 660,
+     "h": 978,
+     "area": 0.38
+    },
+    {
+     "code": "MK04",
+     "w": 780,
+     "h": 978,
+     "area": 0.47
+    },
+    {
+     "code": "UK04",
+     "w": 1340,
+     "h": 978,
+     "area": 0.91
+    },
+    {
+     "code": "CK06",
+     "w": 550,
+     "h": 1178,
+     "area": 0.37
+    },
+    {
+     "code": "FK06",
+     "w": 660,
+     "h": 1178,
+     "area": 0.47
+    },
+    {
+     "code": "MK06",
+     "w": 780,
+     "h": 1178,
+     "area": 0.59
+    },
+    {
+     "code": "PK06",
+     "w": 942,
+     "h": 1178,
+     "area": 0.75
+    },
+    {
+     "code": "SK06",
+     "w": 1140,
+     "h": 1178,
+     "area": 0.95
+    },
+    {
+     "code": "UK06",
+     "w": 1340,
+     "h": 1178,
+     "area": 1.15
+    },
+    {
+     "code": "FK08",
+     "w": 660,
+     "h": 1398,
+     "area": 0.58
+    },
+    {
+     "code": "MK08",
+     "w": 780,
+     "h": 1398,
+     "area": 0.72
+    },
+    {
+     "code": "PK08",
+     "w": 942,
+     "h": 1398,
+     "area": 0.92
+    },
+    {
+     "code": "SK08",
+     "w": 1140,
+     "h": 1398,
+     "area": 1.16
+    },
+    {
+     "code": "UK08",
+     "w": 1340,
+     "h": 1398,
+     "area": 1.4
+    },
+    {
+     "code": "MK10",
+     "w": 780,
+     "h": 1600,
+     "area": 0.85
+    },
+    {
+     "code": "PK10",
+     "w": 942,
+     "h": 1600,
+     "area": 1.07
+    },
+    {
+     "code": "SK10",
+     "w": 1140,
+     "h": 1600,
+     "area": 1.35
+    },
+    {
+     "code": "UK10",
+     "w": 1340,
+     "h": 1600,
+     "area": 1.63
+    }
+   ],
+   "glazings": [
+    {
+     "code": "70",
+     "build": "6,8 lam – 16 Ar – 4T",
+     "words": "dvojsklo s vrstveným vnútorným sklom, argón",
+     "ug": 1.0,
+     "g": 0.46
+    },
+    {
+     "code": "68",
+     "build": "6,8 – 12 Ar – 3 – 12 Ar – 4",
+     "words": "trojsklo, argón",
+     "ug": 0.7,
+     "uw": 1.1,
+     "tv": 0.68,
+     "g": 0.49,
+     "rw": 35
+    },
+    {
+     "code": "66",
+     "build": "6,8 – 13 Ar – 3 – 13 Ar – 4",
+     "words": "trojsklo, argón",
+     "ug": 0.6,
+     "uw": 1.0,
+     "tv": 0.62,
+     "g": 0.44,
+     "rw": 37
+    },
+    {
+     "code": "62",
+     "build": "6,8 – 11 Kr – 3 – 11 Kr – 8",
+     "words": "trojsklo, kryptón, zvýšená zvuková izolácia",
+     "ug": 0.5,
+     "uw": 0.92,
+     "tv": 0.68,
+     "g": 0.47,
+     "rw": 42
+    },
+    {
+     "code": "67",
+     "build": "6,8 – 12 Kr – 3 – 12 Kr – 4",
+     "words": "trojsklo, kryptón",
+     "ug": 0.4,
+     "uw": 0.83,
+     "tv": 0.62,
+     "g": 0.44,
+     "rw": 38
+    }
+   ],
+   "bottom": [
+    0.9,
+    1.2
+   ],
+   "top": [
+    1.85,
+    2.2
+   ],
+   "heights_source": "VELUX Katalóg výrobkov SK, ceny od 1. 7. 2026, s. 10: kyvné okno s ovládaním hore, sklon 15–90°: horná hrana 185–220 cm, spodná 90–120 cm",
+   "source": "VELUX GGL 70 en-WW (contenthub.velux.com 48793-47542-b0413): rozmery a plochy s. 3, zasklenie 70 s. 5; zasklenia 68/66/62/67: VELUX Katalóg SK 2026 s. 15 (GGL/GGU)"
+  },
+  {
+   "id": "pivot-wood-clear-bottom-b",
+   "opening": "pivot",
+   "finish": "wood-clear",
+   "control": "bottom",
+   "pitch": [
+    15,
+    90
+   ],
+   "rafter_gap": [
+    0.03,
+    0.05
+   ],
+   "rafter_source": "FAKRO Guide for architects – general information, s. 14: svetlá vzdialenosť krokiev = šírka okna + 3 až 5 cm",
+   "depths": [
+    {
+     "code": "V",
+     "offset": 0.0
+    },
+    {
+     "code": "N",
+     "offset": 0.03
+    },
+    {
+     "code": "J",
+     "offset": -0.03
+    }
+   ],
+   "depth_source": "FAKRO Guide for architects – general information, s. 12: hĺbka osadenia N +3 cm (krytina do 90 mm), V 0 (štandard), J −3 cm (plochá do 10 mm)",
+   "flashings": [
+    {
+     "code": "Z",
+     "roofing": "profiled",
+     "max_profile_mm": 45
+    },
+    {
+     "code": "H",
+     "roofing": "high-profiled",
+     "max_profile_mm": 90
+    },
+    {
+     "code": "S",
+     "roofing": "flat",
+     "max_profile_mm": 10
+    }
+   ],
+   "flashing_source": "FAKRO Guide for architects – general information, s. 24: lemovanie S plochá krytina do 10 mm, Z profilovaná do 45 mm, H vysokoprofilovaná do 90 mm; hliník práškovo lakovaný RAL 7022",
+   "cladding": "RAL 7022",
+   "sizes": [
+    {
+     "code": "55x78 (01)",
+     "w": 547,
+     "h": 781,
+     "area": 0.22
+    },
+    {
+     "code": "55x98 (02)",
+     "w": 547,
+     "h": 981,
+     "area": 0.29
+    },
+    {
+     "code": "66x98 (03)",
+     "w": 657,
+     "h": 981,
+     "area": 0.38
+    },
+    {
+     "code": "66x118 (04)",
+     "w": 657,
+     "h": 1181,
+     "area": 0.47
+    },
+    {
+     "code": "78x98 (05)",
+     "w": 777,
+     "h": 981,
+     "area": 0.47
+    },
+    {
+     "code": "78x118 (06)",
+     "w": 777,
+     "h": 1181,
+     "area": 0.59
+    },
+    {
+     "code": "78x140 (07)",
+     "w": 777,
+     "h": 1401,
+     "area": 0.73
+    },
+    {
+     "code": "78x160 (13)",
+     "w": 777,
+     "h": 1601,
+     "area": 0.85
+    },
+    {
+     "code": "94x118 (08)",
+     "w": 937,
+     "h": 1181,
+     "area": 0.75
+    },
+    {
+     "code": "94x140 (09)",
+     "w": 937,
+     "h": 1401,
+     "area": 0.92
+    },
+    {
+     "code": "114x118 (10)",
+     "w": 1137,
+     "h": 1181,
+     "area": 0.95
+    },
+    {
+     "code": "114x140 (11)",
+     "w": 1137,
+     "h": 1401,
+     "area": 1.16
+    },
+    {
+     "code": "134x98 (12)",
+     "w": 1337,
+     "h": 981,
+     "area": 0.92
+    }
+   ],
+   "glazings": [
+    {
+     "code": "U3",
+     "build": "4H-16-4T",
+     "words": "dvojsklo, 1 komora s argónom",
+     "ug": 1.0,
+     "uw": 1.3,
+     "g": 0.53,
+     "tv": 0.76,
+     "rw": 33,
+     "uw_thermo": 1.2
+    },
+    {
+     "code": "U4",
+     "build": "4HT-12-4-12-4T",
+     "words": "trojsklo, 2 komory s argónom",
+     "ug": 0.7,
+     "uw": 1.1,
+     "g": 0.46,
+     "tv": 0.68,
+     "rw": 35,
+     "uw_thermo": 1.0
+    },
+    {
+     "code": "U5",
+     "build": "4HT-10-4H-10-4HT",
+     "words": "trojsklo, 2 komory s kryptónom",
+     "ug": 0.5,
+     "uw": 0.97,
+     "g": 0.53,
+     "tv": 0.73,
+     "rw": 33,
+     "uw_thermo": 0.86
+    },
+    {
+     "code": "P5",
+     "build": "4HS-10-4HT-8-33.2T",
+     "words": "trojsklo s vrstveným vnútorným sklom",
+     "ug": 0.5,
+     "uw": 0.97,
+     "g": 0.48,
+     "tv": 0.68,
+     "rw": 37,
+     "uw_thermo": 0.85
+    },
+    {
+     "code": "P2",
+     "build": "4H-15-33.2T",
+     "words": "dvojsklo s vrstveným vnútorným sklom",
+     "ug": 1.0,
+     "uw": 1.3,
+     "g": 0.52,
+     "tv": 0.75,
+     "rw": 36,
+     "uw_thermo": 1.2
+    }
+   ],
+   "bottom": [
+    1.1,
+    1.4
+   ],
+   "top": [
+    2.2,
+    null
+   ],
+   "heights_source": "FAKRO Guide for architects – general information, s. 3: spodná hrana 110–140 cm nad podlahou, horná hrana min. 220 cm (DIN 5034-1, 4.2.2a)",
+   "source": "FTP-V: FAKRO Technical specification – pivot roof windows (fakro.co.uk/att/COMMON/prof/architect/FAKRO_guide_technical_specification_pivot_roof_windows.pdf), s. 1; rozmery rámu: FAKRO Actual dimensions of windows (General information 34/40); plocha zasklenia: technická špecifikácia"
+  },
+  {
+   "id": "pivot-wood-white-bottom-b",
+   "opening": "pivot",
+   "finish": "wood-white",
+   "control": "bottom",
+   "pitch": [
+    15,
+    90
+   ],
+   "rafter_gap": [
+    0.03,
+    0.05
+   ],
+   "rafter_source": "FAKRO Guide for architects – general information, s. 14: svetlá vzdialenosť krokiev = šírka okna + 3 až 5 cm",
+   "depths": [
+    {
+     "code": "V",
+     "offset": 0.0
+    },
+    {
+     "code": "N",
+     "offset": 0.03
+    },
+    {
+     "code": "J",
+     "offset": -0.03
+    }
+   ],
+   "depth_source": "FAKRO Guide for architects – general information, s. 12: hĺbka osadenia N +3 cm (krytina do 90 mm), V 0 (štandard), J −3 cm (plochá do 10 mm)",
+   "flashings": [
+    {
+     "code": "Z",
+     "roofing": "profiled",
+     "max_profile_mm": 45
+    },
+    {
+     "code": "H",
+     "roofing": "high-profiled",
+     "max_profile_mm": 90
+    },
+    {
+     "code": "S",
+     "roofing": "flat",
+     "max_profile_mm": 10
+    }
+   ],
+   "flashing_source": "FAKRO Guide for architects – general information, s. 24: lemovanie S plochá krytina do 10 mm, Z profilovaná do 45 mm, H vysokoprofilovaná do 90 mm; hliník práškovo lakovaný RAL 7022",
+   "cladding": "RAL 7022",
+   "sizes": [
+    {
+     "code": "55x78 (01)",
+     "w": 547,
+     "h": 781,
+     "area": 0.22
+    },
+    {
+     "code": "55x98 (02)",
+     "w": 547,
+     "h": 981,
+     "area": 0.29
+    },
+    {
+     "code": "66x98 (03)",
+     "w": 657,
+     "h": 981,
+     "area": 0.38
+    },
+    {
+     "code": "66x118 (04)",
+     "w": 657,
+     "h": 1181,
+     "area": 0.47
+    },
+    {
+     "code": "78x98 (05)",
+     "w": 777,
+     "h": 981,
+     "area": 0.47
+    },
+    {
+     "code": "78x118 (06)",
+     "w": 777,
+     "h": 1181,
+     "area": 0.59
+    },
+    {
+     "code": "78x140 (07)",
+     "w": 777,
+     "h": 1401,
+     "area": 0.73
+    },
+    {
+     "code": "78x160 (13)",
+     "w": 777,
+     "h": 1601,
+     "area": 0.85
+    },
+    {
+     "code": "94x118 (08)",
+     "w": 937,
+     "h": 1181,
+     "area": 0.75
+    },
+    {
+     "code": "94x140 (09)",
+     "w": 937,
+     "h": 1401,
+     "area": 0.92
+    },
+    {
+     "code": "114x118 (10)",
+     "w": 1137,
+     "h": 1181,
+     "area": 0.95
+    },
+    {
+     "code": "114x140 (11)",
+     "w": 1137,
+     "h": 1401,
+     "area": 1.16
+    },
+    {
+     "code": "134x98 (12)",
+     "w": 1337,
+     "h": 981,
+     "area": 0.92
+    }
+   ],
+   "glazings": [
+    {
+     "code": "U3",
+     "build": "4H-16-4T",
+     "words": "dvojsklo, 1 komora s argónom",
+     "ug": 1.0,
+     "uw": 1.3,
+     "g": 0.53,
+     "tv": 0.76,
+     "rw": 33,
+     "uw_thermo": 1.2
+    },
+    {
+     "code": "U4",
+     "build": "4HT-12-4-12-4T",
+     "words": "trojsklo, 2 komory s argónom",
+     "ug": 0.7,
+     "uw": 1.1,
+     "g": 0.46,
+     "tv": 0.68,
+     "rw": 35,
+     "uw_thermo": 1.0
+    },
+    {
+     "code": "U5",
+     "build": "4HT-10-4H-10-4HT",
+     "words": "trojsklo, 2 komory s kryptónom",
+     "ug": 0.5,
+     "uw": 0.97,
+     "g": 0.53,
+     "tv": 0.73,
+     "rw": 33,
+     "uw_thermo": 0.86
+    },
+    {
+     "code": "P5",
+     "build": "4HS-10-4HT-8-33.2T",
+     "words": "trojsklo s vrstveným vnútorným sklom",
+     "ug": 0.5,
+     "uw": 0.97,
+     "g": 0.48,
+     "tv": 0.68,
+     "rw": 37,
+     "uw_thermo": 0.85
+    },
+    {
+     "code": "P2",
+     "build": "4H-15-33.2T",
+     "words": "dvojsklo s vrstveným vnútorným sklom",
+     "ug": 1.0,
+     "uw": 1.3,
+     "g": 0.52,
+     "tv": 0.75,
+     "rw": 36,
+     "uw_thermo": 1.2
+    }
+   ],
+   "bottom": [
+    1.1,
+    1.4
+   ],
+   "top": [
+    2.2,
+    null
+   ],
+   "heights_source": "FAKRO Guide for architects – general information, s. 3: spodná hrana 110–140 cm nad podlahou, horná hrana min. 220 cm (DIN 5034-1, 4.2.2a)",
+   "source": "FTW-V: FAKRO Technical specification – pivot roof windows (fakro.co.uk/att/COMMON/prof/architect/FAKRO_guide_technical_specification_pivot_roof_windows.pdf), s. 1; rozmery rámu: FAKRO Actual dimensions of windows (General information 34/40); plocha zasklenia: technická špecifikácia"
+  },
+  {
+   "id": "pivot-wood-pu-bottom-b",
+   "opening": "pivot",
+   "finish": "wood-pu",
+   "control": "bottom",
+   "pitch": [
+    15,
+    90
+   ],
+   "rafter_gap": [
+    0.03,
+    0.05
+   ],
+   "rafter_source": "FAKRO Guide for architects – general information, s. 14: svetlá vzdialenosť krokiev = šírka okna + 3 až 5 cm",
+   "depths": [
+    {
+     "code": "V",
+     "offset": 0.0
+    },
+    {
+     "code": "N",
+     "offset": 0.03
+    },
+    {
+     "code": "J",
+     "offset": -0.03
+    }
+   ],
+   "depth_source": "FAKRO Guide for architects – general information, s. 12: hĺbka osadenia N +3 cm (krytina do 90 mm), V 0 (štandard), J −3 cm (plochá do 10 mm)",
+   "flashings": [
+    {
+     "code": "Z",
+     "roofing": "profiled",
+     "max_profile_mm": 45
+    },
+    {
+     "code": "H",
+     "roofing": "high-profiled",
+     "max_profile_mm": 90
+    },
+    {
+     "code": "S",
+     "roofing": "flat",
+     "max_profile_mm": 10
+    }
+   ],
+   "flashing_source": "FAKRO Guide for architects – general information, s. 24: lemovanie S plochá krytina do 10 mm, Z profilovaná do 45 mm, H vysokoprofilovaná do 90 mm; hliník práškovo lakovaný RAL 7022",
+   "cladding": "RAL 7022",
+   "sizes": [
+    {
+     "code": "55x78 (01)",
+     "w": 547,
+     "h": 781,
+     "area": 0.22
+    },
+    {
+     "code": "55x98 (02)",
+     "w": 547,
+     "h": 981,
+     "area": 0.29
+    },
+    {
+     "code": "66x98 (03)",
+     "w": 657,
+     "h": 981,
+     "area": 0.38
+    },
+    {
+     "code": "66x118 (04)",
+     "w": 657,
+     "h": 1181,
+     "area": 0.47
+    },
+    {
+     "code": "78x98 (05)",
+     "w": 777,
+     "h": 981,
+     "area": 0.47
+    },
+    {
+     "code": "78x118 (06)",
+     "w": 777,
+     "h": 1181,
+     "area": 0.59
+    },
+    {
+     "code": "78x140 (07)",
+     "w": 777,
+     "h": 1401,
+     "area": 0.73
+    },
+    {
+     "code": "78x160 (13)",
+     "w": 777,
+     "h": 1601,
+     "area": 0.85
+    },
+    {
+     "code": "94x118 (08)",
+     "w": 937,
+     "h": 1181,
+     "area": 0.75
+    },
+    {
+     "code": "94x140 (09)",
+     "w": 937,
+     "h": 1401,
+     "area": 0.92
+    },
+    {
+     "code": "114x118 (10)",
+     "w": 1137,
+     "h": 1181,
+     "area": 0.95
+    },
+    {
+     "code": "114x140 (11)",
+     "w": 1137,
+     "h": 1401,
+     "area": 1.16
+    },
+    {
+     "code": "134x98 (12)",
+     "w": 1337,
+     "h": 981,
+     "area": 0.92
+    }
+   ],
+   "glazings": [
+    {
+     "code": "U3",
+     "build": "4H-16-4T",
+     "words": "dvojsklo, 1 komora s argónom",
+     "ug": 1.0,
+     "uw": 1.3,
+     "g": 0.53,
+     "tv": 0.76,
+     "rw": 33,
+     "uw_thermo": 1.2
+    },
+    {
+     "code": "U4",
+     "build": "4HT-12-4-12-4T",
+     "words": "trojsklo, 2 komory s argónom",
+     "ug": 0.7,
+     "uw": 1.1,
+     "g": 0.46,
+     "tv": 0.68,
+     "rw": 35,
+     "uw_thermo": 1.0
+    },
+    {
+     "code": "U5",
+     "build": "4HT-10-4H-10-4HT",
+     "words": "trojsklo, 2 komory s kryptónom",
+     "ug": 0.5,
+     "uw": 0.97,
+     "g": 0.53,
+     "tv": 0.73,
+     "rw": 33,
+     "uw_thermo": 0.86
+    },
+    {
+     "code": "P5",
+     "build": "4HS-10-4HT-8-33.2T",
+     "words": "trojsklo s vrstveným vnútorným sklom",
+     "ug": 0.5,
+     "uw": 0.97,
+     "g": 0.48,
+     "tv": 0.68,
+     "rw": 37,
+     "uw_thermo": 0.85
+    },
+    {
+     "code": "P2",
+     "build": "4H-15-33.2T",
+     "words": "dvojsklo s vrstveným vnútorným sklom",
+     "ug": 1.0,
+     "uw": 1.3,
+     "g": 0.52,
+     "tv": 0.75,
+     "rw": 36,
+     "uw_thermo": 1.2
+    }
+   ],
+   "bottom": [
+    1.1,
+    1.4
+   ],
+   "top": [
+    2.2,
+    null
+   ],
+   "heights_source": "FAKRO Guide for architects – general information, s. 3: spodná hrana 110–140 cm nad podlahou, horná hrana min. 220 cm (DIN 5034-1, 4.2.2a)",
+   "source": "FTU-V: FAKRO Technical specification – pivot roof windows (fakro.co.uk/att/COMMON/prof/architect/FAKRO_guide_technical_specification_pivot_roof_windows.pdf), s. 1; rozmery rámu: FAKRO Actual dimensions of windows (General information 34/40); plocha zasklenia: technická špecifikácia"
+  },
+  {
+   "id": "pivot-pvc-bottom-b",
+   "opening": "pivot",
+   "finish": "pvc",
+   "control": "bottom",
+   "pitch": [
+    15,
+    90
+   ],
+   "rafter_gap": [
+    0.03,
+    0.05
+   ],
+   "rafter_source": "FAKRO Guide for architects – general information, s. 14: svetlá vzdialenosť krokiev = šírka okna + 3 až 5 cm",
+   "depths": [
+    {
+     "code": "V",
+     "offset": 0.0
+    },
+    {
+     "code": "N",
+     "offset": 0.03
+    },
+    {
+     "code": "J",
+     "offset": -0.03
+    }
+   ],
+   "depth_source": "FAKRO Guide for architects – general information, s. 12: hĺbka osadenia N +3 cm (krytina do 90 mm), V 0 (štandard), J −3 cm (plochá do 10 mm)",
+   "flashings": [
+    {
+     "code": "Z",
+     "roofing": "profiled",
+     "max_profile_mm": 45
+    },
+    {
+     "code": "H",
+     "roofing": "high-profiled",
+     "max_profile_mm": 90
+    },
+    {
+     "code": "S",
+     "roofing": "flat",
+     "max_profile_mm": 10
+    }
+   ],
+   "flashing_source": "FAKRO Guide for architects – general information, s. 24: lemovanie S plochá krytina do 10 mm, Z profilovaná do 45 mm, H vysokoprofilovaná do 90 mm; hliník práškovo lakovaný RAL 7022",
+   "cladding": "RAL 7022",
+   "sizes": [
+    {
+     "code": "55x78 (01)",
+     "w": 547,
+     "h": 770,
+     "area": 0.22
+    },
+    {
+     "code": "55x98 (02)",
+     "w": 547,
+     "h": 970,
+     "area": 0.29
+    },
+    {
+     "code": "66x98 (03)",
+     "w": 657,
+     "h": 970,
+     "area": 0.38
+    },
+    {
+     "code": "66x118 (04)",
+     "w": 657,
+     "h": 1170,
+     "area": 0.47
+    },
+    {
+     "code": "78x98 (05)",
+     "w": 777,
+     "h": 970,
+     "area": 0.47
+    },
+    {
+     "code": "78x118 (06)",
+     "w": 777,
+     "h": 1170,
+     "area": 0.59
+    },
+    {
+     "code": "78x140 (07)",
+     "w": 777,
+     "h": 1390,
+     "area": 0.73
+    },
+    {
+     "code": "94x118 (08)",
+     "w": 937,
+     "h": 1170,
+     "area": 0.75
+    },
+    {
+     "code": "94x140 (09)",
+     "w": 937,
+     "h": 1390,
+     "area": 0.92
+    },
+    {
+     "code": "114x118 (10)",
+     "w": 1137,
+     "h": 1170,
+     "area": 0.95
+    },
+    {
+     "code": "114x140 (11)",
+     "w": 1137,
+     "h": 1390,
+     "area": 1.16
+    },
+    {
+     "code": "134x98 (12)",
+     "w": 1337,
+     "h": 970,
+     "area": 0.92
+    }
+   ],
+   "glazings": [
+    {
+     "code": "U3",
+     "build": "4H-16-4T",
+     "words": "dvojsklo, 1 komora s argónom",
+     "ug": 1.0,
+     "uw": 1.3,
+     "g": 0.53,
+     "tv": 0.76,
+     "rw": 34
+    },
+    {
+     "code": "U4",
+     "build": "4HT-12-4-12-4T",
+     "words": "trojsklo, 2 komory s argónom",
+     "ug": 0.7,
+     "uw": 1.1,
+     "g": 0.46,
+     "tv": 0.68,
+     "rw": 35
+    },
+    {
+     "code": "U5",
+     "build": "4HT-10-4H-10-4HT",
+     "words": "trojsklo, 2 komory s kryptónom",
+     "ug": 0.5,
+     "uw": 1.0,
+     "g": 0.53,
+     "tv": 0.73,
+     "rw": 34,
+     "uw_thermo": 0.9
+    },
+    {
+     "code": "P5",
+     "build": "4HS-10-4HT-8-33.2T",
+     "words": "trojsklo s vrstveným vnútorným sklom",
+     "ug": 0.5,
+     "uw": 1.0,
+     "g": 0.48,
+     "tv": 0.68,
+     "rw": 38
+    },
+    {
+     "code": "P2",
+     "build": "4H-15-33.2T",
+     "words": "dvojsklo s vrstveným vnútorným sklom",
+     "ug": 1.0,
+     "uw": 1.3,
+     "g": 0.52,
+     "tv": 0.75,
+     "rw": 36
+    }
+   ],
+   "bottom": [
+    1.1,
+    1.4
+   ],
+   "top": [
+    2.2,
+    null
+   ],
+   "heights_source": "FAKRO Guide for architects – general information, s. 3: spodná hrana 110–140 cm nad podlahou, horná hrana min. 220 cm (DIN 5034-1, 4.2.2a)",
+   "source": "PTP-V: FAKRO Technical specification – pivot roof windows (fakro.co.uk/att/COMMON/prof/architect/FAKRO_guide_technical_specification_pivot_roof_windows.pdf), s. 5; rozmery rámu: FAKRO Actual dimensions of windows (General information 34/40); plocha zasklenia: technická špecifikácia (PVC: výšky 770/970/1170/1390, veľkosť 78x160 bez rozmeru PVC rámu → vynechaná)"
+  },
+  {
+   "id": "pivot-wood-clear-bottom-thermo-b",
+   "opening": "pivot",
+   "finish": "wood-clear",
+   "control": "bottom",
+   "pitch": [
+    15,
+    70
+   ],
+   "rafter_gap": [
+    0.03,
+    0.05
+   ],
+   "rafter_source": "FAKRO Guide for architects – general information, s. 14: svetlá vzdialenosť krokiev = šírka okna + 3 až 5 cm",
+   "depths": [
+    {
+     "code": "V",
+     "offset": 0.0
+    },
+    {
+     "code": "N",
+     "offset": 0.03
+    },
+    {
+     "code": "J",
+     "offset": -0.03
+    }
+   ],
+   "depth_source": "FAKRO Guide for architects – general information, s. 12: hĺbka osadenia N +3 cm (krytina do 90 mm), V 0 (štandard), J −3 cm (plochá do 10 mm)",
+   "flashings": [
+    {
+     "code": "Z",
+     "roofing": "profiled",
+     "max_profile_mm": 45
+    },
+    {
+     "code": "H",
+     "roofing": "high-profiled",
+     "max_profile_mm": 90
+    },
+    {
+     "code": "S",
+     "roofing": "flat",
+     "max_profile_mm": 10
+    }
+   ],
+   "flashing_source": "FAKRO Guide for architects – general information, s. 24: lemovanie S plochá krytina do 10 mm, Z profilovaná do 45 mm, H vysokoprofilovaná do 90 mm; hliník práškovo lakovaný RAL 7022",
+   "cladding": "RAL 7022",
+   "sizes": [
+    {
+     "code": "55x98 (02)",
+     "w": 547,
+     "h": 981,
+     "area": 0.29
+    },
+    {
+     "code": "66x98 (03)",
+     "w": 657,
+     "h": 981,
+     "area": 0.37
+    },
+    {
+     "code": "66x118 (04)",
+     "w": 657,
+     "h": 1181,
+     "area": 0.47
+    },
+    {
+     "code": "78x98 (05)",
+     "w": 777,
+     "h": 981,
+     "area": 0.47
+    },
+    {
+     "code": "78x118 (06)",
+     "w": 777,
+     "h": 1181,
+     "area": 0.58
+    },
+    {
+     "code": "78x140 (07)",
+     "w": 777,
+     "h": 1401,
+     "area": 0.72
+    },
+    {
+     "code": "78x160 (13)",
+     "w": 777,
+     "h": 1601,
+     "area": 0.83
+    },
+    {
+     "code": "94x118 (08)",
+     "w": 937,
+     "h": 1181,
+     "area": 0.74
+    },
+    {
+     "code": "94x140 (09)",
+     "w": 937,
+     "h": 1401,
+     "area": 0.91
+    },
+    {
+     "code": "114x118 (10)",
+     "w": 1137,
+     "h": 1181,
+     "area": 0.94
+    },
+    {
+     "code": "114x140 (11)",
+     "w": 1137,
+     "h": 1401,
+     "area": 1.15
+    },
+    {
+     "code": "134x98 (12)",
+     "w": 1337,
+     "h": 981,
+     "area": 0.91
+    }
+   ],
+   "glazings": [
+    {
+     "code": "U6",
+     "build": "6H-18-4HT-18-33.2T",
+     "words": "trojsklo s vrstveným sklom, 2 komory s argónom",
+     "ug": 0.5,
+     "uw": 0.8,
+     "uw_thermo": 0.71,
+     "tv": 0.67,
+     "g": 0.47,
+     "rw": 38
+    },
+    {
+     "code": "U8",
+     "build": "4H-12-4HT-12-4HT-12-4HT",
+     "words": "štvorsklo, 3 komory s kryptónom",
+     "ug": 0.3,
+     "uw": 0.58,
+     "tv": 0.66,
+     "g": 0.48,
+     "rw": 36,
+     "thermo_only": true
+    },
+    {
+     "code": "R3",
+     "build": "",
+     "words": "zvýšená zvuková izolácia",
+     "ug": 0.5,
+     "uw": 0.81,
+     "rw": 42
+    }
+   ],
+   "bottom": [
+    1.1,
+    1.4
+   ],
+   "top": [
+    2.2,
+    null
+   ],
+   "heights_source": "FAKRO Guide for architects – general information, s. 3: spodná hrana 110–140 cm nad podlahou, horná hrana min. 220 cm (DIN 5034-1, 4.2.2a)",
+   "source": "FTT / FTT U8 Thermo: FAKRO Technical specification – pivot roof windows (fakro.co.uk/att/COMMON/prof/architect/FAKRO_guide_technical_specification_pivot_roof_windows.pdf), s. 6 (U8 sa dodáva s lemovaním EHV-AT Thermo a súpravou XDK; Uw 0,58); rozmery rámu: FAKRO Actual dimensions of windows (General information 34/40); plocha zasklenia: technická špecifikácia"
+  },
+  {
+   "id": "top-hung-wood-clear-b",
+   "opening": "top-hung-pivot",
+   "finish": "wood-clear",
+   "control": "bottom",
+   "pitch": [
+    15,
+    55
+   ],
+   "rafter_gap": [
+    0.03,
+    0.05
+   ],
+   "rafter_source": "FAKRO Guide for architects – general information, s. 14: svetlá vzdialenosť krokiev = šírka okna + 3 až 5 cm",
+   "depths": [
+    {
+     "code": "V",
+     "offset": 0.0
+    },
+    {
+     "code": "N",
+     "offset": 0.03
+    },
+    {
+     "code": "J",
+     "offset": -0.03
+    }
+   ],
+   "depth_source": "FAKRO Guide for architects – general information, s. 12: hĺbka osadenia N +3 cm (krytina do 90 mm), V 0 (štandard), J −3 cm (plochá do 10 mm)",
+   "flashings": [
+    {
+     "code": "Z",
+     "roofing": "profiled",
+     "max_profile_mm": 45
+    },
+    {
+     "code": "H",
+     "roofing": "high-profiled",
+     "max_profile_mm": 90
+    },
+    {
+     "code": "S",
+     "roofing": "flat",
+     "max_profile_mm": 10
+    }
+   ],
+   "flashing_source": "FAKRO Guide for architects – general information, s. 24: lemovanie S plochá krytina do 10 mm, Z profilovaná do 45 mm, H vysokoprofilovaná do 90 mm; hliník práškovo lakovaný RAL 7022",
+   "cladding": "RAL 7022",
+   "sizes": [
+    {
+     "code": "55x98 (02)",
+     "w": 547,
+     "h": 981
+    },
+    {
+     "code": "66x98 (03)",
+     "w": 657,
+     "h": 981
+    },
+    {
+     "code": "66x118 (04)",
+     "w": 657,
+     "h": 1181
+    },
+    {
+     "code": "78x98 (05)",
+     "w": 777,
+     "h": 981
+    },
+    {
+     "code": "78x118 (06)",
+     "w": 777,
+     "h": 1181
+    },
+    {
+     "code": "78x140 (07)",
+     "w": 777,
+     "h": 1401
+    },
+    {
+     "code": "94x118 (08)",
+     "w": 937,
+     "h": 1181
+    },
+    {
+     "code": "94x140 (09)",
+     "w": 937,
+     "h": 1401
+    },
+    {
+     "code": "114x118 (10)",
+     "w": 1137,
+     "h": 1181
+    },
+    {
+     "code": "114x140 (11)",
+     "w": 1137,
+     "h": 1401
+    },
+    {
+     "code": "134x98 (12)",
+     "w": 1337,
+     "h": 981
+    }
+   ],
+   "glazings": [
+    {
+     "code": "U3",
+     "build": "4H-16-4T",
+     "words": "dvojsklo, 1 komora s argónom",
+     "ug": 1.0,
+     "uw": 1.3,
+     "g": 0.53,
+     "tv": 0.76,
+     "rw": 33
+    },
+    {
+     "code": "U5",
+     "build": "4HT-10-4H-10-4HT",
+     "words": "trojsklo, 2 komory s kryptónom",
+     "ug": 0.5,
+     "uw": 0.97,
+     "g": 0.53,
+     "tv": 0.73,
+     "rw": 33
+    },
+    {
+     "code": "P5",
+     "build": "4HS-10-4HT-8-33.2T",
+     "words": "trojsklo s vrstveným vnútorným sklom",
+     "ug": 0.5,
+     "uw": 0.97,
+     "g": 0.48,
+     "tv": 0.68,
+     "rw": 37
+    },
+    {
+     "code": "P2",
+     "build": "4H-15-33.2T",
+     "words": "dvojsklo s vrstveným vnútorným sklom",
+     "ug": 1.0,
+     "uw": 1.3,
+     "g": 0.52,
+     "tv": 0.75,
+     "rw": 36
+    }
+   ],
+   "bottom": [
+    1.1,
+    1.4
+   ],
+   "top": [
+    2.2,
+    null
+   ],
+   "heights_source": "FAKRO Guide for architects – general information, s. 3: spodná hrana 110–140 cm nad podlahou, horná hrana min. 220 cm (DIN 5034-1, 4.2.2a)",
+   "source": "FPP-V preSelect: FAKRO Technical specification – top hung and pivot roof windows (fakro.com/att/COMMON/prof/architect/FAKRO_guide_technical_specification_top_hung_and_pivot_roof_windows.pdf), s. 2; rozmery rámu: FAKRO Actual dimensions of windows (General information 34/40); plocha zasklenia: technická špecifikácia; plochu zasklenia výrobca neuvádza (výkres rámu podľa kyvného okna rovnakej veľkosti)"
+  },
+  {
+   "id": "top-hung-pvc-b",
+   "opening": "top-hung-pivot",
+   "finish": "pvc",
+   "control": "bottom",
+   "pitch": [
+    15,
+    55
+   ],
+   "rafter_gap": [
+    0.03,
+    0.05
+   ],
+   "rafter_source": "FAKRO Guide for architects – general information, s. 14: svetlá vzdialenosť krokiev = šírka okna + 3 až 5 cm",
+   "depths": [
+    {
+     "code": "V",
+     "offset": 0.0
+    },
+    {
+     "code": "N",
+     "offset": 0.03
+    },
+    {
+     "code": "J",
+     "offset": -0.03
+    }
+   ],
+   "depth_source": "FAKRO Guide for architects – general information, s. 12: hĺbka osadenia N +3 cm (krytina do 90 mm), V 0 (štandard), J −3 cm (plochá do 10 mm)",
+   "flashings": [
+    {
+     "code": "Z",
+     "roofing": "profiled",
+     "max_profile_mm": 45
+    },
+    {
+     "code": "H",
+     "roofing": "high-profiled",
+     "max_profile_mm": 90
+    },
+    {
+     "code": "S",
+     "roofing": "flat",
+     "max_profile_mm": 10
+    }
+   ],
+   "flashing_source": "FAKRO Guide for architects – general information, s. 24: lemovanie S plochá krytina do 10 mm, Z profilovaná do 45 mm, H vysokoprofilovaná do 90 mm; hliník práškovo lakovaný RAL 7022",
+   "cladding": "RAL 7022",
+   "sizes": [
+    {
+     "code": "55x98 (02)",
+     "w": 547,
+     "h": 970
+    },
+    {
+     "code": "66x98 (03)",
+     "w": 657,
+     "h": 970
+    },
+    {
+     "code": "66x118 (04)",
+     "w": 657,
+     "h": 1170
+    },
+    {
+     "code": "78x98 (05)",
+     "w": 777,
+     "h": 970
+    },
+    {
+     "code": "78x118 (06)",
+     "w": 777,
+     "h": 1170
+    },
+    {
+     "code": "78x140 (07)",
+     "w": 777,
+     "h": 1390
+    },
+    {
+     "code": "94x118 (08)",
+     "w": 937,
+     "h": 1170
+    },
+    {
+     "code": "94x140 (09)",
+     "w": 937,
+     "h": 1390
+    }
+   ],
+   "glazings": [
+    {
+     "code": "U3",
+     "build": "4H-16-4T",
+     "words": "dvojsklo, 1 komora s argónom",
+     "ug": 1.0,
+     "uw": 1.3,
+     "g": 0.53,
+     "tv": 0.76
+    },
+    {
+     "code": "U5",
+     "build": "4HT-10-4H-10-4HT",
+     "words": "trojsklo, 2 komory s kryptónom",
+     "ug": 0.5,
+     "uw": 1.1,
+     "g": 0.53,
+     "tv": 0.73
+    },
+    {
+     "code": "P5",
+     "build": "4HS-10-4HT-8-33.2T",
+     "words": "trojsklo s vrstveným vnútorným sklom",
+     "ug": 0.5,
+     "uw": 1.1,
+     "g": 0.48,
+     "tv": 0.68
+    }
+   ],
+   "bottom": [
+    1.1,
+    1.4
+   ],
+   "top": [
+    2.2,
+    null
+   ],
+   "heights_source": "FAKRO Guide for architects – general information, s. 3: spodná hrana 110–140 cm nad podlahou, horná hrana min. 220 cm (DIN 5034-1, 4.2.2a)",
+   "source": "PPP-V preSelect: FAKRO Technical specification – top hung and pivot roof windows (fakro.com/att/COMMON/prof/architect/FAKRO_guide_technical_specification_top_hung_and_pivot_roof_windows.pdf), s. 3; rozmery rámu: FAKRO Actual dimensions of windows (General information 34/40); plocha zasklenia: technická špecifikácia; plochu zasklenia výrobca neuvádza (výkres rámu podľa kyvného okna rovnakej veľkosti)"
+  },
+  {
+   "id": "flat-fixed-b",
+   "kind": "flat",
+   "opening": "fixed",
+   "pitch": [
+    0,
+    15
+   ],
+   "wedge_below": 2,
+   "glass_words": "with flat glazing",
+   "sizes": [
+    {
+     "code": "01K",
+     "w": 820,
+     "h": 820,
+     "area": 0.23,
+     "opening": [
+      600,
+      600
+     ],
+     "glass": [
+      476,
+      476
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      63
+     ],
+     "kerb_in": [
+      610,
+      610
+     ],
+     "flange": [
+      1020,
+      1020
+     ]
+    },
+    {
+     "code": "02K",
+     "w": 820,
+     "h": 1120,
+     "area": 0.37,
+     "opening": [
+      600,
+      900
+     ],
+     "glass": [
+      476,
+      776
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      79
+     ],
+     "kerb_in": [
+      610,
+      910
+     ],
+     "flange": [
+      1020,
+      1320
+     ]
+    },
+    {
+     "code": "03K",
+     "w": 920,
+     "h": 920,
+     "area": 0.33,
+     "opening": [
+      700,
+      700
+     ],
+     "glass": [
+      576,
+      576
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      68
+     ],
+     "kerb_in": [
+      710,
+      710
+     ],
+     "flange": [
+      1120,
+      1120
+     ]
+    },
+    {
+     "code": "04K",
+     "w": 1020,
+     "h": 1020,
+     "area": 0.46,
+     "opening": [
+      800,
+      800
+     ],
+     "glass": [
+      676,
+      676
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      74
+     ],
+     "kerb_in": [
+      810,
+      810
+     ],
+     "flange": [
+      1220,
+      1220
+     ]
+    },
+    {
+     "code": "31K",
+     "w": 1120,
+     "h": 820,
+     "area": 0.37,
+     "opening": [
+      900,
+      600
+     ],
+     "glass": [
+      776,
+      476
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      63
+     ],
+     "kerb_in": [
+      910,
+      610
+     ],
+     "flange": [
+      1320,
+      1020
+     ]
+    },
+    {
+     "code": "05K",
+     "w": 1120,
+     "h": 1120,
+     "area": 0.6,
+     "opening": [
+      900,
+      900
+     ],
+     "glass": [
+      776,
+      776
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      79
+     ],
+     "kerb_in": [
+      910,
+      910
+     ],
+     "flange": [
+      1320,
+      1320
+     ]
+    },
+    {
+     "code": "06K",
+     "w": 1120,
+     "h": 1420,
+     "area": 0.83,
+     "opening": [
+      900,
+      1200
+     ],
+     "glass": [
+      776,
+      1076
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      94
+     ],
+     "kerb_in": [
+      910,
+      1210
+     ],
+     "flange": [
+      1320,
+      1620
+     ]
+    },
+    {
+     "code": "07K",
+     "w": 1220,
+     "h": 1220,
+     "area": 0.77,
+     "opening": [
+      1000,
+      1000
+     ],
+     "glass": [
+      876,
+      876
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      84
+     ],
+     "kerb_in": [
+      1010,
+      1010
+     ],
+     "flange": [
+      1420,
+      1420
+     ]
+    },
+    {
+     "code": "10K",
+     "w": 1220,
+     "h": 1720,
+     "area": 1.21,
+     "opening": [
+      1000,
+      1500
+     ],
+     "glass": [
+      876,
+      1376
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      110
+     ],
+     "kerb_in": [
+      1010,
+      1510
+     ],
+     "flange": [
+      1420,
+      1920
+     ]
+    },
+    {
+     "code": "32K",
+     "w": 1420,
+     "h": 1120,
+     "area": 0.83,
+     "opening": [
+      1200,
+      900
+     ],
+     "glass": [
+      1076,
+      776
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      79
+     ],
+     "kerb_in": [
+      1210,
+      910
+     ],
+     "flange": [
+      1620,
+      1320
+     ]
+    },
+    {
+     "code": "08K",
+     "w": 1420,
+     "h": 1420,
+     "area": 1.16,
+     "opening": [
+      1200,
+      1200
+     ],
+     "glass": [
+      1076,
+      1076
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      94
+     ],
+     "kerb_in": [
+      1210,
+      1210
+     ],
+     "flange": [
+      1620,
+      1620
+     ]
+    },
+    {
+     "code": "11K",
+     "w": 1420,
+     "h": 2420,
+     "area": 2.23,
+     "opening": [
+      1200,
+      2200
+     ],
+     "glass": [
+      1076,
+      2076
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      232
+     ],
+     "kerb_in": [
+      1210,
+      2210
+     ],
+     "flange": [
+      1620,
+      2620
+     ]
+    },
+    {
+     "code": "09K",
+     "w": 1620,
+     "h": 1620,
+     "area": 1.63,
+     "opening": [
+      1400,
+      1400
+     ],
+     "glass": [
+      1276,
+      1276
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      162
+     ],
+     "kerb_in": [
+      1410,
+      1410
+     ],
+     "flange": [
+      1820,
+      1820
+     ]
+    },
+    {
+     "code": "33K",
+     "w": 1720,
+     "h": 1220,
+     "area": 1.21,
+     "opening": [
+      1500,
+      1000
+     ],
+     "glass": [
+      1376,
+      876
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      84
+     ],
+     "kerb_in": [
+      1510,
+      1010
+     ],
+     "flange": [
+      1920,
+      1420
+     ]
+    },
+    {
+     "code": "34K",
+     "w": 2220,
+     "h": 1220,
+     "area": 1.64,
+     "opening": [
+      2000,
+      1000
+     ],
+     "glass": [
+      1876,
+      876
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      127
+     ],
+     "kerb_in": [
+      2010,
+      1010
+     ],
+     "flange": [
+      2420,
+      1420
+     ]
+    }
+   ],
+   "glazings": [
+    {
+     "code": "DU6",
+     "build": "6H-18-4HT-18-44.2T",
+     "words": "trojsklo s vrstveným bezpečnostným sklom",
+     "ug": 0.5,
+     "uw": 0.7,
+     "urc": 0.59,
+     "g": 0.43,
+     "tv": 0.54,
+     "rw": 34
+    },
+    {
+     "code": "DU8",
+     "build": "6H-10-4HT-10-4HT-12-44.2T",
+     "words": "štvorsklo s vrstveným bezpečnostným sklom",
+     "ug": 0.4,
+     "uw": 0.64,
+     "urc": 0.51,
+     "g": 0.38,
+     "tv": 0.49,
+     "rw": 33,
+     "sizes": [
+      "01K",
+      "02K",
+      "03K",
+      "04K",
+      "05K",
+      "06K",
+      "07K",
+      "08K",
+      "09K",
+      "10K",
+      "11K"
+     ]
+    }
+   ],
+   "finish": "pvc",
+   "control": "none",
+   "kerb": 0.15,
+   "source": "DXF (typ F): FAKRO Okná do plochých striech SK 2026-05-04 (fakro.sk), s. 6–7 (rozmery, plochy, Uw/Urc, dostupnosť), s. 33 (podrobné rozmery: SxL, jxk, h1 191, lem XRD h3 150, klin XRD/A h4/h5, axb, CxD); FAKRO Technical specification – flat roof windows (fakro.co.uk/att/COMMON/prof/architect/FAKRO_guide_technical_specification_flat-roof-windows.pdf): Ug, g, τv, Rw, rám viackomorový PVC, sklon 2–15° (0–2° na klinovom adaptéri XRD/A)"
+  },
+  {
+   "id": "flat-rod-b",
+   "kind": "flat",
+   "opening": "rod",
+   "pitch": [
+    0,
+    15
+   ],
+   "wedge_below": 2,
+   "glass_words": "with flat glazing",
+   "sizes": [
+    {
+     "code": "01K",
+     "w": 820,
+     "h": 820,
+     "area": 0.23,
+     "opening": [
+      600,
+      600
+     ],
+     "glass": [
+      476,
+      476
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      63
+     ],
+     "kerb_in": [
+      610,
+      610
+     ],
+     "flange": [
+      1020,
+      1020
+     ]
+    },
+    {
+     "code": "02K",
+     "w": 820,
+     "h": 1120,
+     "area": 0.37,
+     "opening": [
+      600,
+      900
+     ],
+     "glass": [
+      476,
+      776
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      79
+     ],
+     "kerb_in": [
+      610,
+      910
+     ],
+     "flange": [
+      1020,
+      1320
+     ]
+    },
+    {
+     "code": "03K",
+     "w": 920,
+     "h": 920,
+     "area": 0.33,
+     "opening": [
+      700,
+      700
+     ],
+     "glass": [
+      576,
+      576
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      68
+     ],
+     "kerb_in": [
+      710,
+      710
+     ],
+     "flange": [
+      1120,
+      1120
+     ]
+    },
+    {
+     "code": "04K",
+     "w": 1020,
+     "h": 1020,
+     "area": 0.46,
+     "opening": [
+      800,
+      800
+     ],
+     "glass": [
+      676,
+      676
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      74
+     ],
+     "kerb_in": [
+      810,
+      810
+     ],
+     "flange": [
+      1220,
+      1220
+     ]
+    },
+    {
+     "code": "05K",
+     "w": 1120,
+     "h": 1120,
+     "area": 0.6,
+     "opening": [
+      900,
+      900
+     ],
+     "glass": [
+      776,
+      776
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      79
+     ],
+     "kerb_in": [
+      910,
+      910
+     ],
+     "flange": [
+      1320,
+      1320
+     ]
+    },
+    {
+     "code": "06K",
+     "w": 1120,
+     "h": 1420,
+     "area": 0.83,
+     "opening": [
+      900,
+      1200
+     ],
+     "glass": [
+      776,
+      1076
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      94
+     ],
+     "kerb_in": [
+      910,
+      1210
+     ],
+     "flange": [
+      1320,
+      1620
+     ]
+    },
+    {
+     "code": "07K",
+     "w": 1220,
+     "h": 1220,
+     "area": 0.77,
+     "opening": [
+      1000,
+      1000
+     ],
+     "glass": [
+      876,
+      876
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      84
+     ],
+     "kerb_in": [
+      1010,
+      1010
+     ],
+     "flange": [
+      1420,
+      1420
+     ]
+    },
+    {
+     "code": "10K",
+     "w": 1220,
+     "h": 1720,
+     "area": 1.21,
+     "opening": [
+      1000,
+      1500
+     ],
+     "glass": [
+      876,
+      1376
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      110
+     ],
+     "kerb_in": [
+      1010,
+      1510
+     ],
+     "flange": [
+      1420,
+      1920
+     ]
+    },
+    {
+     "code": "08K",
+     "w": 1420,
+     "h": 1420,
+     "area": 1.16,
+     "opening": [
+      1200,
+      1200
+     ],
+     "glass": [
+      1076,
+      1076
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      94
+     ],
+     "kerb_in": [
+      1210,
+      1210
+     ],
+     "flange": [
+      1620,
+      1620
+     ]
+    },
+    {
+     "code": "11K",
+     "w": 1420,
+     "h": 2420,
+     "area": 2.23,
+     "opening": [
+      1200,
+      2200
+     ],
+     "glass": [
+      1076,
+      2076
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      232
+     ],
+     "kerb_in": [
+      1210,
+      2210
+     ],
+     "flange": [
+      1620,
+      2620
+     ]
+    },
+    {
+     "code": "09K",
+     "w": 1620,
+     "h": 1620,
+     "area": 1.63,
+     "opening": [
+      1400,
+      1400
+     ],
+     "glass": [
+      1276,
+      1276
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      162
+     ],
+     "kerb_in": [
+      1410,
+      1410
+     ],
+     "flange": [
+      1820,
+      1820
+     ]
+    }
+   ],
+   "glazings": [
+    {
+     "code": "DU6",
+     "build": "6H-18-4HT-18-44.2T",
+     "words": "trojsklo s vrstveným bezpečnostným sklom",
+     "ug": 0.5,
+     "uw": 0.7,
+     "urc": 0.59,
+     "g": 0.43,
+     "tv": 0.54,
+     "rw": 34
+    },
+    {
+     "code": "DU8",
+     "build": "6H-10-4HT-10-4HT-12-44.2T",
+     "words": "štvorsklo s vrstveným bezpečnostným sklom",
+     "ug": 0.4,
+     "uw": 0.64,
+     "urc": 0.51,
+     "g": 0.38,
+     "tv": 0.49,
+     "rw": 33,
+     "sizes": [
+      "01K",
+      "02K",
+      "03K",
+      "04K",
+      "05K",
+      "06K",
+      "07K",
+      "08K",
+      "10K"
+     ]
+    }
+   ],
+   "finish": "pvc",
+   "control": "none",
+   "kerb": 0.15,
+   "source": "DMF (typ F): FAKRO Okná do plochých striech SK 2026-05-04 (fakro.sk), s. 6–7 (rozmery, plochy, Uw/Urc, dostupnosť), s. 33 (podrobné rozmery: SxL, jxk, h1 191, lem XRD h3 150, klin XRD/A h4/h5, axb, CxD); FAKRO Technical specification – flat roof windows (fakro.co.uk/att/COMMON/prof/architect/FAKRO_guide_technical_specification_flat-roof-windows.pdf): Ug, g, τv, Rw, rám viackomorový PVC, sklon 2–15° (0–2° na klinovom adaptéri XRD/A)"
+  },
+  {
+   "id": "flat-electric-b",
+   "kind": "flat",
+   "opening": "electric",
+   "pitch": [
+    0,
+    15
+   ],
+   "wedge_below": 2,
+   "glass_words": "with flat glazing",
+   "sizes": [
+    {
+     "code": "01K",
+     "w": 820,
+     "h": 820,
+     "area": 0.23,
+     "opening": [
+      600,
+      600
+     ],
+     "glass": [
+      476,
+      476
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      63
+     ],
+     "kerb_in": [
+      610,
+      610
+     ],
+     "flange": [
+      1020,
+      1020
+     ]
+    },
+    {
+     "code": "02K",
+     "w": 820,
+     "h": 1120,
+     "area": 0.37,
+     "opening": [
+      600,
+      900
+     ],
+     "glass": [
+      476,
+      776
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      79
+     ],
+     "kerb_in": [
+      610,
+      910
+     ],
+     "flange": [
+      1020,
+      1320
+     ]
+    },
+    {
+     "code": "03K",
+     "w": 920,
+     "h": 920,
+     "area": 0.33,
+     "opening": [
+      700,
+      700
+     ],
+     "glass": [
+      576,
+      576
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      68
+     ],
+     "kerb_in": [
+      710,
+      710
+     ],
+     "flange": [
+      1120,
+      1120
+     ]
+    },
+    {
+     "code": "04K",
+     "w": 1020,
+     "h": 1020,
+     "area": 0.46,
+     "opening": [
+      800,
+      800
+     ],
+     "glass": [
+      676,
+      676
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      74
+     ],
+     "kerb_in": [
+      810,
+      810
+     ],
+     "flange": [
+      1220,
+      1220
+     ]
+    },
+    {
+     "code": "31K",
+     "w": 1120,
+     "h": 820,
+     "area": 0.37,
+     "opening": [
+      900,
+      600
+     ],
+     "glass": [
+      776,
+      476
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      63
+     ],
+     "kerb_in": [
+      910,
+      610
+     ],
+     "flange": [
+      1320,
+      1020
+     ]
+    },
+    {
+     "code": "05K",
+     "w": 1120,
+     "h": 1120,
+     "area": 0.6,
+     "opening": [
+      900,
+      900
+     ],
+     "glass": [
+      776,
+      776
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      79
+     ],
+     "kerb_in": [
+      910,
+      910
+     ],
+     "flange": [
+      1320,
+      1320
+     ]
+    },
+    {
+     "code": "06K",
+     "w": 1120,
+     "h": 1420,
+     "area": 0.83,
+     "opening": [
+      900,
+      1200
+     ],
+     "glass": [
+      776,
+      1076
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      94
+     ],
+     "kerb_in": [
+      910,
+      1210
+     ],
+     "flange": [
+      1320,
+      1620
+     ]
+    },
+    {
+     "code": "07K",
+     "w": 1220,
+     "h": 1220,
+     "area": 0.77,
+     "opening": [
+      1000,
+      1000
+     ],
+     "glass": [
+      876,
+      876
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      84
+     ],
+     "kerb_in": [
+      1010,
+      1010
+     ],
+     "flange": [
+      1420,
+      1420
+     ]
+    },
+    {
+     "code": "10K",
+     "w": 1220,
+     "h": 1720,
+     "area": 1.21,
+     "opening": [
+      1000,
+      1500
+     ],
+     "glass": [
+      876,
+      1376
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      110
+     ],
+     "kerb_in": [
+      1010,
+      1510
+     ],
+     "flange": [
+      1420,
+      1920
+     ]
+    },
+    {
+     "code": "32K",
+     "w": 1420,
+     "h": 1120,
+     "area": 0.83,
+     "opening": [
+      1200,
+      900
+     ],
+     "glass": [
+      1076,
+      776
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      79
+     ],
+     "kerb_in": [
+      1210,
+      910
+     ],
+     "flange": [
+      1620,
+      1320
+     ]
+    },
+    {
+     "code": "08K",
+     "w": 1420,
+     "h": 1420,
+     "area": 1.16,
+     "opening": [
+      1200,
+      1200
+     ],
+     "glass": [
+      1076,
+      1076
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      94
+     ],
+     "kerb_in": [
+      1210,
+      1210
+     ],
+     "flange": [
+      1620,
+      1620
+     ]
+    },
+    {
+     "code": "11K",
+     "w": 1420,
+     "h": 2420,
+     "area": 2.23,
+     "opening": [
+      1200,
+      2200
+     ],
+     "glass": [
+      1076,
+      2076
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      232
+     ],
+     "kerb_in": [
+      1210,
+      2210
+     ],
+     "flange": [
+      1620,
+      2620
+     ]
+    },
+    {
+     "code": "09K",
+     "w": 1620,
+     "h": 1620,
+     "area": 1.63,
+     "opening": [
+      1400,
+      1400
+     ],
+     "glass": [
+      1276,
+      1276
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      162
+     ],
+     "kerb_in": [
+      1410,
+      1410
+     ],
+     "flange": [
+      1820,
+      1820
+     ]
+    },
+    {
+     "code": "33K",
+     "w": 1720,
+     "h": 1220,
+     "area": 1.21,
+     "opening": [
+      1500,
+      1000
+     ],
+     "glass": [
+      1376,
+      876
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      84
+     ],
+     "kerb_in": [
+      1510,
+      1010
+     ],
+     "flange": [
+      1920,
+      1420
+     ]
+    },
+    {
+     "code": "34K",
+     "w": 2220,
+     "h": 1220,
+     "area": 1.64,
+     "opening": [
+      2000,
+      1000
+     ],
+     "glass": [
+      1876,
+      876
+     ],
+     "height": 191,
+     "wedge": [
+      20,
+      127
+     ],
+     "kerb_in": [
+      2010,
+      1010
+     ],
+     "flange": [
+      2420,
+      1420
+     ]
+    }
+   ],
+   "glazings": [
+    {
+     "code": "DU6",
+     "build": "6H-18-4HT-18-44.2T",
+     "words": "trojsklo s vrstveným bezpečnostným sklom",
+     "ug": 0.5,
+     "uw": 0.7,
+     "urc": 0.59,
+     "g": 0.43,
+     "tv": 0.54,
+     "rw": 34
+    },
+    {
+     "code": "DU8",
+     "build": "6H-10-4HT-10-4HT-12-44.2T",
+     "words": "štvorsklo s vrstveným bezpečnostným sklom",
+     "ug": 0.4,
+     "uw": 0.64,
+     "urc": 0.51,
+     "g": 0.38,
+     "tv": 0.49,
+     "rw": 33,
+     "sizes": [
+      "01K",
+      "02K",
+      "03K",
+      "04K",
+      "05K",
+      "06K",
+      "07K",
+      "08K",
+      "10K"
+     ]
+    }
+   ],
+   "finish": "pvc",
+   "control": "none",
+   "kerb": 0.15,
+   "source": "DEF (typ F): FAKRO Okná do plochých striech SK 2026-05-04 (fakro.sk), s. 6–7 (rozmery, plochy, Uw/Urc, dostupnosť), s. 33 (podrobné rozmery: SxL, jxk, h1 191, lem XRD h3 150, klin XRD/A h4/h5, axb, CxD); FAKRO Technical specification – flat roof windows (fakro.co.uk/att/COMMON/prof/architect/FAKRO_guide_technical_specification_flat-roof-windows.pdf): Ug, g, τv, Rw, rám viackomorový PVC, sklon 2–15° (0–2° na klinovom adaptéri XRD/A)"
+  },
+  {
+   "id": "dome-fixed-b",
+   "kind": "dome",
+   "opening": "fixed",
+   "pitch": [
+    0,
+    15
+   ],
+   "glass_words": "with a polycarbonate dome",
+   "sizes": [
+    {
+     "code": "01K",
+     "w": 820,
+     "h": 820,
+     "area": 0.23,
+     "opening": [
+      600,
+      600
+     ],
+     "glass": [
+      476,
+      476
+     ],
+     "height": 347,
+     "kerb_in": [
+      610,
+      610
+     ],
+     "flange": [
+      1020,
+      1020
+     ]
+    },
+    {
+     "code": "02K",
+     "w": 820,
+     "h": 1120,
+     "area": 0.37,
+     "opening": [
+      600,
+      900
+     ],
+     "glass": [
+      476,
+      776
+     ],
+     "height": 347,
+     "kerb_in": [
+      610,
+      910
+     ],
+     "flange": [
+      1020,
+      1320
+     ]
+    },
+    {
+     "code": "03K",
+     "w": 920,
+     "h": 920,
+     "area": 0.33,
+     "opening": [
+      700,
+      700
+     ],
+     "glass": [
+      576,
+      576
+     ],
+     "height": 347,
+     "kerb_in": [
+      710,
+      710
+     ],
+     "flange": [
+      1120,
+      1120
+     ]
+    },
+    {
+     "code": "04K",
+     "w": 1020,
+     "h": 1020,
+     "area": 0.46,
+     "opening": [
+      800,
+      800
+     ],
+     "glass": [
+      676,
+      676
+     ],
+     "height": 347,
+     "kerb_in": [
+      810,
+      810
+     ],
+     "flange": [
+      1220,
+      1220
+     ]
+    },
+    {
+     "code": "05K",
+     "w": 1120,
+     "h": 1120,
+     "area": 0.6,
+     "opening": [
+      900,
+      900
+     ],
+     "glass": [
+      776,
+      776
+     ],
+     "height": 382,
+     "kerb_in": [
+      910,
+      910
+     ],
+     "flange": [
+      1320,
+      1320
+     ]
+    },
+    {
+     "code": "06K",
+     "w": 1120,
+     "h": 1420,
+     "area": 0.83,
+     "opening": [
+      900,
+      1200
+     ],
+     "glass": [
+      776,
+      1076
+     ],
+     "height": 382,
+     "kerb_in": [
+      910,
+      1210
+     ],
+     "flange": [
+      1320,
+      1620
+     ]
+    },
+    {
+     "code": "07K",
+     "w": 1220,
+     "h": 1220,
+     "area": 0.77,
+     "opening": [
+      1000,
+      1000
+     ],
+     "glass": [
+      876,
+      876
+     ],
+     "height": 382,
+     "kerb_in": [
+      1010,
+      1010
+     ],
+     "flange": [
+      1420,
+      1420
+     ]
+    },
+    {
+     "code": "10K",
+     "w": 1220,
+     "h": 1720,
+     "area": 1.21,
+     "opening": [
+      1000,
+      1500
+     ],
+     "glass": [
+      876,
+      1376
+     ],
+     "height": 432,
+     "kerb_in": [
+      1010,
+      1510
+     ],
+     "flange": [
+      1420,
+      1920
+     ]
+    },
+    {
+     "code": "08K",
+     "w": 1420,
+     "h": 1420,
+     "area": 1.16,
+     "opening": [
+      1200,
+      1200
+     ],
+     "glass": [
+      1076,
+      1076
+     ],
+     "height": 432,
+     "kerb_in": [
+      1210,
+      1210
+     ],
+     "flange": [
+      1620,
+      1620
+     ]
+    },
+    {
+     "code": "11K",
+     "w": 1420,
+     "h": 2420,
+     "area": 2.23,
+     "opening": [
+      1200,
+      2200
+     ],
+     "glass": [
+      1076,
+      2076
+     ],
+     "height": 432,
+     "kerb_in": [
+      1210,
+      2210
+     ],
+     "flange": [
+      1620,
+      2620
+     ]
+    },
+    {
+     "code": "09K",
+     "w": 1620,
+     "h": 1620,
+     "area": 1.63,
+     "opening": [
+      1400,
+      1400
+     ],
+     "glass": [
+      1276,
+      1276
+     ],
+     "height": 432,
+     "kerb_in": [
+      1410,
+      1410
+     ],
+     "flange": [
+      1820,
+      1820
+     ]
+    }
+   ],
+   "glazings": [
+    {
+     "code": "P2",
+     "build": "4H-14-33.2T",
+     "words": "dvojsklo s vrstveným bezpečnostným sklom",
+     "ug": 1.1,
+     "uw": 1.2,
+     "urc": 0.73,
+     "g": 0.435,
+     "tv": 0.577,
+     "rw": 35
+    }
+   ],
+   "finish": "pvc",
+   "control": "none",
+   "kerb": 0.15,
+   "source": "DXC-C (typ C): FAKRO Okná do plochých striech SK 2026-05-04 (fakro.sk), s. 8–9 (rozmery, plochy, U/Urc, dostupnosť), s. 33 (SxL, jxk, h2 celková výška, lem XRD h3 150, axb, CxD); FAKRO Technical specification – flat roof windows (fakro.co.uk/att/COMMON/prof/architect/FAKRO_guide_technical_specification_flat-roof-windows.pdf): Ug, g, τv, Rw, kopula polykarbonát UV 3 mm do 06K / 4 mm od 07K, sklon 0–15°"
+  },
+  {
+   "id": "dome-rod-b",
+   "kind": "dome",
+   "opening": "rod",
+   "pitch": [
+    0,
+    15
+   ],
+   "glass_words": "with a polycarbonate dome",
+   "sizes": [
+    {
+     "code": "01K",
+     "w": 820,
+     "h": 820,
+     "area": 0.23,
+     "opening": [
+      600,
+      600
+     ],
+     "glass": [
+      476,
+      476
+     ],
+     "height": 347,
+     "kerb_in": [
+      610,
+      610
+     ],
+     "flange": [
+      1020,
+      1020
+     ]
+    },
+    {
+     "code": "02K",
+     "w": 820,
+     "h": 1120,
+     "area": 0.37,
+     "opening": [
+      600,
+      900
+     ],
+     "glass": [
+      476,
+      776
+     ],
+     "height": 347,
+     "kerb_in": [
+      610,
+      910
+     ],
+     "flange": [
+      1020,
+      1320
+     ]
+    },
+    {
+     "code": "03K",
+     "w": 920,
+     "h": 920,
+     "area": 0.33,
+     "opening": [
+      700,
+      700
+     ],
+     "glass": [
+      576,
+      576
+     ],
+     "height": 347,
+     "kerb_in": [
+      710,
+      710
+     ],
+     "flange": [
+      1120,
+      1120
+     ]
+    },
+    {
+     "code": "04K",
+     "w": 1020,
+     "h": 1020,
+     "area": 0.46,
+     "opening": [
+      800,
+      800
+     ],
+     "glass": [
+      676,
+      676
+     ],
+     "height": 347,
+     "kerb_in": [
+      810,
+      810
+     ],
+     "flange": [
+      1220,
+      1220
+     ]
+    },
+    {
+     "code": "05K",
+     "w": 1120,
+     "h": 1120,
+     "area": 0.6,
+     "opening": [
+      900,
+      900
+     ],
+     "glass": [
+      776,
+      776
+     ],
+     "height": 382,
+     "kerb_in": [
+      910,
+      910
+     ],
+     "flange": [
+      1320,
+      1320
+     ]
+    },
+    {
+     "code": "06K",
+     "w": 1120,
+     "h": 1420,
+     "area": 0.83,
+     "opening": [
+      900,
+      1200
+     ],
+     "glass": [
+      776,
+      1076
+     ],
+     "height": 382,
+     "kerb_in": [
+      910,
+      1210
+     ],
+     "flange": [
+      1320,
+      1620
+     ]
+    },
+    {
+     "code": "07K",
+     "w": 1220,
+     "h": 1220,
+     "area": 0.77,
+     "opening": [
+      1000,
+      1000
+     ],
+     "glass": [
+      876,
+      876
+     ],
+     "height": 382,
+     "kerb_in": [
+      1010,
+      1010
+     ],
+     "flange": [
+      1420,
+      1420
+     ]
+    },
+    {
+     "code": "10K",
+     "w": 1220,
+     "h": 1720,
+     "area": 1.21,
+     "opening": [
+      1000,
+      1500
+     ],
+     "glass": [
+      876,
+      1376
+     ],
+     "height": 432,
+     "kerb_in": [
+      1010,
+      1510
+     ],
+     "flange": [
+      1420,
+      1920
+     ]
+    },
+    {
+     "code": "08K",
+     "w": 1420,
+     "h": 1420,
+     "area": 1.16,
+     "opening": [
+      1200,
+      1200
+     ],
+     "glass": [
+      1076,
+      1076
+     ],
+     "height": 432,
+     "kerb_in": [
+      1210,
+      1210
+     ],
+     "flange": [
+      1620,
+      1620
+     ]
+    },
+    {
+     "code": "11K",
+     "w": 1420,
+     "h": 2420,
+     "area": 2.23,
+     "opening": [
+      1200,
+      2200
+     ],
+     "glass": [
+      1076,
+      2076
+     ],
+     "height": 432,
+     "kerb_in": [
+      1210,
+      2210
+     ],
+     "flange": [
+      1620,
+      2620
+     ]
+    },
+    {
+     "code": "09K",
+     "w": 1620,
+     "h": 1620,
+     "area": 1.63,
+     "opening": [
+      1400,
+      1400
+     ],
+     "glass": [
+      1276,
+      1276
+     ],
+     "height": 432,
+     "kerb_in": [
+      1410,
+      1410
+     ],
+     "flange": [
+      1820,
+      1820
+     ]
+    }
+   ],
+   "glazings": [
+    {
+     "code": "P2",
+     "build": "4H-14-33.2T",
+     "words": "dvojsklo s vrstveným bezpečnostným sklom",
+     "ug": 1.1,
+     "uw": 1.2,
+     "urc": 0.73,
+     "g": 0.435,
+     "tv": 0.577,
+     "rw": 35
+    }
+   ],
+   "finish": "pvc",
+   "control": "none",
+   "kerb": 0.15,
+   "source": "DMC-C (typ C): FAKRO Okná do plochých striech SK 2026-05-04 (fakro.sk), s. 8–9 (rozmery, plochy, U/Urc, dostupnosť), s. 33 (SxL, jxk, h2 celková výška, lem XRD h3 150, axb, CxD); FAKRO Technical specification – flat roof windows (fakro.co.uk/att/COMMON/prof/architect/FAKRO_guide_technical_specification_flat-roof-windows.pdf): Ug, g, τv, Rw, kopula polykarbonát UV 3 mm do 06K / 4 mm od 07K, sklon 0–15°"
+  },
+  {
+   "id": "dome-electric-b",
+   "kind": "dome",
+   "opening": "electric",
+   "pitch": [
+    0,
+    15
+   ],
+   "glass_words": "with a polycarbonate dome",
+   "sizes": [
+    {
+     "code": "01K",
+     "w": 820,
+     "h": 820,
+     "area": 0.23,
+     "opening": [
+      600,
+      600
+     ],
+     "glass": [
+      476,
+      476
+     ],
+     "height": 347,
+     "kerb_in": [
+      610,
+      610
+     ],
+     "flange": [
+      1020,
+      1020
+     ]
+    },
+    {
+     "code": "02K",
+     "w": 820,
+     "h": 1120,
+     "area": 0.37,
+     "opening": [
+      600,
+      900
+     ],
+     "glass": [
+      476,
+      776
+     ],
+     "height": 347,
+     "kerb_in": [
+      610,
+      910
+     ],
+     "flange": [
+      1020,
+      1320
+     ]
+    },
+    {
+     "code": "03K",
+     "w": 920,
+     "h": 920,
+     "area": 0.33,
+     "opening": [
+      700,
+      700
+     ],
+     "glass": [
+      576,
+      576
+     ],
+     "height": 347,
+     "kerb_in": [
+      710,
+      710
+     ],
+     "flange": [
+      1120,
+      1120
+     ]
+    },
+    {
+     "code": "04K",
+     "w": 1020,
+     "h": 1020,
+     "area": 0.46,
+     "opening": [
+      800,
+      800
+     ],
+     "glass": [
+      676,
+      676
+     ],
+     "height": 347,
+     "kerb_in": [
+      810,
+      810
+     ],
+     "flange": [
+      1220,
+      1220
+     ]
+    },
+    {
+     "code": "05K",
+     "w": 1120,
+     "h": 1120,
+     "area": 0.6,
+     "opening": [
+      900,
+      900
+     ],
+     "glass": [
+      776,
+      776
+     ],
+     "height": 382,
+     "kerb_in": [
+      910,
+      910
+     ],
+     "flange": [
+      1320,
+      1320
+     ]
+    },
+    {
+     "code": "06K",
+     "w": 1120,
+     "h": 1420,
+     "area": 0.83,
+     "opening": [
+      900,
+      1200
+     ],
+     "glass": [
+      776,
+      1076
+     ],
+     "height": 382,
+     "kerb_in": [
+      910,
+      1210
+     ],
+     "flange": [
+      1320,
+      1620
+     ]
+    },
+    {
+     "code": "07K",
+     "w": 1220,
+     "h": 1220,
+     "area": 0.77,
+     "opening": [
+      1000,
+      1000
+     ],
+     "glass": [
+      876,
+      876
+     ],
+     "height": 382,
+     "kerb_in": [
+      1010,
+      1010
+     ],
+     "flange": [
+      1420,
+      1420
+     ]
+    },
+    {
+     "code": "10K",
+     "w": 1220,
+     "h": 1720,
+     "area": 1.21,
+     "opening": [
+      1000,
+      1500
+     ],
+     "glass": [
+      876,
+      1376
+     ],
+     "height": 432,
+     "kerb_in": [
+      1010,
+      1510
+     ],
+     "flange": [
+      1420,
+      1920
+     ]
+    },
+    {
+     "code": "08K",
+     "w": 1420,
+     "h": 1420,
+     "area": 1.16,
+     "opening": [
+      1200,
+      1200
+     ],
+     "glass": [
+      1076,
+      1076
+     ],
+     "height": 432,
+     "kerb_in": [
+      1210,
+      1210
+     ],
+     "flange": [
+      1620,
+      1620
+     ]
+    },
+    {
+     "code": "11K",
+     "w": 1420,
+     "h": 2420,
+     "area": 2.23,
+     "opening": [
+      1200,
+      2200
+     ],
+     "glass": [
+      1076,
+      2076
+     ],
+     "height": 432,
+     "kerb_in": [
+      1210,
+      2210
+     ],
+     "flange": [
+      1620,
+      2620
+     ]
+    },
+    {
+     "code": "09K",
+     "w": 1620,
+     "h": 1620,
+     "area": 1.63,
+     "opening": [
+      1400,
+      1400
+     ],
+     "glass": [
+      1276,
+      1276
+     ],
+     "height": 432,
+     "kerb_in": [
+      1410,
+      1410
+     ],
+     "flange": [
+      1820,
+      1820
+     ]
+    }
+   ],
+   "glazings": [
+    {
+     "code": "P2",
+     "build": "4H-14-33.2T",
+     "words": "dvojsklo s vrstveným bezpečnostným sklom",
+     "ug": 1.1,
+     "uw": 1.2,
+     "urc": 0.73,
+     "g": 0.435,
+     "tv": 0.577,
+     "rw": 35
+    },
+    {
+     "code": "U8",
+     "build": "4H-10-4HT-12-4HT-12-33.2T",
+     "words": "štvorsklo s vrstveným bezpečnostným sklom",
+     "ug": 0.3,
+     "uw": 0.72,
+     "urc": 0.55,
+     "g": 0.221,
+     "tv": 0.397,
+     "rw": 36,
+     "sizes": [
+      "01K",
+      "02K",
+      "03K",
+      "04K",
+      "05K",
+      "06K",
+      "07K",
+      "08K",
+      "10K"
+     ]
+    }
+   ],
+   "finish": "pvc",
+   "control": "none",
+   "kerb": 0.15,
+   "source": "DEC-C (typ C): FAKRO Okná do plochých striech SK 2026-05-04 (fakro.sk), s. 8–9 (rozmery, plochy, U/Urc, dostupnosť), s. 33 (SxL, jxk, h2 celková výška, lem XRD h3 150, axb, CxD); FAKRO Technical specification – flat roof windows (fakro.co.uk/att/COMMON/prof/architect/FAKRO_guide_technical_specification_flat-roof-windows.pdf): Ug, g, τv, Rw, kopula polykarbonát UV 3 mm do 06K / 4 mm od 07K, sklon 0–15°"
+  },
+  {
+   "id": "tunnel-tiles-v",
+   "finish": "pur",
+   "flashings": [
+    {
+     "code": "profiled",
+     "roofing": "profiled",
+     "max_profile_mm": 120
+    }
+   ],
+   "flashing_source": "VELUX UK katalóg 2025 (contenthub e786a-21bbc-2e47b): TWR pre škridlu do 120 mm profilu",
+   "glazings": [
+    {
+     "code": "93E",
+     "words": "tvrdené sklo",
+     "urc": 2.6,
+     "tv": 0.52,
+     "rw": 54,
+     "sizes": [
+      "0K14"
+     ]
+    },
+    {
+     "code": "93E-0K10",
+     "words": "tvrdené sklo",
+     "sizes": [
+      "0K10"
+     ]
+    }
+   ],
+   "reach": [
+    0.2,
+    0.9
+   ],
+   "kind": "tunnel",
+   "opening": "fixed",
+   "control": "none",
+   "pitch": [
+    15,
+    60
+   ],
+   "rafter_gap": [
+    -0.03,
+    0.01
+   ],
+   "rafter_source": "VELUX výkres TL--VAS-602-0715 (contenthub 66845-cb43b-7542c): otvor A pozdĺž sklonu 350/450 mm, B medzi krokvami 340–380/440–480 mm, stropný kruh Ø305/Ø410: svetlá šírka B = rám − 30 až + 10 mm",
+   "sizes": [
+    {
+     "code": "0K10",
+     "w": 370,
+     "h": 370,
+     "opening": [
+      340,
+      350
+     ],
+     "tube": 250,
+     "ceiling_hole": 305
+    },
+    {
+     "code": "0K14",
+     "w": 470,
+     "h": 470,
+     "opening": [
+      440,
+      450
+     ],
+     "tube": 350,
+     "ceiling_hole": 410
+    }
+   ],
+   "glass_words": "with a rigid tube",
+   "tube_length": [
+    0.9,
+    1.7
+   ],
+   "tube_max": 6.0,
+   "extensions": [
+    0.62,
+    1.24
+   ],
+   "tube_source": "VELUX leták Svetlovody SK: rám 37x37 / 47x47 / 60x60 cm, TWR/TLR 15–60°, TCR 0–15°; VELUX list TWR SK (contenthub fb258-18737-0240e): tubus 0,9–1,7 m, predĺženie dielmi 62 a 124 cm do 6 m",
+   "source": "TWR: VELUX leták Svetlovody SK: rám 37x37 / 47x47 / 60x60 cm, TWR/TLR 15–60°, TCR 0–15°; VELUX list TWR SK (contenthub fb258-18737-0240e): tubus 0,9–1,7 m, predĺženie dielmi 62 a 124 cm do 6 m; VELUX výkres TL--VAS-602-0715 (contenthub 66845-cb43b-7542c): otvor A pozdĺž sklonu 350/450 mm, B medzi krokvami 340–380/440–480 mm, stropný kruh Ø305/Ø410; VELUX EPD TWR 0K14 2010 (contenthub 22336-280d1-a74c0): U 2,6 (EN 1873), τv 0,52, Rw 54, rám čierny polyuretán s integrovaným lemovaním, strop–laty 0,2–0,9 m"
+  },
+  {
+   "id": "tunnel-slate-v",
+   "finish": "unstated",
+   "flashings": [
+    {
+     "code": "flat",
+     "roofing": "flat",
+     "max_profile_mm": 8
+    }
+   ],
+   "flashing_source": "VELUX TL--VAS-602-0715: krytina bridlica max. 8 mm; UK katalóg: TLR pre bridlicu do 8 mm",
+   "glazings": [
+    {
+     "code": "93E",
+     "words": "tvrdené sklo"
+    }
+   ],
+   "reach": [
+    0.2,
+    0.9
+   ],
+   "kind": "tunnel",
+   "opening": "fixed",
+   "control": "none",
+   "pitch": [
+    15,
+    60
+   ],
+   "rafter_gap": [
+    -0.03,
+    0.01
+   ],
+   "rafter_source": "VELUX výkres TL--VAS-602-0715 (contenthub 66845-cb43b-7542c): otvor A pozdĺž sklonu 350/450 mm, B medzi krokvami 340–380/440–480 mm, stropný kruh Ø305/Ø410: svetlá šírka B = rám − 30 až + 10 mm",
+   "sizes": [
+    {
+     "code": "0K10",
+     "w": 370,
+     "h": 370,
+     "opening": [
+      340,
+      350
+     ],
+     "tube": 250,
+     "ceiling_hole": 305
+    },
+    {
+     "code": "0K14",
+     "w": 470,
+     "h": 470,
+     "opening": [
+      440,
+      450
+     ],
+     "tube": 350,
+     "ceiling_hole": 410
+    }
+   ],
+   "glass_words": "with a rigid tube",
+   "tube_length": [
+    0.9,
+    1.7
+   ],
+   "tube_max": 6.0,
+   "extensions": [
+    0.62,
+    1.24
+   ],
+   "tube_source": "VELUX leták Svetlovody SK: rám 37x37 / 47x47 / 60x60 cm, TWR/TLR 15–60°, TCR 0–15°; VELUX list TWR SK (contenthub fb258-18737-0240e): tubus 0,9–1,7 m, predĺženie dielmi 62 a 124 cm do 6 m",
+   "source": "TLR: VELUX leták Svetlovody SK: rám 37x37 / 47x47 / 60x60 cm, TWR/TLR 15–60°, TCR 0–15°; VELUX list TWR SK (contenthub fb258-18737-0240e): tubus 0,9–1,7 m, predĺženie dielmi 62 a 124 cm do 6 m; VELUX výkres TL--VAS-602-0715 (contenthub 66845-cb43b-7542c): otvor A pozdĺž sklonu 350/450 mm, B medzi krokvami 340–380/440–480 mm, stropný kruh Ø305/Ø410; hodnoty U/τv/Rw len pre TWR (EPD), pre TLR nie sú"
+  },
+  {
+   "id": "tunnel-flat-v",
+   "kind": "tunnel",
+   "opening": "fixed",
+   "finish": "unstated",
+   "control": "none",
+   "pitch": [
+    0,
+    15
+   ],
+   "sizes": [
+    {
+     "code": "0K14",
+     "w": 600,
+     "h": 600,
+     "opening": [
+      400,
+      400
+     ],
+     "tube": 350,
+     "ceiling_hole": 410
+    }
+   ],
+   "glazings": [
+    {
+     "code": "kopula",
+     "words": ""
+    }
+   ],
+   "glass_words": "with a rigid tube",
+   "source": "TCR: VELUX leták Svetlovody SK: rám 37x37 / 47x47 / 60x60 cm, TWR/TLR 15–60°, TCR 0–15°; VELUX list TWR SK (contenthub fb258-18737-0240e): tubus 0,9–1,7 m, predĺženie dielmi 62 a 124 cm do 6 m; VELUX montážny návod TCR (product-guide 452417): otvor v streche 400×400 mm, otvor v strope 410 mm (0K14); dosah strop–strecha a dĺžky tubusu pre TCR v podkladoch nie sú"
+  }
+ ]
+}

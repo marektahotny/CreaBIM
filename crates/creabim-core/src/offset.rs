@@ -170,6 +170,10 @@ pub fn side_distance(model: &Model, e: &Element, p: DVec3, normal: DVec3) -> Opt
 /// only in plan (a level plane), sketches and parts drawn on a face only
 /// on that face, a slab with arcs not at all.
 pub fn offset(e: &Element, by: f64, normal: DVec3) -> Option<Element> {
+    // a free form has no outline to offset
+    if e.free.is_some() {
+        return None;
+    }
     let n = normal.try_normalize()?;
     // in plan, the left of a line seen from above (from below it swaps)
     let plan = (n.z.abs() > 0.999).then_some(n.z.signum());

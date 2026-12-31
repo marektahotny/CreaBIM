@@ -32,6 +32,11 @@ pub struct TextLook {
     /// tags, placed by estimated widths, read ragged; MU31: the style's
     /// Align).
     pub align: creabim_core::TextAlign,
+    /// Its texts cover what is drawn under them.
+    pub back: bool,
+    /// Its letters this wide over the drawing's (George 2026-11-30: a
+    /// manifold's outlet numbers at half width, to read side by side).
+    pub stretch: f64,
 }
 
 /// Size of dimension ticks and arrows, paper mm.
@@ -57,6 +62,8 @@ impl From<TextStyle> for TextLook {
             shape: s.tag_shape,
             breaks: s.break_at_tags,
             align: s.align,
+            back: s.back,
+            stretch: 1.0,
         }
     }
 }
@@ -247,14 +254,20 @@ impl TextLook {
     pub fn width(&self, text: &str) -> f64 {
         let w = match self.font {
             Font::Mono => {
-                text.chars().count() as f64 * 0.6 * self.size * crate::font::setup().stretch
+                let s = crate::font::setup();
+                text.chars().count() as f64 * 0.6 * s.em(self.size, Font::Mono) * s.stretch
             }
             Font::Serif => {
-                crate::paper::rough_width(text, self.size) * 0.95 * crate::font::setup().stretch
+                // Times is about 0.95 as wide as Helvetica at one em
+                crate::paper::rough_width(text, self.size) * crate::font::SANS_CAP
+                    / crate::font::SERIF_CAP
+                    * 0.95
+                    * crate::font::setup().stretch
             }
             // the drawings' own face if one is set, by its letters
             Font::Sans => text_width(text, self.size),
         };
+        let w = w * self.stretch;
         if self.bold {
             w * 1.08
         } else {
@@ -338,11 +351,15 @@ pub fn measure(units: &Units, kind: DimensionKind, center: DVec2, a: DVec2, b: D
         DimensionKind::Diameter => format!("Ø{}", l(2.0 * center.distance(a))),
         DimensionKind::ArcLength => l(center.distance(a) * sweep(center, a, b)),
         // its height comes from the model, not its points
-        DimensionKind::Spot => String::new(),
+        DimensionKind::Spot | DimensionKind::Edges => String::new(),
+        DimensionKind::Slope => creabim_core::annotation::slope_text(b - a, None),
     }
 }
 
 // ---- shapes -----------------------------------------------------------------
+
+/// How long a short spot level's line is beside its mark, paper mm.
+const SPOT_STUB: f64 = 4.0;
 
 /// The geometry of an annotation, resolved in its view.
 #[derive(Clone, Debug, PartialEq)]
@@ -377,6 +394,8 @@ pub enum Shape {
         at: DVec2,
         leader: Option<DVec2>,
         elbow: Option<DVec2>,
+        /// How far its lines turn about `at`, radians anticlockwise.
+        angle: f64,
     },
     /// A spot level: a mark on the point `at` (a triangle standing on it
     /// in a section or elevation, a target in a plan, where it is a level
@@ -386,7 +405,36 @@ pub enum Shape {
         at: DVec2,
         text_at: DVec2,
         plan: bool,
+        /// A coordinate mark (S-JTSK): a cross on the point, the lines of
+        /// its text stacked over the shoulder.
+        cross: bool,
+        /// In a section: the line back to the point only a stub at the
+        /// mark.
+        short: bool,
     },
+    /// A slope: an arrow `offset` to the left of the line from `a` to
+    /// `b`, along it and pointing down it (in a plan, where lines are
+    /// level, from `a` towards `b`), with the slope written over it.
+    Slope {
+        a: DVec2,
+        b: DVec2,
+        offset: f64,
+        plan: bool,
+    },
+    /// A top/bottom edge level (George 2026-12-12): a dot on the
+    /// element at `at`, a leader to `text_at` on the near side of a small
+    /// box, its rows ("H.H.=\t-0,650") one under another, the leader
+    /// meeting the box halfway up.
+    Edges {
+        at: DVec2,
+        text_at: DVec2,
+        /// The leader and its dot drawn; off, only the box (George
+        /// 2026-12-13: "vynášacia čiara by sa mala dať aj vypnúť").
+        leader: bool,
+    },
+    /// Lines of text centred on `at`, reading along `angle` (radians):
+    /// a pipe's label, turned along its pipe.
+    Along { at: DVec2, angle: f64 },
     /// A level's head where its datum line ends at `at`, Revit style: a
     /// target symbol, the level's name (the annotation's text) above the
     /// line and its `elevation` below.
@@ -398,6 +446,12 @@ pub enum Shape {
         line_end: Option<DVec2>,
     },
 }
+
+/// A top/bottom edge level's box corners and its rows (label, value).
+pub type EdgeBox = ([DVec2; 4], Vec<(String, String)>);
+
+/// A top/bottom edge level box's row height over its letter height.
+pub const EDGE_ROW: f64 = 1.8;
 
 /// Radius of a level head's target symbol, paper mm.
 pub const LEVEL_HEAD: f64 = 1.5;
@@ -620,35 +674,186 @@ impl Annotation {
                         .collect(),
                 );
             }
-            Shape::Spot { at, text_at, plan } => {
-                let w = look.width(&self.text) * mm;
+            Shape::Slope { a, b, offset, plan } => {
+                let len = a.distance(b);
+                if len < 1e-9 {
+                    return out;
+                }
+                let u = (b - a) / len;
+                // down the slope; a level line points the way it was drawn
+                let down = if !plan && b.y > a.y + 1e-9 { -u } else { u };
+                let n = u.perp();
+                let side = if offset < 0.0 { -1.0 } else { 1.0 };
+                let base = (a + b) / 2.0 + n * offset;
+                let half = ((look.width(&self.text) + 4.0).max(10.0) * mm / 2.0).min(len * 0.6);
+                let (tail, tip) = (base - down * half, base + down * half);
+                out.lines.push(vec![tail, tip]);
+                out.arrows.push(arrow(tip, down, mm));
+                let (angle, _) = upright(u.to_angle());
+                out.texts.push(MarkText {
+                    at: base + n * side * (TEXT_GAP + look.size / 2.0) * mm,
+                    text: self.text.clone(),
+                    angle,
+                    anchor: Anchor::Middle,
+                });
+            }
+            Shape::Along { at, angle } => {
+                let (angle, up) = upright(angle);
+                let step = look.size * 1.25 * mm;
+                let lines: Vec<&str> = self.text.lines().collect();
+                let top = (lines.len() as f64 - 1.0) / 2.0;
+                for (i, l) in lines.iter().enumerate() {
+                    out.texts.push(MarkText {
+                        at: at + up * (top - i as f64) * step,
+                        text: l.to_string(),
+                        angle,
+                        anchor: Anchor::Middle,
+                    });
+                }
+            }
+            Shape::Spot {
+                at,
+                text_at,
+                plan,
+                cross,
+                short,
+            } => {
+                let w = self.text.lines().map(|l| look.width(l)).fold(0.0, f64::max) * mm;
                 let dir = if text_at.x >= at.x { 1.0 } else { -1.0 };
                 let shoulder = text_at + DVec2::X * dir * (w + 2.0 * TEXT_GAP * mm);
-                let from = if plan {
-                    target(&mut out, at, LEVEL_HEAD * mm);
-                    at + (text_at - at).normalize_or(DVec2::X) * LEVEL_HEAD * mm
-                } else {
-                    // a filled triangle standing on the point
+                if !plan {
+                    // in a section or an elevation the mark slides along its
+                    // height: the triangle's tip at the grip's x on the
+                    // height of the point it is bound to, a thin line back
+                    // to that point, the text on the shoulder over it
                     let (h, half) = (2.0 * mm, 1.15 * mm);
+                    let tip = DVec2::new(text_at.x, at.y);
+                    if (tip.x - at.x).abs() > 0.5 * mm {
+                        // short: only a stub under the mark, not back to
+                        // the point (George 2026-11-23)
+                        let from = if short {
+                            let stub = (SPOT_STUB * mm).min((tip.x - at.x).abs());
+                            tip + DVec2::X * (at.x - tip.x).signum() * stub
+                        } else {
+                            at
+                        };
+                        out.lines.push(vec![from, tip]);
+                    }
                     out.arrows
-                        .push([at, at + DVec2::new(-half, h), at + DVec2::new(half, h)]);
-                    at + DVec2::Y * h
-                };
-                if from.distance(text_at) > 0.5 * mm {
-                    out.lines.push(vec![from, text_at, shoulder]);
-                } else {
-                    out.lines.push(vec![text_at, shoulder]);
-                }
-                out.texts.push(MarkText {
-                    at: text_at + DVec2::new(dir * TEXT_GAP * mm, (look.size * 0.5 + 0.6) * mm),
-                    text: self.text.clone(),
-                    angle: 0.0,
-                    anchor: if dir > 0.0 {
-                        Anchor::Start
+                        .push([tip, tip + DVec2::new(-half, h), tip + DVec2::new(half, h)]);
+                    let top = tip + DVec2::Y * h;
+                    let end = top + DVec2::X * dir * (w + 2.0 * TEXT_GAP * mm).max(2.0 * half);
+                    out.lines.push(vec![top - DVec2::X * dir * half, end]);
+                    out.texts.push(MarkText {
+                        at: top + DVec2::new(dir * TEXT_GAP * mm, (look.size * 0.5 + 0.6) * mm),
+                        text: self.text.clone(),
+                        angle: 0.0,
+                        anchor: if dir > 0.0 {
+                            Anchor::Start
+                        } else {
+                            Anchor::End
+                        },
+                    });
+                } else if cross {
+                    // a cross on the point, a leader to the shoulder, the
+                    // lines over it (PilonDesigner's coordinate mark)
+                    let r = 1.2 * mm;
+                    out.lines
+                        .push(vec![at - DVec2::splat(r), at + DVec2::splat(r)]);
+                    out.lines
+                        .push(vec![at + DVec2::new(-r, r), at + DVec2::new(r, -r)]);
+                    let end = if at.distance(shoulder) < at.distance(text_at) {
+                        shoulder
                     } else {
-                        Anchor::End
-                    },
-                });
+                        text_at
+                    };
+                    if at.distance(end) > r {
+                        out.lines.push(vec![at, end]);
+                    }
+                    out.lines.push(vec![text_at, shoulder]);
+                    let lines: Vec<&str> = self.text.lines().collect();
+                    let step = look.size * 1.4 * mm;
+                    let left = text_at.x.min(shoulder.x) + TEXT_GAP * mm;
+                    for (i, l) in lines.iter().enumerate() {
+                        let k = (lines.len() - 1 - i) as f64;
+                        out.texts.push(MarkText {
+                            at: DVec2::new(
+                                left,
+                                text_at.y + (look.size * 0.5 + 0.6) * mm + k * step,
+                            ),
+                            text: l.to_string(),
+                            angle: 0.0,
+                            anchor: Anchor::Start,
+                        });
+                    }
+                } else {
+                    let from = {
+                        target(&mut out, at, LEVEL_HEAD * mm);
+                        at + (text_at - at).normalize_or(DVec2::X) * LEVEL_HEAD * mm
+                    };
+                    if from.distance(text_at) > 0.5 * mm {
+                        out.lines.push(vec![from, text_at, shoulder]);
+                    } else {
+                        out.lines.push(vec![text_at, shoulder]);
+                    }
+                    out.texts.push(MarkText {
+                        at: text_at + DVec2::new(dir * TEXT_GAP * mm, (look.size * 0.5 + 0.6) * mm),
+                        text: self.text.clone(),
+                        angle: 0.0,
+                        anchor: if dir > 0.0 {
+                            Anchor::Start
+                        } else {
+                            Anchor::End
+                        },
+                    });
+                }
+            }
+            Shape::Edges {
+                at,
+                text_at,
+                leader,
+            } => {
+                let Some((corners, rows)) = self.edges_box(mm) else {
+                    return out;
+                };
+                if leader {
+                    if at.distance(text_at) > 0.5 * mm {
+                        out.lines.push(vec![at, text_at]);
+                    }
+                    out.ends.extend(end_marks(
+                        Terminator::Dot,
+                        at,
+                        at - text_at,
+                        look.end_size,
+                        mm,
+                    ));
+                }
+                let mut frame = corners.to_vec();
+                frame.push(corners[0]);
+                out.lines.push(frame);
+                // corners: bottom left, bottom right, top right, top left
+                let (lo, hi) = (corners[0], corners[2]);
+                let h = (hi.y - lo.y) / rows.len() as f64;
+                for (i, (label, value)) in rows.iter().enumerate() {
+                    let y = hi.y - h * i as f64;
+                    if i > 0 {
+                        out.lines
+                            .push(vec![DVec2::new(lo.x, y), DVec2::new(hi.x, y)]);
+                    }
+                    let mid = y - h / 2.0;
+                    out.texts.push(MarkText {
+                        at: DVec2::new(lo.x + TEXT_GAP * mm, mid),
+                        text: label.clone(),
+                        angle: 0.0,
+                        anchor: Anchor::Start,
+                    });
+                    out.texts.push(MarkText {
+                        at: DVec2::new(hi.x - TEXT_GAP * mm, mid),
+                        text: value.clone(),
+                        angle: 0.0,
+                        anchor: Anchor::End,
+                    });
+                }
             }
             Shape::Level {
                 at,
@@ -680,7 +885,15 @@ impl Annotation {
                     });
                 }
             }
-            Shape::Note { at, leader, elbow } => {
+            Shape::Note {
+                at,
+                leader,
+                elbow,
+                angle,
+            } => {
+                // its lines laid out level from `at`, then turned about it
+                let turn = DVec2::from_angle(angle);
+                let place = |p: DVec2| at + turn.rotate(p - at);
                 let lines: Vec<&str> = self.text.split('\n').collect();
                 let step = look.size * 1.5 * mm;
                 let width = lines
@@ -703,16 +916,18 @@ impl Annotation {
                     let text = match l.strip_prefix(UNDERLINE) {
                         Some(t) => {
                             let under = y - DVec2::Y * look.size * 0.75 * mm;
-                            out.lines
-                                .push(vec![under, under + DVec2::X * look.width(t) * mm]);
+                            out.lines.push(vec![
+                                place(under),
+                                place(under + DVec2::X * look.width(t) * mm),
+                            ]);
                             t
                         }
                         None => l,
                     };
                     out.texts.push(MarkText {
-                        at: y,
+                        at: place(y),
                         text: text.to_string(),
-                        angle: 0.0,
+                        angle,
                         anchor,
                     });
                 }
@@ -729,6 +944,49 @@ impl Annotation {
             }
         }
         out
+    }
+
+    /// A top/bottom edge level's box (bottom left, bottom right, top
+    /// right, top left) and its rows (label, value), at `mm` drawing
+    /// units per paper mm: on the side of `text_at` away from the dot,
+    /// halfway up at `text_at`, as wide as its longest label and value.
+    pub fn edges_box(&self, mm: f64) -> Option<EdgeBox> {
+        let Shape::Edges { at, text_at, .. } = self.shape else {
+            return None;
+        };
+        let rows: Vec<(String, String)> = self
+            .text
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| match l.split_once('\t') {
+                Some((a, b)) => (a.trim().to_string(), b.trim().to_string()),
+                None => (l.trim().to_string(), String::new()),
+            })
+            .collect();
+        if rows.is_empty() {
+            return None;
+        }
+        let look = &self.look;
+        let widest = |f: &dyn Fn(&(String, String)) -> &str| {
+            rows.iter().map(|r| look.width(f(r))).fold(0.0, f64::max)
+        };
+        let (lw, vw) = (widest(&|r| &r.0), widest(&|r| &r.1));
+        let w = (2.0 * TEXT_GAP + lw + vw + if vw > 0.0 { 2.5 } else { 0.0 }) * mm;
+        let h = look.size * EDGE_ROW * mm * rows.len() as f64;
+        // with no leader the box sits centred where it was put
+        let x0 = match self.shape {
+            Shape::Edges { leader: false, .. } => text_at.x - w / 2.0,
+            _ if text_at.x >= at.x => text_at.x,
+            _ => text_at.x - w,
+        };
+        let (lo, hi) = (
+            DVec2::new(x0, text_at.y - h / 2.0),
+            DVec2::new(x0 + w, text_at.y + h / 2.0),
+        );
+        Some((
+            [lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)],
+            rows,
+        ))
     }
 
     /// Corners of what it covers, at its own view's scale.
@@ -759,6 +1017,12 @@ impl Annotation {
 
     /// Is `p` on its linework or text, within `tol`?
     pub fn hit(&self, p: DVec2, tol: f64, mm: f64) -> bool {
+        // anywhere in an edge level's box
+        if let Some(([lo, _, hi, _], _)) = self.edges_box(mm) {
+            if p.x >= lo.x - tol && p.x <= hi.x + tol && p.y >= lo.y - tol && p.y <= hi.y + tol {
+                return true;
+            }
+        }
         let m = self.marks(mm);
         let near = m
             .lines
@@ -816,6 +1080,51 @@ impl Annotation {
             .map(|t| text_box(t, &self.look, self.mm))
             .collect()
     }
+}
+
+impl Annotation {
+    /// The patches its texts cover what is under them with, when its
+    /// look says so ("Pozadie"); `mm` drawing units per paper mm.
+    pub fn back_patches(&self, marks: &Marks, mm: f64) -> Vec<[DVec2; 4]> {
+        if !self.look.back {
+            return vec![];
+        }
+        // an edge level's box covers what is under it as one patch, inside
+        // its frame so the frame's lines stay whole
+        if let Some(([lo, _, hi, _], _)) = self.edges_box(mm) {
+            let k = DVec2::splat(0.2 * mm);
+            let (lo, hi) = (lo + k, hi - k);
+            return vec![[lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)]];
+        }
+        marks
+            .texts
+            .iter()
+            .filter(|t| !t.text.trim().is_empty())
+            .map(|t| back_patch(t, &self.look, mm))
+            .collect()
+    }
+}
+
+/// A text's box grown to cover the lines under it: a line's full step
+/// high, so a note's lines join into one block.
+pub fn back_patch(t: &MarkText, look: &TextLook, mm: f64) -> [DVec2; 4] {
+    let w = look.width(&t.text) * mm;
+    let pad = 0.5 * mm;
+    let h = look.size * 0.75 * mm;
+    let dir = DVec2::from_angle(t.angle);
+    let up = dir.perp();
+    let x0 = match t.anchor {
+        Anchor::Start => 0.0,
+        Anchor::Middle => -w / 2.0,
+        Anchor::End => -w,
+    };
+    let o = t.at + dir * x0;
+    [
+        o - dir * pad - up * h,
+        o + dir * (w + pad) - up * h,
+        o + dir * (w + pad) + up * h,
+        o - dir * pad + up * h,
+    ]
 }
 
 /// Corners of a piece of text's box.
@@ -954,6 +1263,7 @@ mod tests {
                 elbow: None,
                 at: DVec2::new(10.0, 5.0),
                 leader,
+                angle: 0.0,
             },
             text: text.into(),
             look: TextLook::default(),
@@ -984,6 +1294,23 @@ mod tests {
         }
         // plain text, no box: as it was
         assert_eq!(lay_out_note("a\n- b", &look, None, false), "a\n- b");
+    }
+
+    #[test]
+    fn a_text_with_background_covers_its_lines_as_one_block() {
+        let mut n = note("First\nSecond", None);
+        let m = n.marks(0.1);
+        assert!(n.back_patches(&m, 0.1).is_empty());
+        n.look.back = true;
+        let p = n.back_patches(&m, 0.1);
+        assert_eq!(p.len(), 2);
+        for (patch, t) in p.iter().zip(&m.texts) {
+            // around the text, a little past both ends
+            assert!(patch[0].x < t.at.x && patch[1].x > t.at.x + n.look.width(&t.text) * 0.1);
+            assert!(patch[0].y < t.at.y && patch[2].y > t.at.y);
+        }
+        // the two lines' patches meet: no line shows between them
+        assert!(close(p[0][0].y, p[1][3].y));
     }
 
     #[test]

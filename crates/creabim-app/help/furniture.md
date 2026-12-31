@@ -8,7 +8,8 @@ To try it out, open the [starter house](starter-house), or *File › New furnish
 
 Open it with *Create › Catalogue…*, with the sofa tool on the toolbar, or with **+** on the browser's *Furniture and fixtures* group.
 
-- Pick a category along the top (Bathroom, Kitchen, Living, Dining, Bedroom, Office, Electrical, Lighting, Plumbing, Heating and ventilation, Other), or search by name.
+- Pick a category along the top (Bathroom, Kitchen, Living, Dining, Bedroom, Office, Electrical, Lighting, Plumbing, Heating and ventilation, Hospital equipment, Other), or search by name.
+- **Hospital equipment** (with its own button on the *Architecture* tab) holds beds, stretchers, CT, MRI and X-ray units, and equipment of theatres, intensive care, newborn care, dialysis and sterilisation. Overall sizes and electrical inputs are from makers' documents; the shape inside them is schematic.
 - **Starters** are the objects CreaBIM comes with.
 - **Yours** are the objects you imported or saved. They are kept for every project.
 - **In this project** are the project's own object types, including any read from an IFC file.

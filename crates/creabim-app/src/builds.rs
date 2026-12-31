@@ -28,6 +28,7 @@ enum Done {
         revision: u64,
         drawing: Option<Drawing>,
         ms: f64,
+        epoch: u64,
     },
     Scene {
         revision: u64,
@@ -49,6 +50,8 @@ pub struct Builds {
     running: HashMap<Key, u64>,
     /// How long each view's drawing last took to build, in ms.
     cost: HashMap<Key, f64>,
+    /// Counts [`Self::drop_running`]: a drawing begun before is not taken.
+    epoch: u64,
     /// The model as of a revision, shared with the workers.
     snapshot: Option<(u64, Arc<Model>)>,
     /// The revision a 3D scene is being built for.
@@ -69,6 +72,7 @@ impl Default for Builds {
             rx,
             running: HashMap::new(),
             cost: HashMap::new(),
+            epoch: 0,
             snapshot: None,
             scene_running: None,
             scene_done: None,
@@ -107,6 +111,31 @@ impl Builds {
         self.cost.get(&key).is_some_and(|ms| *ms < CHEAP_MS)
     }
 
+    /// How long `key`'s drawing last took to build, ms, if it ever was.
+    pub fn cost(&self, key: Key) -> Option<f64> {
+        self.cost.get(&key).copied()
+    }
+
+    /// What the drawings are made from changed without the model (a map
+    /// read, the units): those building now are not taken when they come.
+    pub fn drop_running(&mut self) {
+        self.epoch += 1;
+        self.running.clear();
+        self.pending.clear();
+    }
+
+    /// Wait up to `at_most` for a worker to finish something.
+    pub fn wait(&mut self, at_most: std::time::Duration) {
+        if let Ok(done) = self.rx.recv_timeout(at_most) {
+            self.take(done);
+        }
+    }
+
+    /// How many drawings (and the 3D scene) the workers are building now.
+    pub fn busy(&self) -> usize {
+        self.running.len() + self.scene_running.is_some() as usize
+    }
+
     /// Can work go to a worker thread at all?
     pub fn enabled(&self) -> bool {
         self.ctx.is_some()
@@ -124,6 +153,7 @@ impl Builds {
         let revision = model.drawing_revision();
         let snapshot = self.snapshot(model);
         let tx = self.tx.clone();
+        let epoch = self.epoch;
         self.running.insert(key, revision);
         if self.running.len() > 1 {
             crate::actlog::line(format!(
@@ -134,13 +164,21 @@ impl Builds {
         std::thread::spawn(move || {
             creabim_geom::prio::background();
             let t = Instant::now();
-            let drawing = creabim_geom::section::view_drawing_with(&snapshot, key.0, key.1);
+            // a drawing that fails is left out, not the app closed
+            let drawing = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                creabim_geom::section::view_drawing_with(&snapshot, key.0, key.1)
+            }))
+            .unwrap_or_else(|_| {
+                crate::actlog::line(format!("worker: drawing {:?} failed", key.0));
+                None
+            });
             let ms = t.elapsed().as_secs_f64() * 1000.0;
             let _ = tx.send(Done::Drawing {
                 key,
                 revision,
                 drawing,
                 ms,
+                epoch,
             });
             ctx.request_repaint();
         });
@@ -161,7 +199,16 @@ impl Builds {
         self.scene_running = Some(revision);
         std::thread::spawn(move || {
             creabim_geom::prio::background();
-            let scene = creabim_geom::shared_scene(&snapshot);
+            let scene = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                creabim_geom::shared_scene(&snapshot)
+            }));
+            let scene = match scene {
+                Ok(s) => s,
+                Err(_) => {
+                    crate::actlog::line("worker: the 3D scene failed");
+                    Arc::new(vec![])
+                }
+            };
             let _ = tx.send(Done::Scene { revision, scene });
             ctx.request_repaint();
         });
@@ -176,12 +223,20 @@ impl Builds {
     /// [`Self::finished`].
     pub fn poll(&mut self) {
         while let Ok(done) = self.rx.try_recv() {
+            self.take(done);
+        }
+    }
+
+    fn take(&mut self, done: Done) {
+        {
             match done {
+                Done::Drawing { epoch, .. } if epoch != self.epoch => {}
                 Done::Drawing {
                     key,
                     revision,
                     drawing,
                     ms,
+                    ..
                 } => {
                     self.running.remove(&key);
                     self.cost.insert(key, ms);

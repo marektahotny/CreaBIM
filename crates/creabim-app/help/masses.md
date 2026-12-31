@@ -4,8 +4,18 @@ A **mass** is a free 3D shape you can model like in Blender: for early design st
 
 ## Making a mass
 
-- Pick the **Mass** tool and click to place a box.
+- Pick the **Mass** tool. Click a façade's two ends, then how deep the building goes: a turned rectangle, for a neighbour's house standing any way round. The other ways of drawing (polygon, L or T, circle) are in the palette, as for a slab.
+- The bar sets the **roof** (flat, mono-pitch, gable, hip, half-hip, pyramid, mansard, arched), the **wall height** and the **pitch**. The whole building shows under the pointer before the last click.
+- **On the ground** stands it on the lowest point of the terrain under it.
 - Or extrude a closed [sketch](sketches) with `E`.
+
+## A building's shape
+
+Selected, a building drawn with the tool shows round handles: its corners, its sides, the walls' height and the ridge. *Properties › Building shape* takes the same as numbers, with the **ridge height**, the overhang and **Turn the roof**.
+
+Press `Tab` or `Enter` to shape it freely: every corner, edge and face then moves on its own. **Back to the numbers** gives the shape of its outline, heights and roof again.
+
+A **neighbouring building** shades in *Sunlight in rooms* and in the 3D shadows and shows in 3D and in site plans; it is left out of the other drawings and of the quantities. Switch it off for a mass of your own building. **In the site plan** marks it as an [existing building](site#existing-buildings), on the plot or next door.
 
 ## Editing its shape
 

@@ -8,6 +8,7 @@
 //! are in space (their offsets change by the difference in elevation).
 
 use crate::{Element, ElementId, ElementKind, Level, Model, Transaction, View, ViewKind};
+use glam::DVec2;
 
 /// The project's levels, lowest first: (id, name, level).
 pub fn sorted(model: &Model) -> Vec<(ElementId, String, Level)> {
@@ -24,7 +25,182 @@ pub fn next_name(model: &Model) -> String {
     let taken = |n: &str| model.levels().any(|(e, _)| e.name == n);
     let mut i = model.levels().count();
     loop {
-        let name = format!("Level {i}");
+        let name = format!("{} {i}", crate::words::tr("Level"));
+        if !taken(&name) {
+            return name;
+        }
+        i += 1;
+    }
+}
+
+/// The least height between two floors that makes a storey, m: a level
+/// closer above (footings, a step in the floor) does not end it.
+const STOREY_MIN: f64 = 1.8;
+
+/// How much of a storey's outer walls the original ground covers
+/// (STN 73 4301:2021, 5.1.9 and annex C).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Buried {
+    /// The covered area `Ao`, m².
+    pub covered: f64,
+    /// The outer walls' area `Ar`: the built-up area's perimeter times
+    /// the storey's structural height, m².
+    pub around: f64,
+    /// Whether a terrain is drawn at the building; without it the ground
+    /// is taken at the project's zero.
+    pub terrain: bool,
+}
+
+impl Buried {
+    /// More than half of the outer walls' area is under the ground.
+    pub fn underground(&self) -> bool {
+        self.around > 1e-9 && self.covered > 0.5 * self.around + 1e-9
+    }
+}
+
+/// The structural height of a storey with its floor at `elevation`: to
+/// the next floor above, else `height`.
+fn structural_height(model: &Model, elevation: f64, height: f64) -> f64 {
+    model
+        .levels()
+        .map(|(_, l)| l.elevation - elevation)
+        .filter(|h| *h >= STOREY_MIN)
+        .reduce(f64::min)
+        .unwrap_or(height)
+        .max(0.1)
+}
+
+/// Points 0,3 m out of the outer walls of `level`, each with the length
+/// of wall it stands for. A side of a wall is outside when at least a
+/// quarter of the ways out from it cross no wall of the level.
+fn around_building(model: &Model, level: ElementId) -> Vec<(DVec2, f64)> {
+    const WAYS: usize = 16;
+    let walls: Vec<&crate::Wall> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Wall(w) if w.level == level && w.length() > 1e-3 => Some(w),
+            _ => None,
+        })
+        .collect();
+    let lines: Vec<(DVec2, DVec2)> = walls.iter().map(|w| (w.start, w.end)).collect();
+    let crosses = |p: DVec2, d: DVec2| {
+        lines.iter().any(|(a, b)| {
+            let (e, f) = (*b - *a, *a - p);
+            let den = d.perp_dot(e);
+            if den.abs() < 1e-12 {
+                return false;
+            }
+            let (t, u) = (f.perp_dot(e) / den, f.perp_dot(d) / den);
+            t > 0.0 && (-1e-3..=1.0 + 1e-3).contains(&u)
+        })
+    };
+    let mut out = vec![];
+    for w in &walls {
+        let n = (w.length().ceil() as usize).max(1);
+        let step = w.length() / n as f64;
+        for i in 0..n {
+            let s = (i as f64 + 0.5) * step;
+            for side in [1.0, -1.0] {
+                let p = w.place(s, side * (w.thickness / 2.0 + 0.3));
+                let free = (0..WAYS)
+                    .filter(|k| {
+                        let a = (*k as f64 + 0.37) * std::f64::consts::TAU / WAYS as f64;
+                        !crosses(p, DVec2::from_angle(a))
+                    })
+                    .count();
+                if free * 4 >= WAYS {
+                    out.push((p, step));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// How the original ground covers a storey with its floor at `elevation`
+/// and its outer walls standing as those of `level`: the terrain as it
+/// was surveyed, without the platforms and pits drawn on it.
+fn buried_at(model: &Model, level: Option<ElementId>, elevation: f64, height: f64) -> Buried {
+    let h = structural_height(model, elevation, height);
+    let around = level.map_or_else(Vec::new, |l| around_building(model, l));
+    let mut b = Buried::default();
+    for (p, len) in &around {
+        let ground = crate::chimneycheck::terrain_at(model, *p);
+        b.terrain |= ground.is_some();
+        b.covered += (ground.unwrap_or(0.0) - elevation).clamp(0.0, h) * len;
+        b.around += h * len;
+    }
+    if around.is_empty() {
+        // no walls yet: a metre of wall on level ground
+        b.covered = (-elevation).clamp(0.0, h);
+        b.around = h;
+    }
+    b
+}
+
+/// How the original ground covers the outer walls of `level`.
+pub fn buried(model: &Model, level: ElementId) -> Option<Buried> {
+    let l = model.level(level)?;
+    Some(buried_at(model, Some(level), l.elevation, l.height))
+}
+
+/// Is `level` an underground storey: more than half of its outer walls'
+/// area under the original ground (STN 73 4301:2021, 5.1.9)? With no
+/// terrain drawn, a level that is named as a storey ("1. PP", "2. NP")
+/// is what its name says.
+pub fn underground(model: &Model, level: ElementId) -> bool {
+    let Some(b) = buried(model, level) else {
+        return false;
+    };
+    if !b.terrain {
+        let name = model.get(level).map_or("", |e| e.name.as_str());
+        if let Some(n) = crate::room::storey_designation(name) {
+            return n < 0;
+        }
+    }
+    b.underground()
+}
+
+/// The name of a new level at `elevation`, as the interface's language
+/// counts storeys: in Slovak "1. NP", "2. NP" from the ground up and
+/// "1. PP", "2. PP" down from it; where the language has no such way,
+/// [`next_name`].
+pub fn storey_name(model: &Model, elevation: f64) -> String {
+    let (up, down) = (
+        crate::words::tr("Storey {}"),
+        crate::words::tr("Basement {}"),
+    );
+    if up == "Storey {}" {
+        return next_name(model);
+    }
+    let taken = |n: &str| model.levels().any(|(e, _)| e.name == n);
+    // a new level has no walls: those of the nearest level that has some
+    let nearest = model
+        .levels()
+        .filter(|(e, _)| {
+            model
+                .iter()
+                .any(|w| matches!(&w.kind, ElementKind::Wall(w) if w.level == e.id))
+        })
+        .min_by(|a, b| {
+            let d = |l: &crate::Level| (l.elevation - elevation).abs();
+            d(a.1).total_cmp(&d(b.1))
+        })
+        .map(|(e, _)| e.id);
+    let below = elevation < -1e-6 && buried_at(model, nearest, elevation, 3.0).underground();
+    // the levels between the ground and this one, on its side of it
+    let mut i = 1 + model
+        .levels()
+        .filter(|(e, l)| {
+            if below {
+                l.elevation > elevation + 1e-6 && underground(model, e.id)
+            } else {
+                l.elevation < elevation - 1e-6 && !underground(model, e.id)
+            }
+        })
+        .count();
+    loop {
+        let name = if below { &down } else { &up }.replace("{}", &i.to_string());
         if !taken(&name) {
             return name;
         }
@@ -77,6 +253,10 @@ pub fn level_of(kind: &ElementKind) -> Option<ElementId> {
 pub fn rehost(e: &Element, to: ElementId, from_elevation: f64, to_elevation: f64) -> Element {
     let dz = from_elevation - to_elevation;
     let mut out = e.clone();
+    if let Some(f) = out.free.as_deref_mut() {
+        f.body.level = Some(to);
+        f.body.origin.z += dz;
+    }
     match &mut out.kind {
         ElementKind::Wall(w) => {
             w.level = to;
@@ -132,7 +312,10 @@ pub fn rehost(e: &Element, to: ElementId, from_elevation: f64, to_elevation: f64
         // one under a wall or a column sits below its host's base, which moves itself
         ElementKind::Footing(f) => {
             f.level = to;
-            if f.host.is_none() {
+            if let Some(o) = &mut f.base_offset {
+                // where it is, on the other level
+                *o -= dz;
+            } else if f.host.is_none() {
                 f.below -= dz;
             }
         }
@@ -190,6 +373,7 @@ pub fn rebase(model: &Model, e: &Element, from: ElementId, to: ElementId) -> Ele
             // a wall's height follows its top constraint as levels settle;
             // its attachments are to things on the old level
             w.attach_top.clear();
+            w.attach_base.clear();
             if let Some(h) = crate::walls::constrained_height(model, w) {
                 if h >= crate::walls::MIN_HEIGHT {
                     w.height = h;
@@ -210,6 +394,20 @@ pub fn rebase(model: &Model, e: &Element, from: ElementId, to: ElementId) -> Ele
                     }
                 };
             }
+        }
+        ElementKind::Escalator(x) => {
+            x.top_level = x.top_level.and_then(|t| shifted(model, from, to, t));
+        }
+        ElementKind::Lift(l) => {
+            l.top_level = l.top_level.and_then(|t| shifted(model, from, to, t));
+            l.stops = l
+                .stops
+                .drain(..)
+                .filter_map(|mut s| {
+                    s.level = shifted(model, from, to, s.level)?;
+                    Some(s)
+                })
+                .collect();
         }
         ElementKind::Shaft(s) => {
             s.level = to;
@@ -353,13 +551,15 @@ pub fn add(
     height: f64,
     plan: bool,
 ) -> (Transaction, ElementId, Option<ElementId>) {
-    let _ = model;
     let level = Element::new(name, ElementKind::Level(Level { elevation, height }));
     let id = level.id;
     let mut tx = Transaction::new("Add level").insert(level);
     let mut view = None;
     if plan {
-        let v = Element::new(format!("{name} plan"), ElementKind::View(View::plan(id)));
+        let v = Element::new(
+            plan_name(name),
+            ElementKind::View(plan_of(model, id, elevation)),
+        );
         view = Some(v.id);
         tx = tx.insert(v);
     }
@@ -410,15 +610,24 @@ pub fn duplicate(
     Some((tx, id))
 }
 
-/// Is `view` a name made from the level name `level`: the name itself, or
-/// it followed by more words ("Level 2 plan", "Level 2 plan - furniture")?
-/// Those follow the level when it is renamed; a name the user typed for the
-/// plan ("Roof terrace", or "Level 20 plan" for "Level 2") is left alone.
+/// Where in `view` the level name `level` stands as whole words: "1.NP"
+/// in "1.NP", "Pôdorys 1.NP" or "Level 2 plan - furniture" for "Level
+/// 2". Those names follow the level when it is renamed; a name the user
+/// typed for the plan ("Roof terrace", or "Level 20 plan" for "Level 2")
+/// is left alone.
+pub fn name_at(view: &str, level: &str) -> Option<usize> {
+    if level.is_empty() {
+        return None;
+    }
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric());
+    view.match_indices(level).map(|(i, _)| i).find(|&i| {
+        !word(view[..i].chars().next_back()) && !word(view[i + level.len()..].chars().next())
+    })
+}
+
+/// Is `view` a name made with the level name `level` (see [`name_at`])?
 pub fn named_after(view: &str, level: &str) -> bool {
-    !level.is_empty()
-        && view
-            .strip_prefix(level)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+    name_at(view, level).is_some()
 }
 
 /// Rename a level and the plan views named after it (see [`named_after`]).
@@ -436,9 +645,9 @@ pub fn rename(model: &Model, level: ElementId, name: &str) -> Transaction {
     tx = tx.replace(e.clone(), after);
     for v in plan_views(model, level) {
         let Some(ve) = model.get(v) else { continue };
-        if named_after(&ve.name, &old) {
+        if let Some(i) = name_at(&ve.name, &old) {
             let mut after = ve.clone();
-            after.name = format!("{name}{}", &ve.name[old.len()..]);
+            after.name = format!("{}{name}{}", &ve.name[..i], &ve.name[i + old.len()..]);
             tx = tx.replace(ve.clone(), after);
         }
     }
@@ -503,6 +712,31 @@ pub fn delete(model: &Model, level: ElementId, what: OnDelete) -> Transaction {
     tx = tx.remove_all_cascade(model, &gone);
     tx.ops.push(crate::Op::Remove(e.clone()));
     tx
+}
+
+/// What the plan of level `level` is called, in the interface's
+/// language: "Level 2 plan", "Pôdorys Podlažie 2".
+pub fn plan_name(level: &str) -> String {
+    crate::words::tr("{} plan").replace("{}", &crate::words::tr(level))
+}
+
+/// The plan of level `id` at `elevation`: cut 1.2 m above it, or, with
+/// the next level nearer than that (a level put inside a storey to cut
+/// it there), half way up to that one, so that the cut stays in what
+/// stands between them.
+pub fn plan_of(model: &Model, id: ElementId, elevation: f64) -> View {
+    let mut v = View::plan(id);
+    let next = model
+        .levels()
+        .filter(|(e, l)| e.id != id && l.elevation > elevation + 1e-6)
+        .map(|(_, l)| l.elevation - elevation)
+        .fold(f64::MAX, f64::min);
+    if let ViewKind::Plan { cut_height, .. } = &mut v.kind {
+        if next < *cut_height {
+            *cut_height = next / 2.0;
+        }
+    }
+    v
 }
 
 #[cfg(test)]
@@ -649,6 +883,11 @@ mod tests {
         assert!(named_after("Level 2", "Level 2"));
         assert!(!named_after("Level 20 plan", "Level 2"));
         assert!(!named_after("anything", ""));
+        assert!(named_after("Pôdorys 1.NP", "1.NP"));
+        assert_eq!(
+            name_at("Pôdorys 1.NP - nábytok", "1.NP"),
+            Some("Pôdorys ".len())
+        );
     }
 
     /// The sample house with two more storeys: levels at 0, 3, 6 and 9 m.
@@ -858,5 +1097,80 @@ mod tests {
             panic!()
         };
         assert_eq!((copy.start, copy.end), (w.start, w.end));
+    }
+}
+
+#[cfg(test)]
+mod underground_tests {
+    use super::*;
+    use crate::{Site, Wall};
+    use glam::DVec3;
+
+    /// A 10 × 8 m house with its walls on a level called `name` at `z`,
+    /// a cross wall in it, and the ground at `ground` (left, right).
+    fn house(name: &str, z: f64, ground: Option<(f64, f64)>) -> (Model, ElementId) {
+        let level = |n: &str, elevation| {
+            Element::new(
+                n,
+                ElementKind::Level(Level {
+                    elevation,
+                    height: 3.0,
+                }),
+            )
+        };
+        let (low, up) = (level(name, z), level("upper", z + 3.0));
+        let (id, top) = (low.id, up.id);
+        let c = [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)].map(DVec2::from);
+        let mut tx = Transaction::new("t").insert(low).insert(up);
+        let mut wall = |a, b| {
+            let w = Wall::new(id, a, b, 0.3, 3.0);
+            tx = std::mem::replace(&mut tx, Transaction::new("t"))
+                .insert(Element::new("W", ElementKind::Wall(w)));
+        };
+        for i in 0..4 {
+            wall(c[i], c[(i + 1) % 4]);
+        }
+        wall(DVec2::new(5.0, 0.0), DVec2::new(5.0, 8.0));
+        if let Some((l, r)) = ground {
+            let b = [(-5.0, -5.0), (15.0, -5.0), (15.0, 13.0), (-5.0, 13.0)].map(DVec2::from);
+            let mut s = Site::terrain(top, b.to_vec(), 0.0, 1.0);
+            if let crate::site::SiteForm::Terrain { points, .. } = &mut s.form {
+                *points = b
+                    .iter()
+                    .map(|p| DVec3::new(p.x, p.y, if p.x < 0.0 { l } else { r } - z - 3.0))
+                    .collect();
+            }
+            tx = tx.insert(Element::new("T", ElementKind::Site(s)));
+        }
+        let mut m = Model::new();
+        tx.apply(&mut m).unwrap();
+        (m, id)
+    }
+
+    #[test]
+    fn a_storey_is_underground_when_more_than_half_its_walls_are_in_the_ground() {
+        // the outer walls only: 36 m round, by 3 m
+        let (m, l) = house("A", -1.4, None);
+        let b = buried(&m, l).unwrap();
+        assert!((b.around - 108.0).abs() < 1e-6, "{b:?}");
+        assert!((b.covered - 36.0 * 1.4).abs() < 1e-6, "{b:?}");
+        assert!(!underground(&m, l), "1.4 of 3 m");
+        let (m, l) = house("A", -1.6, None);
+        assert!(underground(&m, l), "1.6 of 3 m");
+    }
+
+    #[test]
+    fn the_terrain_says_it_over_the_name_and_a_slope_is_measured_round_the_house() {
+        // no terrain: a storey's name stands
+        let (m, l) = house("1. PP", -1.2, None);
+        assert!(underground(&m, l));
+        // a slope from the floor to 2 m over it: a third of the walls
+        let (m, l) = house("1. PP", -2.0, Some((0.0, -2.0)));
+        let b = buried(&m, l).unwrap();
+        assert!(b.terrain && !underground(&m, l), "{b:?}");
+        assert!((b.covered / b.around - 1.0 / 3.0).abs() < 0.02, "{b:?}");
+        // level ground 0.5 m under the zero
+        let (m, l) = house("A", -1.8, Some((-0.5, -0.5)));
+        assert!(!underground(&m, l), "1.3 of 3 m");
     }
 }

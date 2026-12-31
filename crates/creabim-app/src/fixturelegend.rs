@@ -31,7 +31,7 @@ impl CreaBimApp {
             .id(egui::Id::new("fixtures.legend"))
             .open(&mut open)
             .default_pos(area.center() - Vec2::new(320.0, 220.0))
-            .default_size(Vec2::new(640.0, 440.0))
+            .default_size(crate::app::shell::at_least(Vec2::new(640.0, 440.0)))
             .constrain_to(area)
             .show(ctx, |ui| {
                 if rows.is_empty() {
@@ -44,7 +44,7 @@ impl CreaBimApp {
                     if ui.button(t("Copy as text")).clicked() {
                         copy = true;
                     }
-                    ui.weak(t("The usual descriptions of plumbing drawings; a click on a mark picks its fixtures."));
+                    ui.weak(t("Taken from the plan: valves and pipe sizes drawn at each fixture; a click on a mark picks its fixtures."));
                 });
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     egui::Grid::new("fixtures.legend.grid")

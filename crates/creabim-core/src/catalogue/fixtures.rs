@@ -6,11 +6,12 @@
 //! ([`crate::fixture::connectors`]) sit where the model shows them.
 
 use super::{
-    appliance_white, ceramic, chrome, cuboid, cylinder, look, metal, soft_box, squircle, stack,
-    stainless, v2, v3, Build,
+    appliance_white, ceramic, chrome, cuboid, cylinder, look, metal, pre_wall, soft_box, squircle,
+    stack, stainless, v2, v3, wc_frame, Build,
 };
 use crate::fixture::{shape, slug, to_object_axes, Shape};
 use crate::objects::{CatalogueObject, Mount, ObjectCategory};
+use crate::prewall::PreWall;
 use crate::Hatch;
 use glam::DVec3;
 
@@ -82,6 +83,8 @@ fn washing_machine() -> CatalogueObject {
         ),
         false,
     );
+    // George 2026-11-22: the plan says what it is
+    b.text(v2(0.0, -s.depth / 2.0), "Práčka");
     finish(
         b,
         f,
@@ -157,7 +160,12 @@ fn bidet() -> CatalogueObject {
     )
 }
 
-fn wc_wall_hung() -> CatalogueObject {
+/// The wall-hung WC's catalogue key for a wall drawn by hand, and with its
+/// pre-wall.
+pub(crate) const WC_HUNG: &str = "pd-zavesne-wc-s-podomietkovou-nadrzkou";
+pub(crate) const WC_PREWALL: &str = "pd-zavesne-wc-s-podomietkovou-nadrzkou-prewall";
+
+pub(crate) fn wc_wall_hung(p: Option<&PreWall>) -> CatalogueObject {
     let f = "Závesné WC s podomietkovou nádržkou";
     let s = shape(f, None);
     let n = 32;
@@ -206,12 +214,37 @@ fn wc_wall_hung() -> CatalogueObject {
         ),
         false,
     );
+    if let Some(p) = p {
+        // the pan and its symbol out on the pre-wall's face
+        symbol(&mut b, &s);
+        b.shift(v3(0.0, -p.depth, 0.0));
+        wc_frame(&mut b, -p.depth, 0.25);
+        pre_wall(&mut b, p);
+        // water into the frame 1 m up, waste into its bend's foot
+        for (code, dn, x, y, z) in [("SV", 15, -0.17, 0.095, 1.0), ("K", 100, 0.0, 0.085, 0.06)] {
+            let y = y - p.depth;
+            b.add(
+                &format!("Connection {code} DN{dn}"),
+                metal("Brass", [196, 160, 92], 0.3),
+                cylinder(v2(x, y), 0.011, z - 0.02, z),
+                false,
+            );
+        }
+        return b.finish(
+            WC_PREWALL,
+            "WC, wall-hung, with its pre-wall",
+            "Wall-hung pan 360 × 530, rim 400 mm, on an installation frame (500 wide, 1120 high, 120 deep or more) with its concealed cistern and flush plate, in a plasterboard pre-wall 600 × 175 × 1200, its width, depth and height set in Properties; water DN 15 in the frame, waste DN 100",
+            ObjectCategory::Toilet,
+            ("IfcSanitaryTerminal", "TOILETPAN"),
+            Mount::Wall,
+        );
+    }
     finish(
         b,
         f,
         "WC, wall-hung with concealed cistern",
         "Wall-hung pan 360 × 530, rim 400 mm, on an installation frame in the wall (500 wide, 1120 high, 120 deep or more) with its concealed cistern and flush plate; water DN 15 in the frame, waste DN 100",
-        ObjectCategory::Bathroom,
+        ObjectCategory::Toilet,
         ("IfcSanitaryTerminal", "TOILETPAN"),
         Mount::Wall,
     )
@@ -248,53 +281,23 @@ fn urinal() -> CatalogueObject {
         f,
         "Urinal",
         "Wall-hung urinal with a flush valve, rim at 650 mm",
-        ObjectCategory::Bathroom,
+        ObjectCategory::Toilet,
         ("IfcSanitaryTerminal", "URINAL"),
         Mount::Wall,
     )
 }
 
+/// The towel radiator: a KORADO KORALUX LINEAR CLASSIC-M 1220.500 under
+/// PilonDesigner's family key, so the drawings and connections know it.
 fn towel_radiator() -> CatalogueObject {
-    let f = "Kúpeľňový rebrík";
-    let s = shape(f, None);
-    let mut b = Build::new();
-    let y = -0.07;
-    let x = s.width / 2.0 - 0.02;
-    for (part, cx) in [("Left rail", -x), ("Right rail", x)] {
-        b.add(
-            part,
-            appliance_white(),
-            cylinder(v2(cx, y), 0.015, s.bottom, s.height),
-            false,
-        );
+    let mut c = super::towels::TowelRail {
+        height: 1220,
+        length: 500,
+        range: 0,
     }
-    let bars = 12;
-    for i in 0..bars {
-        let z = s.bottom + 0.06 + (s.height - s.bottom - 0.12) * i as f64 / (bars - 1) as f64;
-        b.add(
-            "Bar",
-            appliance_white(),
-            cuboid(v3(-x, y - 0.011, z - 0.011), v3(x, y + 0.011, z + 0.011)),
-            false,
-        );
-    }
-    for z in [s.bottom + 0.1, s.height - 0.1] {
-        b.add(
-            "Bracket",
-            appliance_white(),
-            cuboid(v3(-x - 0.01, y, z - 0.01), v3(-x + 0.01, 0.0, z + 0.01)),
-            false,
-        );
-    }
-    finish(
-        b,
-        f,
-        "Towel radiator",
-        "Bathroom ladder radiator 500 × 1200 with its heating supply and return",
-        ObjectCategory::Hvac,
-        ("IfcSpaceHeater", "RADIATOR"),
-        Mount::Wall,
-    )
+    .object_of(&super::towels::built_in_ranges()[0]);
+    c.key = format!("pd-{}", slug("Kúpeľňový rebrík"));
+    c
 }
 
 fn manifold() -> CatalogueObject {
@@ -415,7 +418,8 @@ pub fn starters() -> Vec<CatalogueObject> {
         washing_machine(),
         dishwasher(),
         bidet(),
-        wc_wall_hung(),
+        wc_wall_hung(Some(&PreWall::default())),
+        wc_wall_hung(None),
         urinal(),
         towel_radiator(),
         manifold(),
