@@ -1,14 +1,19 @@
-//! A building pit's back-fill (George 2026-12-03, "Zásyp"): what of the
-//! pit under the ground the house does not take, filled again in layers
-//! from the bottom up, each of a material from the library and so thick,
-//! the top one up to the ground. Outside the house and under its floor
-//! (between the footings) apart, each with its own layers. The pit is dug
-//! out of the ground's solid, so a section shows it filled in layers.
+//! The earthworks' solids. A building pit only digs (George 2026-12-31):
+//! it is taken out of the ground's solid and nothing is put back by it.
+//! Levelling the ground cuts it down where it was higher and fills it
+//! where it was lower or a pit was dug, up to its height, round the house
+//! and up to the underside of its floor, each in layers of a material
+//! from the library, from the top down.
+//!
+//! Projects from before keep the fill set on their pit (George
+//! 2026-12-03, "Zásyp"), its layers from the bottom up; it never rises
+//! above the ground, levelled or as it was.
 
 use crate::scene::{boolean_mesh_anew as boolean_mesh, closed_volume, SceneItem, PLAIN_SURFACE};
 use crate::triangulate::triangulate;
 use crate::TriMesh;
-use creabim_core::site::{FillLayer, SiteForm};
+use creabim_core::earthworks::{fill_order, touch, Work};
+use creabim_core::site::{FillLayer, Site, SiteForm};
 use creabim_core::{members, BoolOp, ElementId, ElementKind, LayerFunction, Model};
 use glam::{DVec2, DVec3};
 
@@ -50,6 +55,23 @@ fn body(outline: &[DVec2], z: f64, slope: f64, reach: f64) -> TriMesh {
         let e = pts[j] - pts[i];
         let nrm = DVec3::new(e.y, -e.x, 0.0).normalize_or_zero();
         m.add_polygon(&quad, &[[0, 1, 2], [0, 2, 3]], nrm);
+    }
+    m
+}
+
+/// The solid under a levelled place: its outline at `z`, its sides
+/// sloping 1:`slope` out down to `low`.
+fn mound(outline: &[DVec2], z: f64, slope: f64, low: f64) -> TriMesh {
+    // a pit's body upside down
+    let mut m = body(outline, 0.0, slope, z - low);
+    for p in &mut m.positions {
+        p[2] = z as f32 - p[2];
+    }
+    for n in &mut m.normals {
+        n[2] = -n[2];
+    }
+    for t in m.indices.chunks_exact_mut(3) {
+        t.swap(1, 2);
     }
     m
 }
@@ -101,8 +123,8 @@ fn overlap(a: (DVec3, DVec3), b: (DVec3, DVec3)) -> bool {
         && b.0.z < a.1.z
 }
 
-/// The pits with a back-fill set: (pit, its outline, bottom, slope, fill
-/// outside, fill under the floor).
+/// The pits: (pit, its outline, bottom, slope, its own fill outside and
+/// under the floor, none in new projects).
 #[allow(clippy::type_complexity)]
 fn pits(
     model: &Model,
@@ -126,7 +148,7 @@ fn pits(
                     fill,
                     fill_under,
                     ..
-                } if boundary.len() > 2 && !(fill.is_empty() && fill_under.is_empty()) => Some((
+                } if boundary.len() > 2 => Some((
                     e.id,
                     boundary.clone(),
                     members::elevation(model, s.level) + bottom,
@@ -139,6 +161,63 @@ fn pits(
             _ => None,
         })
         .collect()
+}
+
+/// The places levelled: (id, its numbers, layers outside the house, under
+/// its floor), in the order they are filled.
+fn levelled(model: &Model) -> Vec<(ElementId, Work, Vec<FillLayer>, Vec<FillLayer>)> {
+    let all: Vec<_> = model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            ElementKind::Site(s) => {
+                let w = Work::of(model, s).filter(|w| !w.pit && w.outline.len() > 2)?;
+                let (out, under) = layers_of(model, s);
+                Some((e.id, w, out, under))
+            }
+            _ => None,
+        })
+        .collect();
+    let works: Vec<&Work> = all.iter().map(|l| &l.1).collect();
+    fill_order(&works)
+        .into_iter()
+        .map(|i| all[i].clone())
+        .collect()
+}
+
+/// An earthwork's layers outside the house and under its floor. Levelling
+/// without any is filled with what the ground is of, and under the floor
+/// with the same as outside.
+fn layers_of(model: &Model, s: &Site) -> (Vec<FillLayer>, Vec<FillLayer>) {
+    let SiteForm::Earthwork {
+        pit,
+        fill,
+        fill_under,
+        ..
+    } = &s.form
+    else {
+        return (vec![], vec![]);
+    };
+    if *pit {
+        return (fill.clone(), fill_under.clone());
+    }
+    let out = if fill.is_empty() {
+        let material = model.iter().find_map(|e| match &e.kind {
+            ElementKind::Site(t) if matches!(t.form, SiteForm::Terrain { .. }) => Some(t.material),
+            _ => None,
+        });
+        vec![FillLayer {
+            material: material.flatten(),
+            thickness: 0.0,
+        }]
+    } else {
+        fill.clone()
+    };
+    let under = if fill_under.is_empty() {
+        out.clone()
+    } else {
+        fill_under.clone()
+    };
+    (out, under)
 }
 
 /// The house's floors on the ground (slabs at ±0,000 + 0,5 m or below):
@@ -407,6 +486,331 @@ fn below_ground(model: &Model, lo: DVec2, hi: DVec2, z0: f64) -> Option<TriMesh>
     Some(m)
 }
 
+/// The ground as it was, a closed solid for each terrain round `lo`–`hi`
+/// in plan, down to `z0`: the very triangles the terrain is drawn with,
+/// so a fill lies on it with no gap.
+fn grounds_as_were(model: &Model, lo: DVec2, hi: DVec2, z0: f64) -> Vec<TriMesh> {
+    let mut out = vec![];
+    for e in model.iter() {
+        let ElementKind::Site(s) = &e.kind else {
+            continue;
+        };
+        if !matches!(s.form, SiteForm::Terrain { .. }) {
+            continue;
+        }
+        let (pts, tris) = crate::parts::top_mesh_as_was(model, s);
+        let tris: Vec<[usize; 3]> = tris
+            .into_iter()
+            .filter(|t| {
+                let p = t.map(|i| pts[i].truncate());
+                let (a, b) = (p[0].min(p[1]).min(p[2]), p[0].max(p[1]).max(p[2]));
+                a.cmple(hi).all() && b.cmpge(lo).all()
+            })
+            .map(|t| {
+                // every face looks up
+                let p = t.map(|i| pts[i].truncate());
+                if (p[1] - p[0]).perp_dot(p[2] - p[0]) < 0.0 {
+                    [t[0], t[2], t[1]]
+                } else {
+                    t
+                }
+            })
+            .collect();
+        if tris.is_empty() {
+            continue;
+        }
+        let edges: std::collections::HashSet<(usize, usize)> = tris
+            .iter()
+            .flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])])
+            .collect();
+        let mut m = TriMesh::default();
+        for t in &tris {
+            let p = t.map(|i| pts[i]);
+            m.add_polygon(&p, &[[0, 1, 2]], (p[1] - p[0]).cross(p[2] - p[0]));
+            let b = p.map(|p| p.truncate().extend(z0));
+            m.add_polygon(&b, &[[0, 2, 1]], -DVec3::Z);
+            for k in 0..3 {
+                let (i, j) = (t[k], t[(k + 1) % 3]);
+                if edges.contains(&(j, i)) {
+                    continue;
+                }
+                let (a, b) = (pts[i], pts[j]);
+                let d = b - a;
+                m.add_polygon(
+                    &[a.truncate().extend(z0), b.truncate().extend(z0), b, a],
+                    &[[0, 1, 2], [0, 2, 3]],
+                    DVec3::new(d.y, -d.x, 0.0),
+                );
+            }
+        }
+        out.push(m);
+    }
+    out
+}
+
+/// `a` less `b`, `a` as it is where they do not meet or the cut fails.
+fn less(a: TriMesh, b: &TriMesh) -> TriMesh {
+    let Some((ab, bb)) = mesh_box(&a).zip(mesh_box(b)) else {
+        return a;
+    };
+    if !overlap(ab, bb) {
+        return a;
+    }
+    let c = boolean_mesh(&a, b, BoolOp::Difference);
+    if within(&c, ab) {
+        c
+    } else {
+        a
+    }
+}
+
+/// What `a` and `b` share; nothing where they do not meet.
+fn both(a: &TriMesh, b: &TriMesh) -> TriMesh {
+    if mesh_box(a)
+        .zip(mesh_box(b))
+        .is_some_and(|(a, b)| overlap(a, b))
+    {
+        boolean_mesh(a, b, BoolOp::Intersection)
+    } else {
+        TriMesh::default()
+    }
+}
+
+fn lowered(m: &TriMesh, d: f64) -> TriMesh {
+    let mut m = m.clone();
+    for p in &mut m.positions {
+        p[2] -= d as f32;
+    }
+    m
+}
+
+/// The look of a fill of `material`.
+fn look(model: &Model, material: Option<ElementId>) -> ([f32; 3], [f32; 3]) {
+    material
+        .and_then(|m| match &model.get(m)?.kind {
+            ElementKind::Material(m) => Some((m.color, m.surface())),
+            _ => None,
+        })
+        .unwrap_or(([0.62, 0.55, 0.45], PLAIN_SURFACE))
+}
+
+/// A layer of a fill as the scene draws it.
+fn layer_item(
+    model: &Model,
+    id: ElementId,
+    index: usize,
+    material: Option<ElementId>,
+    mesh: TriMesh,
+) -> SceneItem {
+    let (color, surface) = look(model, material);
+    SceneItem {
+        id,
+        mesh,
+        color,
+        surface,
+        ghost: false,
+        layer: Some(crate::scene::LayerPart {
+            index,
+            material,
+            function: LayerFunction::Substrate,
+            core: false,
+            priority: 9,
+        }),
+        finish: None,
+    }
+}
+
+/// The fill of the levelled places, on the ground as dug, round the house
+/// and what is filled already (`more`).
+fn level_fill(
+    model: &Model,
+    items: &[SceneItem],
+    floors: &[(Vec<DVec2>, f64)],
+    pits: &[(Vec<DVec2>, f64, f64)],
+    more: &mut Vec<SceneItem>,
+) {
+    let places = levelled(model);
+    for (id, w, layers, layers_under) in &places {
+        // the pits it reaches into
+        let mine: Vec<&(Vec<DVec2>, f64, f64)> =
+            pits.iter().filter(|p| touch(&p.0, &w.outline)).collect();
+        if w.to_ground && mine.is_empty() {
+            continue;
+        }
+        let bounds = |r: f64| {
+            w.outline
+                .iter()
+                .chain(mine.iter().flat_map(|p| p.0.iter()))
+                .fold(
+                    (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY)),
+                    |(a, b), p| (a.min(*p - r), b.max(*p + r)),
+                )
+        };
+        // the ground's heights near it: how deep the fill may go
+        let heights = |r: f64| {
+            let (lo, hi) = bounds(r);
+            grounds_as_were(model, lo, hi, -1e4)
+                .iter()
+                .flat_map(|m| m.positions.iter().map(|p| p[2] as f64))
+                .filter(|z| *z > -9e3)
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), z| {
+                    (a.min(z), b.max(z))
+                })
+        };
+        let (glo, ghi) = heights(1.0);
+        if !glo.is_finite() {
+            continue;
+        }
+        let pit_low = mine.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+        let steep = mine.iter().map(|p| p.2).fold(w.slope, f64::max);
+        let r = 1.0 + steep * (ghi.max(w.z) - glo.min(pit_low)).abs();
+        let (glo, ghi) = heights(r);
+        let low = glo.min(pit_low) - 0.1;
+        let (lo2, hi2) = bounds(r + 1.0);
+        let top = ghi.max(w.z) + 0.2;
+        let was = grounds_as_were(model, lo2, hi2, low - 1.0);
+        let bodies: Vec<TriMesh> = pits
+            .iter()
+            .filter(|p| p.1 < top)
+            .map(|p| body(&p.0, p.1, p.2, top - p.1))
+            .collect();
+        let dug: Vec<TriMesh> = was
+            .iter()
+            .map(|g| bodies.iter().fold(g.clone(), less))
+            .collect();
+        // outside the house: down from its height to the ground as dug…
+        let mut out: Vec<TriMesh> = vec![];
+        if !w.to_ground {
+            let mut m = mound(&w.outline, w.z, w.slope, low);
+            // not past the ground's edge
+            let edge = model.iter().find_map(|e| match &e.kind {
+                ElementKind::Site(s) if matches!(s.form, SiteForm::Terrain { .. }) => s.boundary(),
+                _ => None,
+            });
+            if let Some(b) = edge.filter(|b| {
+                m.positions.iter().any(|p| {
+                    !creabim_core::polygon::contains(b, DVec2::new(p[0] as f64, p[1] as f64))
+                })
+            }) {
+                m = both(&m, &prism(b, low - 1.0, top + 1.0));
+            }
+            out.push(dug.iter().fold(m, less));
+        }
+        // …and the rest of the pits it reaches into, up to the ground as
+        // it was or as it cuts it
+        for (k, p) in mine.iter().enumerate() {
+            let hole = body(&p.0, p.1, p.2, top - p.1);
+            for g in &was {
+                let mut m = both(&hole, g);
+                if !w.to_ground {
+                    m = less(m, &body(&w.outline, w.z, w.slope, (top - w.z).max(0.1)));
+                }
+                for q in &mine[..k] {
+                    m = less(m, &body(&q.0, q.1, q.2, top - q.1));
+                }
+                for o in places.iter().filter(|o| o.0 != *id) {
+                    m = less(m, &prism(&o.1.outline, low - 1.0, top + 1.0));
+                }
+                for o in &out {
+                    m = less(m, o);
+                }
+                if !m.is_empty() {
+                    out.push(m);
+                }
+            }
+        }
+        // under the floors, inside the outline, up to their undersides
+        let mut under: Vec<(TriMesh, f64)> = vec![];
+        let mut before: Vec<TriMesh> = vec![];
+        for (f, bottom) in floors {
+            if *bottom <= low || !touch(f, &w.outline) {
+                continue;
+            }
+            let own = both(
+                &prism(f, low, *bottom),
+                &prism(&w.outline, low - 1.0, bottom + 1.0),
+            );
+            let mut m = before.iter().fold(own, less);
+            m = dug.iter().fold(m, less);
+            if w.to_ground {
+                m = was.iter().fold(TriMesh::default(), |mut a, g| {
+                    a.append(&both(&m, g));
+                    a
+                });
+            }
+            before.push(prism(&shrunk(f, 0.001), low - 2.0, top + 50.0));
+            under.push((m, *bottom));
+        }
+        // the floors not in the outline: nothing is filled under them
+        let tall: Vec<TriMesh> = floors
+            .iter()
+            .map(|(f, _)| prism(&shrunk(f, 0.001), low - 2.0, top + 50.0))
+            .collect();
+        let placed: Vec<TriMesh> = more.iter().map(|m| m.mesh.clone()).collect();
+        let around = (
+            lo2.extend(low - 1.0),
+            hi2.extend(floors.iter().map(|f| f.1).fold(top, f64::max)),
+        );
+        let house = house_solids(model, items, around);
+        let clear = |m: TriMesh| {
+            let m = placed.iter().fold(m, less);
+            house.iter().fold(m, less)
+        };
+        let out: Vec<(TriMesh, f64)> = out
+            .into_iter()
+            .map(|m| (clear(tall.iter().fold(m, less)), w.z))
+            .collect();
+        let under: Vec<(TriMesh, f64)> = under.into_iter().map(|(m, z)| (clear(m), z)).collect();
+        for (pieces, layers, base, inside) in [
+            (&out, layers, 0usize, false),
+            (&under, layers_under, 100, true),
+        ] {
+            let mut deep = 0.0;
+            for (i, l) in layers.iter().enumerate() {
+                let last = i + 1 == layers.len() || l.thickness <= 0.0;
+                let mut mesh = TriMesh::default();
+                for (m, z) in pieces {
+                    let mut m = m.clone();
+                    if w.to_ground {
+                        // measured down from the ground as it was
+                        if i > 0 {
+                            m = was.iter().fold(TriMesh::default(), |mut a, g| {
+                                a.append(&both(&m, &lowered(g, deep)));
+                                a
+                            });
+                        }
+                        if !last {
+                            m = was
+                                .iter()
+                                .fold(m, |m, g| less(m, &lowered(g, deep + l.thickness)));
+                        }
+                    } else if i > 0 || !last {
+                        let up = if i == 0 { top + 60.0 } else { z - deep };
+                        let down = if last {
+                            low - 3.0
+                        } else {
+                            z - deep - l.thickness
+                        };
+                        m = both(&m, &block(lo2, hi2, down, up));
+                    }
+                    for c in components(&m) {
+                        if closed_volume(&c) > 0.005 && (inside || !under_floors(&c, floors)) {
+                            mesh.append(&c);
+                        }
+                    }
+                }
+                if !mesh.is_empty() {
+                    more.push(layer_item(model, *id, base + i, l.material, mesh));
+                }
+                if last {
+                    break;
+                }
+                deep += l.thickness;
+            }
+        }
+    }
+}
+
 /// A fingerprint of what a pit's fill is built from: the pits, the
 /// ground's and the house's solids near them. Rebuilding the fill takes
 /// seconds of booleans; an edit elsewhere keeps the last one.
@@ -448,7 +852,7 @@ static CACHE: std::sync::Mutex<Vec<Cached>> = std::sync::Mutex::new(Vec::new());
 /// are: added to `items`, the scene built so far (the house's solids in
 /// it, the fill going round them).
 pub fn add(model: &Model, items: &mut Vec<SceneItem>) {
-    if pits(model).is_empty() {
+    if pits(model).is_empty() && levelled(model).is_empty() {
         return;
     }
     let key = fingerprint(model, items);
@@ -482,9 +886,40 @@ pub fn add(model: &Model, items: &mut Vec<SceneItem>) {
 /// `items`).
 fn build(model: &Model, items: &[SceneItem]) -> (Vec<SceneItem>, Vec<(usize, TriMesh)>) {
     let pits = pits(model);
+    let holes: Vec<(Vec<DVec2>, f64, f64)> = pits.iter().map(|p| (p.1.clone(), p.2, p.3)).collect();
     let mut cuts: Vec<(usize, TriMesh)> = vec![];
     let floors = floors(model, items);
     let mut more = vec![];
+    // where the ground is levelled its solid is taken as it was and cut
+    // down to each height; what is filled is a solid of its own
+    let cutting: Vec<Work> = levelled(model)
+        .into_iter()
+        .map(|l| l.1)
+        .filter(|w| !w.to_ground)
+        .collect();
+    if !cutting.is_empty() {
+        for (k, it) in items.iter().enumerate() {
+            let Some(ElementKind::Site(s)) = model.get(it.id).map(|e| &e.kind) else {
+                continue;
+            };
+            if !matches!(s.form, SiteForm::Terrain { .. }) || it.mesh.is_empty() {
+                continue;
+            }
+            let mut was = vec![SceneItem {
+                mesh: crate::parts::terrain_mesh_as_was(model, s),
+                ..it.clone()
+            }];
+            crate::scene::apply_cuts(model, &mut was);
+            let mut mesh = was.swap_remove(0).mesh;
+            for w in &cutting {
+                let Some(b) = mesh_box(&mesh) else { break };
+                if b.1.z > w.z {
+                    mesh = less(mesh, &body(&w.outline, w.z, w.slope, b.1.z - w.z + 0.2));
+                }
+            }
+            cuts.push((k, mesh));
+        }
+    }
     for (id, outline, z, slope, fill, under) in pits {
         // as high as the ground round it reaches, no higher: a body far
         // above the ground's top leaves the boolean cutting slivers
@@ -525,7 +960,7 @@ fn build(model: &Model, items: &[SceneItem]) -> (Vec<SceneItem>, Vec<(usize, Tri
                 None => cuts.push((k, boolean_mesh(&it.mesh, &pit, BoolOp::Difference))),
             }
         }
-        if !dug {
+        if !dug || (fill.is_empty() && under.is_empty()) {
             continue;
         }
         let ground: Option<TriMesh> = below_ground(
@@ -560,7 +995,22 @@ fn build(model: &Model, items: &[SceneItem]) -> (Vec<SceneItem>, Vec<(usize, Tri
                     }
                 })
             };
-            let low = less(prism(f, z - 1.0, *bottom), &tall);
+            let mut low = less(prism(f, z - 1.0, *bottom), &tall);
+            // never above the ground: raising it is for levelling
+            if let Some(g) = &ground {
+                let least = g
+                    .positions
+                    .iter()
+                    .filter(|p| p[2] as f64 > z - 1.9)
+                    .filter(|p| {
+                        creabim_core::polygon::contains(f, DVec2::new(p[0] as f64, p[1] as f64))
+                    })
+                    .map(|p| p[2] as f64)
+                    .fold(f64::INFINITY, f64::min);
+                if least < *bottom {
+                    low = both(&low, g);
+                }
+            }
             if !low.is_empty() && *bottom > z {
                 under_floor.push(low);
             }
@@ -637,28 +1087,7 @@ fn build(model: &Model, items: &[SceneItem]) -> (Vec<SceneItem>, Vec<(usize, Tri
                     }
                 }
                 if !cut.is_empty() {
-                    let material = l.material;
-                    let (color, surface) = material
-                        .and_then(|m| match &model.get(m)?.kind {
-                            ElementKind::Material(m) => Some((m.color, m.surface())),
-                            _ => None,
-                        })
-                        .unwrap_or(([0.62, 0.55, 0.45], PLAIN_SURFACE));
-                    more.push(SceneItem {
-                        id,
-                        mesh: cut,
-                        color,
-                        surface,
-                        ghost: false,
-                        layer: Some(crate::scene::LayerPart {
-                            index: base + i,
-                            material,
-                            function: LayerFunction::Substrate,
-                            core: false,
-                            priority: 9,
-                        }),
-                        finish: None,
-                    });
+                    more.push(layer_item(model, id, base + i, l.material, cut));
                 }
                 if last {
                     break;
@@ -668,18 +1097,23 @@ fn build(model: &Model, items: &[SceneItem]) -> (Vec<SceneItem>, Vec<(usize, Tri
             }
         }
     }
+    level_fill(model, items, &floors, &holes, &mut more);
     (more, cuts)
 }
 
-/// A back-fill layer's take-off: (pit, under the floor, layer, material,
+/// A fill layer's take-off: (pit or levelled place, under the floor, layer, material,
 /// volume m³), measured on `scene`.
 pub fn volumes(
     model: &Model,
     scene: &[SceneItem],
 ) -> Vec<(ElementId, bool, usize, Option<ElementId>, f64)> {
-    let pits: Vec<ElementId> = pits(model).into_iter().map(|p| p.0).collect();
+    let works: Vec<ElementId> = pits(model)
+        .into_iter()
+        .map(|p| p.0)
+        .chain(levelled(model).into_iter().map(|l| l.0))
+        .collect();
     let mut out: Vec<(ElementId, bool, usize, Option<ElementId>, f64)> = vec![];
-    for it in scene.iter().filter(|i| pits.contains(&i.id)) {
+    for it in scene.iter().filter(|i| works.contains(&i.id)) {
         let Some(l) = it.layer else { continue };
         let (under, i) = (l.index >= 100, l.index % 100);
         let v = closed_volume(&it.mesh);
@@ -703,20 +1137,20 @@ pub fn takeoff_lines(model: &Model, scene: &[SceneItem]) -> Vec<creabim_core::ta
         let Some(ElementKind::Site(s)) = model.get(id).map(|e| &e.kind) else {
             continue;
         };
-        let SiteForm::Earthwork {
-            fill, fill_under, ..
-        } = &s.form
-        else {
-            continue;
-        };
-        let layers = if under { fill_under } else { fill };
+        let pit = matches!(s.form, SiteForm::Earthwork { pit: true, .. });
+        let (out_layers, under_layers) = layers_of(model, s);
+        let layers = if under { under_layers } else { out_layers };
         let Some(l) = layers.get(i) else { continue };
         let name = material
             .and_then(|m| model.get(m))
             .map_or_else(|| tr("Back-fill"), |m| tr(&m.name));
         let top = i + 1 == layers.len() || l.thickness <= 0.0;
         let how = if top {
-            tr("up to the ground")
+            tr(if pit {
+                "up to the ground"
+            } else {
+                "down to the ground"
+            })
         } else {
             format!("{:.0} mm", l.thickness * 1000.0)
         };
@@ -827,5 +1261,167 @@ mod tests {
             "{:?}",
             lines[0].label
         );
+    }
+
+    /// A house of one slab 10 × 8 m, its underside at −0,3, on ground
+    /// falling from −0,2 to −1,2 m, with a pit to −1 under it.
+    fn on_a_slope(more: Vec<Site>) -> (Model, Vec<ElementId>) {
+        let lv = Element::new(
+            "1.NP",
+            ElementKind::Level(creabim_core::Level {
+                elevation: 0.0,
+                height: 3.0,
+            }),
+        );
+        let level = lv.id;
+        let rect = |a: f64, b: f64, c: f64, d: f64| {
+            creabim_core::polygon::rectangle(DVec2::new(a, b), DVec2::new(c, d))
+        };
+        let mut ground = Site::terrain(level, rect(-20.0, -20.0, 30.0, 28.0), 0.0, 3.0);
+        if let SiteForm::Terrain { points, .. } = &mut ground.form {
+            for x in 0..=10 {
+                for y in 0..=8 {
+                    let x = -20.0 + 5.0 * x as f64;
+                    let z = -0.2 - (x / 10.0).clamp(0.0, 1.0);
+                    points.push(DVec3::new(x, -20.0 + 6.0 * y as f64, z));
+                }
+            }
+        }
+        let slab: creabim_core::Slab = serde_json::from_value(serde_json::json!({
+            "level": level,
+            "boundary": rect(0.0, 0.0, 10.0, 8.0),
+            "thickness": 0.3,
+        }))
+        .unwrap();
+        let mut els = vec![
+            lv,
+            Element::new("Terén", ElementKind::Site(ground)),
+            Element::new("Doska", ElementKind::Slab(slab)),
+        ];
+        let mut ids = vec![];
+        for mut s in more {
+            s.level = level;
+            let e = Element::new("Práca", ElementKind::Site(s));
+            ids.push(e.id);
+            els.push(e);
+        }
+        (Model::from_elements(els).unwrap(), ids)
+    }
+
+    fn work(pit: bool, z: f64, fill: &[f64], under: &[f64]) -> Site {
+        let o = creabim_core::polygon::rectangle(DVec2::new(-1.0, -1.0), DVec2::new(11.0, 9.0));
+        let mut s = Site::earthwork(ElementId::new(), o, z, 1.0, pit);
+        let layers = |t: &[f64]| {
+            t.iter()
+                .map(|t| FillLayer {
+                    material: None,
+                    thickness: *t,
+                })
+                .collect::<Vec<_>>()
+        };
+        if let SiteForm::Earthwork {
+            fill: f,
+            fill_under: u,
+            ..
+        } = &mut s.form
+        {
+            *f = layers(fill);
+            *u = layers(under);
+        }
+        s
+    }
+
+    fn top_of(scene: &[SceneItem], id: ElementId) -> f64 {
+        scene
+            .iter()
+            .filter(|i| i.id == id)
+            .filter_map(|i| mesh_box(&i.mesh))
+            .fold(f64::NEG_INFINITY, |a, b| a.max(b.1.z))
+    }
+
+    #[test]
+    fn a_pit_only_digs() {
+        let (m, ids) = on_a_slope(vec![work(true, -1.0, &[], &[])]);
+        let (m0, _) = on_a_slope(vec![]);
+        let ground = |m: &Model| {
+            crate::scene::build_scene(m)
+                .iter()
+                .filter(|i| matches!(m.get(i.id).map(|e| &e.kind), Some(ElementKind::Site(_))))
+                .map(|i| closed_volume(&i.mesh))
+                .sum::<f64>()
+        };
+        let cut = creabim_core::earthworks::schedule(&m).1[0].cut;
+        let less = ground(&m0) - ground(&m);
+        assert!(
+            cut > 10.0 && (less - cut).abs() < 0.05 * cut,
+            "{less} {cut}"
+        );
+        assert!(
+            volumes(&m, &crate::scene::build_scene(&m)).is_empty(),
+            "{ids:?}"
+        );
+    }
+
+    #[test]
+    fn a_pits_old_fill_stays_under_the_ground() {
+        // the ground is at −1,2 on one side: the fill set on the pit used
+        // to rise there to the slab at −0,3 (RD Sklenár, George 2026-12-31)
+        let (m, ids) = on_a_slope(vec![work(true, -1.0, &[0.0], &[0.0])]);
+        let scene = crate::scene::build_scene(&m);
+        for i in scene.iter().filter(|i| i.id == ids[0]) {
+            for p in &i.mesh.positions {
+                let g = -0.2 - (p[0] as f64 / 10.0).clamp(0.0, 1.0);
+                assert!((p[2] as f64) < g + 0.02, "{p:?} above the ground {g}");
+            }
+        }
+        assert!(!volumes(&m, &scene).is_empty());
+    }
+
+    #[test]
+    fn levelling_fills_the_pit_and_up_to_its_height_in_layers() {
+        let (m, ids) = on_a_slope(vec![
+            work(true, -1.0, &[], &[]),
+            work(false, -0.1, &[0.2, 0.0], &[0.15, 0.3, 0.0]),
+        ]);
+        let scene = crate::scene::build_scene(&m);
+        let v = volumes(&m, &scene);
+        assert!(v.iter().all(|x| x.0 == ids[1]), "{v:?}");
+        assert_eq!(v.iter().filter(|x| !x.1).count(), 2, "{v:?}");
+        let under: Vec<f64> = v.iter().filter(|x| x.1).map(|x| x.4).collect();
+        assert_eq!(under.len(), 3, "{v:?}");
+        // under the whole slab: 80 m² × 0,15 and × 0,3
+        assert!((under[0] - 12.0).abs() < 0.1, "{v:?}");
+        assert!((under[1] - 24.0).abs() < 0.2, "{v:?}");
+        // up to its height, no higher
+        assert!((top_of(&scene, ids[1]) + 0.1).abs() < 1e-3);
+        // the solids and the schedule's cells agree
+        let t = &creabim_core::earthworks::schedule(&m).1;
+        assert_eq!((t[0].fill, t[0].backfill), (0.0, 0.0));
+        let all: f64 = v.iter().map(|x| x.4).sum();
+        let cells = t[1].fill + t[1].backfill;
+        assert!((all - cells).abs() < 0.03 * all, "{all} {cells} {t:?}");
+    }
+
+    #[test]
+    fn a_fill_up_to_the_ground_leaves_the_ground_as_it_was() {
+        let mut f = work(false, 5.0, &[0.2, 0.0], &[]);
+        if let SiteForm::Earthwork { to_ground, .. } = &mut f.form {
+            *to_ground = true;
+        }
+        let (m, ids) = on_a_slope(vec![work(true, -1.0, &[], &[]), f]);
+        let scene = crate::scene::build_scene(&m);
+        for i in scene.iter().filter(|i| i.id == ids[1]) {
+            for p in &i.mesh.positions {
+                let g = -0.2 - (p[0] as f64 / 10.0).clamp(0.0, 1.0);
+                assert!((p[2] as f64) < g + 0.02, "{p:?} above the ground {g}");
+            }
+        }
+        let all: f64 = volumes(&m, &scene).iter().map(|x| x.4).sum();
+        let t = &creabim_core::earthworks::schedule(&m).1[1];
+        assert!(
+            all > 1.0 && (all - t.backfill).abs() < 0.04 * all,
+            "{all} {t:?}"
+        );
+        assert!(t.fill < 1e-6, "{t:?}");
     }
 }

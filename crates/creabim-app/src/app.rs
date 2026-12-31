@@ -683,6 +683,7 @@ pub struct CreaBimApp {
     earthworks: Option<(
         Vec<creabim_core::earthworks::Row>,
         Vec<creabim_core::earthworks::Taken>,
+        Vec<(String, f64)>,
     )>,
     /// A note open in its own big editor window (MU26).
     note_editor: Option<ElementId>,

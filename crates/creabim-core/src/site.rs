@@ -86,9 +86,10 @@ pub enum SiteForm {
     },
     /// Earthworks (PilonDesigner's terrain edits): a building pit dug to
     /// `bottom` (above the level) with sides sloping 1:`slope` up to the
-    /// ground and back-filled after, so the ground stays; or (not `pit`) a
-    /// platform levelled at `bottom` with slopes to the ground round it,
-    /// which changes the ground for good. `topsoil` metres are stripped
+    /// ground, which only digs (George 2026-12-31); or (not `pit`) the
+    /// ground levelled at `bottom` with slopes to the ground round it,
+    /// which changes the ground for good: cut where it was higher, filled
+    /// in layers where it was lower or a pit was dug. `topsoil` metres are stripped
     /// first. See [`crate::earthworks`].
     Earthwork {
         boundary: Vec<DVec2>,
@@ -97,12 +98,19 @@ pub enum SiteForm {
         pit: bool,
         #[serde(default, skip_serializing_if = "is_zero")]
         topsoil: f64,
-        /// A pit's back-fill outside the house, from the bottom up: each
-        /// layer its material and thickness, the last up to the ground
-        /// (George 2026-12-03: "zasyp ... kombinovat v hrubkach").
+        /// Levelling fills only the pits under it, up to the ground as it
+        /// was, and `bottom` counts for nothing.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        to_ground: bool,
+        /// The fill outside the house, each layer its material and
+        /// thickness (George 2026-12-03: "zasyp ... kombinovat v
+        /// hrubkach"). Levelling: from the top down, the last down to the
+        /// ground or the pit's bottom. A pit of a project from before
+        /// 2026-12-31: from the bottom up, the last up to the ground.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         fill: Vec<FillLayer>,
-        /// The same under the house's floor, between its footings.
+        /// The same under the house's floor, between its footings;
+        /// levelling with none takes `fill`'s.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         fill_under: Vec<FillLayer>,
     },
@@ -286,9 +294,8 @@ impl Pattern {
     }
 }
 
-/// One layer of a pit's back-fill: its material from the library and how
-/// thick it is; the top layer runs up to the ground whatever its
-/// thickness.
+/// One layer of a fill: its material from the library and how thick it
+/// is; the last layer fills what is left whatever its thickness.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FillLayer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -403,6 +410,7 @@ impl Site {
                 slope,
                 pit,
                 topsoil: 0.0,
+                to_ground: false,
                 fill: vec![],
                 fill_under: vec![],
             },
@@ -438,7 +446,7 @@ impl Site {
             SiteForm::Area { .. } => "Hard landscape",
             SiteForm::Building { existing, .. } => existing.label(),
             SiteForm::Earthwork { pit: true, .. } => "Building pit",
-            SiteForm::Earthwork { .. } => "Platform",
+            SiteForm::Earthwork { .. } => "Ground levelling",
             SiteForm::Plant { form, .. } => form.label(),
         }
     }

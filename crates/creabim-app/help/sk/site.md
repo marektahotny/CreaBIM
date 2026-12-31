@@ -41,13 +41,22 @@ Ak balík obsahuje miestne aj S-JTSK súbory, použijú sa miestne; súbory v S-
 
 ### Zemné práce {#earthworks}
 
-Nástroj **Terén** kreslí aj zemné práce, ako úpravy terénu v PilonDesigneri: v jeho lište zvoľte **Stavebná jama** alebo **Plošina**, nastavte dno (alebo výšku) nad podlažím a sklony svahov 1:n a nakreslite obrys ako dosku.
+**Zemné práce** na karte *Kataster* majú nástroje v poradí, v akom sa práce robia. Každý sa kreslí ako obrys, rovnako ako doska, v pôdoryse výkopov.
 
-- **Stavebná jama** sa vykope po dno so svahmi stúpajúcimi k terénu a po dokončení stavby sa zasype: terén zostane pôvodný. Pôdorysy kreslia jej dno, hornú hranu svahov čiarkovane a šrafy svahov.
-- **Plošina** zarovná terén na svoju výšku so svahmi dolu alebo hore k okolitému terénu. Terén mení natrvalo: 3D pohľad aj vrstevnice ju sledujú.
-- Vo *Vlastnostiach*: druh, dno alebo výška, sklony svahov a hrúbka najprv zhrnutej ornice.
+1. **Výkop – stavebná jama** iba kope. Nakreslite obrys jej dna, nastavte dno nad podlažím a sklony svahov 1:n; svahy stúpajú k terénu. Kde je terén nižšie ako dno, tam nerobí nič. Pôdorys kreslí dno, hornú hranu svahov čiarkovane a šrafy svahov.
+2. Nakreslite základy a dosku.
+3. **Zrovnanie terénu a násypy** zrovná terén do výšky. Vyššie miesta odkope, nižšie dosype a jamy, do ktorých zasahuje, zasype celé. Obrys nakreslite aj so stavbou v ňom. Pre miesta v iných výškach nakreslite ďalšie zrovnania.
 
-**Zemné práce** na karte *Kataster* otvoria výkaz zemných prác: ornica, výkop plošín, jama, ryhy pod pásovými základmi a jamy pod pätkami, premiestnenie výkopku, spätný zásyp (jama mínus podzemná časť stavby), násyp a prebytok na skládku, každá položka s orientačným kódom KROS/Cenkros. Objemy sú rozdielom terénu pred a po úprave na jeho trojuholníkovej sieti, v bunkách 0,5 m. *Kopírovať do tabuľky* ich skopíruje s bodkočiarkami pre Excel alebo Cenkros.
+Vo *Vlastnostiach* zrovnania terénu:
+
+- **Násyp okolo stavby**: vrstvy zhora nadol, každá s materiálom a hrúbkou. Najnižšia siaha po terén alebo dno jamy.
+- **Násyp pod podlahou**: vrstvy od spodku dosky nadol. Ak nie sú zadané, použijú sa vrstvy okolo stavby.
+- **Dosypať po › Pôvodný terén**: iba zasype jamy; terén sa nemení.
+- Sklony svahov a hrúbka najprv zhrnutej ornice.
+
+Rezy a 3D pohľad ukazujú každú vrstvu v jej materiáli. Jama zo staršieho projektu si nechá zásyp, ktorý mala nastavený, ale nikdy nevystúpi nad terén.
+
+**Výkaz zemných prác** uvádza ornicu, odkop zrovnania, jamu, ryhy pod pásovými základmi a jamy pod pätkami, premiestnenie výkopku, zásyp jám, násyp nad pôvodným terénom a prebytok na skládku, každú položku s orientačným kódom KROS/Cenkros, a násypy podľa vrstiev a materiálov. Jama sa počíta ako zasypaná iba tam, kde je zasypaná vo výkrese. *Kopírovať do tabuľky* ho skopíruje s bodkočiarkami pre Excel alebo Cenkros.
 
 ## Spevnené plochy {#hard-landscape}
 

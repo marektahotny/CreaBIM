@@ -1,11 +1,12 @@
 //! Earthworks, ported from PilonDesigner's `earthworks.ts`:
 //!
 //! - a **building pit** is dug to its bottom with sides sloping 1:n up
-//!   to the ground, and back-filled once the building stands: the ground
-//!   stays as it was;
-//! - a **platform** levels the ground at its height with slopes 1:n down
-//!   or up to the ground round it: the ground changes for good, cut where
-//!   it was higher and filled where it was lower.
+//!   to the ground. It only digs (George 2026-12-31): where the ground
+//!   lies below its bottom it does nothing;
+//! - **levelling** sets the ground at its height with slopes 1:n down or
+//!   up to the ground round it: the ground changes for good, cut where it
+//!   was higher and filled where it was lower, the pits under it with it,
+//!   round the house and under its floor.
 //!
 //! The schedule of earthworks takes off topsoil stripping, the pit and
 //! the cut of platforms, trenches under strip footings and pits under pad
@@ -125,13 +126,15 @@ impl Ground {
 }
 
 /// An earthwork's numbers: its outline, height (absolute), slope 1:n,
-/// whether a pit, and topsoil depth.
+/// whether a pit, whether levelling only fills pits up to the ground as
+/// it was, and topsoil depth.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Work {
     pub outline: Vec<DVec2>,
     pub z: f64,
     pub slope: f64,
     pub pit: bool,
+    pub to_ground: bool,
     pub topsoil: f64,
 }
 
@@ -142,6 +145,7 @@ impl Work {
             bottom,
             slope,
             pit,
+            to_ground,
             topsoil,
             ..
         } = &s.form
@@ -153,6 +157,7 @@ impl Work {
             z: members::elevation(model, s.level) + bottom,
             slope: *slope,
             pit: *pit,
+            to_ground: *to_ground && !*pit,
             topsoil: *topsoil,
         })
     }
@@ -200,7 +205,9 @@ pub fn slope_ring(w: &Work, g: &Ground) -> Vec<(DVec2, DVec2, f64)> {
         .map(|(q, dir)| {
             let mut s = 0.0;
             let mut zt = g.at(q).unwrap_or(w.z);
-            if n > 0.0 {
+            // a pit's sides only rise to ground above its bottom, and
+            // filling up to the ground leaves it as it was
+            if n > 0.0 && !w.to_ground && !(w.pit && zt <= w.z) {
                 while s < 40.0 {
                     let t = q + dir * s;
                     let Some(zo) = g.at(t) else {
@@ -218,8 +225,8 @@ pub fn slope_ring(w: &Work, g: &Ground) -> Vec<(DVec2, DVec2, f64)> {
         .collect()
 }
 
-/// A terrain's spot heights (its level's) after the platforms on it: the
-/// points under a platform and its slopes give way to the platform's rim,
+/// A terrain's spot heights (its level's) after the levelling on it: the
+/// points under a levelled place and its slopes give way to its rim,
 /// its slopes' top edge and a grid on its top.
 pub fn edited_points(model: &Model, terrain: &Site) -> Option<Vec<DVec3>> {
     let SiteForm::Terrain {
@@ -235,7 +242,7 @@ pub fn edited_points(model: &Model, terrain: &Site) -> Option<Vec<DVec3>> {
             ElementKind::Site(s) => Work::of(model, s),
             _ => None,
         })
-        .filter(|w| !w.pit && w.outline.iter().any(|p| contains(boundary, *p)))
+        .filter(|w| !w.pit && !w.to_ground && w.outline.iter().any(|p| contains(boundary, *p)))
         .collect();
     if works.is_empty() {
         return None;
@@ -279,21 +286,216 @@ fn bounds(pts: &[DVec2]) -> (DVec2, DVec2) {
     )
 }
 
+/// How far `q` is from `w`'s outline; 0 inside it.
+fn off(w: &Work, q: DVec2) -> f64 {
+    if contains(&w.outline, q) {
+        return 0.0;
+    }
+    let n = w.outline.len();
+    (0..n)
+        .map(|i| crate::footing::segment_distance(q, w.outline[i], w.outline[(i + 1) % n]))
+        .fold(f64::INFINITY, f64::min)
+}
+
 /// A pit's surface at `q`: its bottom inside it, its slopes 1:n up to the
 /// ground round it, never above the ground.
 fn pit_surface(w: &Work, g: &Ground, q: DVec2) -> Option<f64> {
     let zo = g.at(q)?;
-    if contains(&w.outline, q) {
+    let d = off(w, q);
+    if d <= 0.0 {
         return Some(zo.min(w.z));
     }
     if w.slope <= 0.0 {
         return Some(zo);
     }
-    let n = w.outline.len();
-    let d = (0..n)
-        .map(|i| crate::footing::segment_distance(q, w.outline[i], w.outline[(i + 1) % n]))
-        .fold(f64::INFINITY, f64::min);
     Some(zo.min(w.z + d / w.slope))
+}
+
+/// The lowest ground, absolute, under an outline: what a pit's bottom has
+/// to lie below to dig all over. None off every terrain.
+pub fn lowest_ground(model: &Model, outline: &[DVec2]) -> Option<f64> {
+    let t = model.iter().find_map(|e| match &e.kind {
+        ElementKind::Site(s) if matches!(s.form, SiteForm::Terrain { .. }) => Some(s),
+        _ => None,
+    })?;
+    let g = Ground::of(model, t)?;
+    let rim = rim(outline, 1.0).into_iter().filter_map(|p| g.at(p.0));
+    let inner = g
+        .verts
+        .iter()
+        .filter(|v| contains(outline, v.truncate()))
+        .map(|v| v.z);
+    rim.chain(inner).min_by(f64::total_cmp)
+}
+
+/// Do two outlines overlap in plan?
+pub fn touch(a: &[DVec2], b: &[DVec2]) -> bool {
+    let cross = |p: DVec2, q: DVec2, r: DVec2, s: DVec2| {
+        let side = |a: DVec2, b: DVec2, c: DVec2| (b - a).perp_dot(c - a);
+        side(p, q, r) * side(p, q, s) < 0.0 && side(r, s, p) * side(r, s, q) < 0.0
+    };
+    a.iter().any(|p| contains(b, *p))
+        || b.iter().any(|p| contains(a, *p))
+        || (0..a.len()).any(|i| {
+            (0..b.len()).any(|j| cross(a[i], a[(i + 1) % a.len()], b[j], b[(j + 1) % b.len()]))
+        })
+}
+
+/// The order levelling is filled in: the highest first, its slopes lying
+/// under the lower ones beside it, filling up to the ground last.
+pub fn fill_order(works: &[&Work]) -> Vec<usize> {
+    let mut k: Vec<usize> = (0..works.len()).filter(|i| !works[*i].pit).collect();
+    k.sort_by(|a, b| {
+        let (a, b) = (works[*a], works[*b]);
+        a.to_ground.cmp(&b.to_ground).then(b.z.total_cmp(&a.z))
+    });
+    k
+}
+
+/// What is filled over one point: from the ground as dug up, each piece
+/// the index of the earthwork that fills it, from and to which height.
+struct Column {
+    /// The ground as it was.
+    ground: f64,
+    pieces: Vec<(usize, f64, f64)>,
+}
+
+/// An earthwork with a pit's own fill (outside, under the floor), kept
+/// from projects before 2026-12-31.
+struct Filled {
+    work: Work,
+    own: (bool, bool),
+}
+
+/// The fill over `q`, `floors` the house's floors on the ground (outline,
+/// underside) and `last` the finished ground.
+fn column(
+    works: &[Filled],
+    order: &[usize],
+    g: &Ground,
+    last: Option<f64>,
+    floors: &[(Vec<DVec2>, f64)],
+    q: DVec2,
+) -> Option<Column> {
+    let zo = g.at(q)?;
+    let mut cur = zo;
+    for f in works.iter().filter(|f| f.work.pit) {
+        cur = cur.min(pit_surface(&f.work, g, q)?);
+    }
+    let dug = cur;
+    let floor = floors
+        .iter()
+        .filter(|f| contains(&f.0, q))
+        .map(|f| f.1)
+        .fold(f64::INFINITY, f64::min);
+    let mut pieces = vec![];
+    let mut fill = |k: usize, top: f64, cur: &mut f64| {
+        if top > *cur + 1e-9 {
+            pieces.push((k, *cur, top));
+            *cur = top;
+        }
+    };
+    // a pit's own fill, up to the finished ground
+    for (k, f) in works.iter().enumerate().filter(|(_, f)| f.work.pit) {
+        let mine = pit_surface(&f.work, g, q)? < zo - 1e-9;
+        let done = last.unwrap_or(zo);
+        if mine && floor.is_finite() && f.own.1 {
+            fill(k, floor.min(done), &mut cur);
+        } else if mine && !floor.is_finite() && f.own.0 {
+            fill(k, done, &mut cur);
+        }
+    }
+    for &k in order {
+        let w = &works[k].work;
+        let d = off(w, q);
+        let top = if floor.is_finite() {
+            // under the floor: up to its underside, inside the outline
+            match (d <= 0.0, w.to_ground) {
+                (false, _) => continue,
+                (_, true) => floor.min(zo),
+                (_, false) => floor,
+            }
+        } else if d <= 0.0 {
+            if w.to_ground {
+                zo
+            } else {
+                w.z
+            }
+        } else {
+            let slope = |s: f64| {
+                if w.slope > 0.0 {
+                    d / w.slope * s
+                } else {
+                    s * 1e9
+                }
+            };
+            // a pit it reaches into is filled whole, but for what others
+            // level themselves
+            let pit = dug < zo - 1e-9
+                && works.iter().any(|p| {
+                    p.work.pit
+                        && touch(&p.work.outline, &w.outline)
+                        && pit_surface(&p.work, g, q).is_some_and(|z| z < zo - 1e-9)
+                })
+                && !order
+                    .iter()
+                    .any(|o| *o != k && contains(&works[*o].work.outline, q));
+            match (w.to_ground, pit) {
+                (true, true) => zo,
+                (true, false) => continue,
+                (false, true) => zo.min(w.z + slope(1.0)).max(w.z - slope(1.0)),
+                (false, false) => w.z - slope(1.0),
+            }
+        };
+        fill(k, top, &mut cur);
+    }
+    Some(Column { ground: zo, pieces })
+}
+
+/// The house's bodies a fill goes round: its footings and the straight
+/// walls standing below ±0,000 + 0,5 m, each its plan, underside and top.
+fn bodies(model: &Model) -> Vec<(Vec<DVec2>, f64, f64)> {
+    let mut out = vec![];
+    let strips = crate::footing::strip_outlines(model);
+    let joins = crate::wall_joins(model);
+    for e in model.iter() {
+        match &e.kind {
+            ElementKind::Footing(f) if f.kind != FootingKind::Pile => {
+                let top = f.top(model);
+                for o in crate::footing::outlines(model, e, Some(&strips)) {
+                    if o.len() > 2 {
+                        out.push((o, top - f.thickness, top));
+                    }
+                }
+            }
+            ElementKind::Wall(w) if !w.is_arc() => {
+                let z = crate::walls::base_z(model, w);
+                if z < 0.5 {
+                    let o = joins.get(&e.id).cloned().unwrap_or_default().footprint(w);
+                    out.push((o.to_vec(), z, f64::INFINITY));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Calls `f` for the middle of every cell of side `cell` inside `region`.
+fn cells(region: &[DVec2], cell: f64, mut f: impl FnMut(DVec2)) {
+    let (lo, hi) = bounds(region);
+    let mut x = lo.x + cell / 2.0;
+    while x < hi.x {
+        let mut y = lo.y + cell / 2.0;
+        while y < hi.y {
+            let q = DVec2::new(x, y);
+            if contains(region, q) {
+                f(q);
+            }
+            y += cell;
+        }
+        x += cell;
+    }
 }
 
 /// Cut and fill between two surfaces over `region`, and the area summed.
@@ -362,12 +564,29 @@ pub fn schedule(model: &Model) -> (Vec<Row>, Vec<Taken>) {
         ElementKind::Site(s) if matches!(s.form, SiteForm::Terrain { .. }) => Some(s),
         _ => None,
     });
-    let works: Vec<(ElementId, Work)> = model
+    let works: Vec<(ElementId, Filled)> = model
         .iter()
         .filter_map(|e| match &e.kind {
-            ElementKind::Site(s) => Work::of(model, s).map(|w| (e.id, w)),
+            ElementKind::Site(s) => {
+                let work = Work::of(model, s)?;
+                let own = match &s.form {
+                    SiteForm::Earthwork {
+                        pit: true,
+                        fill,
+                        fill_under,
+                        ..
+                    } => (!fill.is_empty(), !fill_under.is_empty()),
+                    _ => (false, false),
+                };
+                Some((e.id, Filled { work, own }))
+            }
             _ => None,
         })
+        .collect();
+    let pits: Vec<Work> = works
+        .iter()
+        .filter(|w| w.1.work.pit)
+        .map(|w| w.1.work.clone())
         .collect();
     let orig = terrain.and_then(|t| Ground::of(model, t));
     let fin = terrain.and_then(|t| {
@@ -391,82 +610,113 @@ pub fn schedule(model: &Model) -> (Vec<Row>, Vec<Taken>) {
             _ => None,
         })
         .collect();
-    let mut taken = vec![];
+    let mut taken: Vec<Taken> = vec![];
     let (mut topsoil, mut pit_cut, mut backfill, mut grade_cut, mut grade_fill) =
         (0.0, 0.0, 0.0, 0.0, 0.0);
-    let (mut pit_ids, mut grade_ids) = (vec![], vec![]);
+    let (mut pit_ids, mut grade_ids, mut back_ids) = (vec![], vec![], vec![]);
     if let Some(g) = &orig {
-        for (id, w) in &works {
+        let refs: Vec<&Work> = works.iter().map(|w| &w.1.work).collect();
+        let order = fill_order(&refs);
+        let dug = |q: DVec2| {
+            refs.iter()
+                .filter(|w| w.pit)
+                .try_fold(g.at(q)?, |z, w| Some(z.min(pit_surface(w, g, q)?)))
+        };
+        let mut region = vec![];
+        for (id, f) in &works {
+            let w = &f.work;
             let ring = slope_ring(w, g);
             let top: Vec<DVec2> = ring.iter().map(|r| r.1).collect();
-            let region = if top.len() > 2 {
+            let reach = if top.len() > 2 {
                 top
             } else {
                 w.outline.clone()
             };
-            let top_area = crate::polygon::signed_area2(&region).abs() / 2.0;
+            let top_area = crate::polygon::signed_area2(&reach).abs() / 2.0;
             let ts = top_area * w.topsoil;
             let area = crate::polygon::signed_area2(&w.outline).abs() / 2.0;
+            let cut = if w.pit {
+                diff_volume(&reach, &|q| g.at(q), &|q| pit_surface(w, g, q)).0
+            } else if w.to_ground {
+                0.0
+            } else {
+                // what a pit already dug is not cut again
+                diff_volume(&reach, &dug, &surf).0
+            };
+            let c = (cut - ts).max(0.0);
+            topsoil += ts;
             if w.pit {
-                let ps = |q: DVec2| pit_surface(w, g, q);
-                let (cut, _, _) = diff_volume(&region, &|q| g.at(q), &ps);
-                // what the building takes of the pit is not back-filled
-                let mut occupied = 0.0;
-                let (lo, hi) = bounds(&region);
-                let mut x = lo.x + CELL / 2.0;
-                while x < hi.x {
-                    let mut y = lo.y + CELL / 2.0;
-                    while y < hi.y {
-                        let q = DVec2::new(x, y);
-                        if contains(&region, q) {
-                            if let (Some(zo), Some(zn)) = (g.at(q), ps(q)) {
-                                let b = under
-                                    .iter()
-                                    .filter(|u| contains(&u.0, q))
-                                    .map(|u| u.1)
-                                    .fold(f64::INFINITY, f64::min);
-                                if zo > zn && b.is_finite() {
-                                    occupied += (zo - zn.max(b)).max(0.0) * CELL * CELL;
-                                }
-                            }
-                        }
-                        y += CELL;
-                    }
-                    x += CELL;
-                }
-                let c = (cut - ts).max(0.0);
-                let bf = (cut - occupied - ts).max(0.0);
-                taken.push(Taken {
-                    id: *id,
-                    pit: true,
-                    area,
-                    top_area,
-                    cut: c,
-                    fill: 0.0,
-                    backfill: bf,
-                    topsoil: ts,
-                });
-                topsoil += ts;
                 pit_cut += c;
-                backfill += bf;
                 pit_ids.push(*id);
             } else {
-                let (cut, fill, _) = diff_volume(&region, &|q| g.at(q), &surf);
-                let c = (cut - ts).max(0.0);
-                taken.push(Taken {
-                    id: *id,
-                    pit: false,
-                    area,
-                    top_area,
-                    cut: c,
-                    fill,
-                    backfill: 0.0,
-                    topsoil: ts,
-                });
-                topsoil += ts;
                 grade_cut += c;
-                grade_fill += fill;
                 grade_ids.push(*id);
+            }
+            region.extend(reach);
+            taken.push(Taken {
+                id: *id,
+                pit: w.pit,
+                area,
+                top_area,
+                cut: c,
+                fill: 0.0,
+                backfill: 0.0,
+                topsoil: ts,
+            });
+        }
+        // the fill: the pits' up to the ground as it was, and above it,
+        // less the house's footings and walls in it
+        if works
+            .iter()
+            .any(|w| !w.1.work.pit || w.1.own.0 || w.1.own.1)
+            && !region.is_empty()
+        {
+            let (lo, hi) = bounds(&region);
+            let all: Vec<Filled> = works.into_iter().map(|w| w.1).collect();
+            let at = |q: DVec2| column(&all, &order, g, surf(q), &under, q);
+            let mut add = |k: usize, zo: f64, a: f64, b: f64, m2: f64| {
+                taken[k].backfill += (b.min(zo) - a).max(0.0) * m2;
+                taken[k].fill += (b - a.max(zo)).max(0.0) * m2;
+            };
+            cells(&crate::polygon::rectangle(lo, hi), CELL, |q| {
+                for (c, (k, a, b)) in at(q)
+                    .iter()
+                    .flat_map(|c| c.pieces.iter().map(move |p| (c, *p)))
+                {
+                    add(k, c.ground, a, b, CELL * CELL);
+                }
+            });
+            // a strip is narrower than the cells: its own, finer
+            const FINE: f64 = 0.1;
+            for (o, z0, z1) in bodies(model) {
+                let m2 = crate::polygon::signed_area2(&o).abs() / 2.0;
+                let mut n = 0;
+                let mut parts = vec![];
+                cells(&o, FINE, |q| {
+                    n += 1;
+                    if let Some(c) = at(q) {
+                        for (k, a, b) in &c.pieces {
+                            let (a, b) = (a.max(z0), b.min(z1));
+                            if b > a {
+                                parts.push((*k, c.ground, a, b));
+                            }
+                        }
+                    }
+                });
+                for (k, zo, a, b) in parts {
+                    add(k, zo, a, b, -m2 / n as f64);
+                }
+            }
+            for t in taken.iter_mut() {
+                // the pit's stripped topsoil is spread again on its own
+                let own = if t.pit { t.topsoil } else { 0.0 };
+                t.backfill = (t.backfill - own).max(0.0);
+                t.fill = t.fill.max(0.0);
+                backfill += t.backfill;
+                grade_fill += t.fill;
+                if t.backfill > 0.0 {
+                    back_ids.push(t.id);
+                }
             }
         }
     }
@@ -489,7 +739,7 @@ pub fn schedule(model: &Model) -> (Vec<Row>, Vec<Taken>) {
                 .or_else(|| orig.as_ref().and_then(|g| g.at(c)))
                 .unwrap_or(-0.15);
             if let Some(g) = &orig {
-                for (_, w) in works.iter().filter(|(_, w)| w.pit) {
+                for w in &pits {
                     if let Some(zz) = pit_surface(w, g, c) {
                         z = z.min(zz);
                     }
@@ -541,7 +791,7 @@ pub fn schedule(model: &Model) -> (Vec<Row>, Vec<Taken>) {
         "Cut, unsupported, in soil class 3",
         "m3",
         grade_cut,
-        "ground before − levelled ground (cells 0.5 m)",
+        "ground before (as dug) − levelled ground (cells 0.5 m)",
         grade_ids.clone(),
     );
     row(
@@ -587,8 +837,8 @@ pub fn schedule(model: &Model) -> (Vec<Row>, Vec<Taken>) {
         "Back-filling pits, shafts, trenches and round buildings, compacted",
         "m3",
         backfill,
-        "the pit − the building's underground",
-        pit_ids,
+        "the pits filled again − the building's underground",
+        back_ids,
     );
     row(
         "fill",
@@ -596,7 +846,7 @@ pub fn schedule(model: &Model) -> (Vec<Row>, Vec<Taken>) {
         "Placing fill in embankments, spread and compacted",
         "m3",
         grade_fill,
-        "levelled ground − ground before (cells 0.5 m)",
+        "levelled ground − ground before − the building in it",
         grade_ids,
     );
     let away = dug - backfill - grade_fill - topsoil;
@@ -689,5 +939,56 @@ mod tests {
         assert!(pts
             .iter()
             .any(|p| p.truncate().length() < 3.0 && p.z.abs() < 1e-9));
+    }
+
+    #[test]
+    fn a_pit_above_low_ground_digs_and_fills_nothing() {
+        let m0 = crate::sample::sample_house();
+        let l = level(&m0);
+        // the pit's bottom a metre above the ground
+        let ground = Site::terrain(l, square(60.0, 30.0), -2.0, 0.5);
+        let m = with(
+            &m0,
+            vec![
+                ground.clone(),
+                Site::earthwork(l, square(60.0, 5.0), -1.0, 1.0, true),
+            ],
+        );
+        let (rows, taken) = schedule(&m);
+        let t = &taken[0];
+        assert_eq!((t.cut, t.fill, t.backfill), (0.0, 0.0, 0.0), "{t:?}");
+        assert!((t.top_area - t.area).abs() < 1e-6, "{t:?}");
+        assert!(!rows.iter().any(|r| r.key == "backfill" || r.key == "fill"));
+        assert!(edited_points(&m, &ground).is_none());
+    }
+
+    #[test]
+    fn only_levelling_fills_a_pit_and_above_the_ground() {
+        let m0 = crate::sample::sample_house();
+        let l = level(&m0);
+        let ground = Site::terrain(l, square(60.0, 30.0), -0.5, 0.5);
+        let pit = Site::earthwork(l, square(60.0, 5.0), -1.5, 1.0, true);
+        let (rows, dug) = schedule(&with(&m0, vec![ground.clone(), pit.clone()]));
+        assert!(!rows.iter().any(|r| r.key == "backfill"));
+        let hole = dug[0].cut;
+        // levelled 0,3 m above the ground, over the pit's bottom only: the
+        // pit is filled whole, its slopes too
+        let level_at = |to_ground: bool| {
+            let mut s = Site::earthwork(l, square(60.0, 5.0), -0.2, 1.0, false);
+            if let SiteForm::Earthwork { to_ground: t, .. } = &mut s.form {
+                *t = to_ground;
+            }
+            schedule(&with(&m0, vec![ground.clone(), pit.clone(), s])).1
+        };
+        let t = level_at(false);
+        assert_eq!((t[0].fill, t[0].backfill), (0.0, 0.0));
+        assert!((t[1].backfill - hole).abs() < 0.02 * hole, "{t:?}");
+        // a frustum 0,3 m high, 10 m at the top and 10,6 m at the foot
+        let exact = 0.3 / 3.0 * (100.0 + 112.36 + (100.0f64 * 112.36).sqrt());
+        assert!((t[1].fill - exact).abs() < 0.08 * exact, "{t:?} {exact}");
+        // up to the ground as it was: the pit alone
+        let t = level_at(true);
+        assert!((t[1].backfill - hole).abs() < 0.02 * hole, "{t:?}");
+        assert!(t[1].fill < 1e-6, "{t:?}");
     }
 }

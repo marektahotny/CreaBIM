@@ -208,7 +208,11 @@ pub(crate) fn signed_area(p: &[DVec2]) -> f64 {
 /// triangles.
 pub fn terrain_top_mesh(model: &Model, s: &Site) -> (Vec<DVec3>, Vec<[usize; 3]>) {
     let edited = edited(model, s);
-    let s = edited.as_ref().unwrap_or(s);
+    top_mesh_as_was(model, edited.as_ref().unwrap_or(s))
+}
+
+/// [`terrain_top_mesh`] of the ground as it was, before any levelling.
+pub(crate) fn top_mesh_as_was(model: &Model, s: &Site) -> (Vec<DVec3>, Vec<[usize; 3]>) {
     let SiteForm::Terrain {
         boundary, points, ..
     } = &s.form
@@ -282,7 +286,12 @@ fn edited(model: &Model, s: &Site) -> Option<Site> {
 
 fn terrain_mesh(model: &Model, s: &Site) -> TriMesh {
     let edited = edited(model, s);
-    let s = edited.as_ref().unwrap_or(s);
+    terrain_mesh_as_was(model, edited.as_ref().unwrap_or(s))
+}
+
+/// A terrain's solid before any levelling: what the scene digs the pits
+/// out of and lays the fill on (crate::backfill).
+pub(crate) fn terrain_mesh_as_was(model: &Model, s: &Site) -> TriMesh {
     let SiteForm::Terrain {
         boundary,
         top,
@@ -299,7 +308,7 @@ fn terrain_mesh(model: &Model, s: &Site) -> TriMesh {
         // to each area's underside, not through the ground's whole depth
         return slab_mesh_with_holes(boundary, &[], z + top, *thickness);
     }
-    let (pts, tris) = terrain_top_mesh(model, s);
+    let (pts, tris) = top_mesh_as_was(model, s);
     let mut m = TriMesh::default();
     add_smooth_top(&mut m, &pts, &tris);
     let low = pts.iter().map(|p| p.z).fold(f64::INFINITY, f64::min) - thickness;
@@ -494,7 +503,8 @@ pub fn site_meshes(model: &Model, s: &Site) -> Vec<(TriMesh, [f32; 3], bool)> {
                 true,
             )]
         }
-        // a pit is dug and filled again; a platform shapes the terrain
+        // a pit is dug out of the terrain, levelling cuts and fills it
+        // (crate::backfill)
         SiteForm::Earthwork { .. } => vec![],
         // an outline on the site plan's map
         SiteForm::Building { .. } => vec![],

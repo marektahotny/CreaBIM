@@ -755,6 +755,18 @@ impl CreaBimApp {
                     .icon("mountain")
                     .hint("A terrain through surveyed points (XYZ, TXT, PTS, CSV; S-JTSK too): its outline round them, each a spot height"),
             ],
+            "tab:site.earthworks" => vec![
+                Item::new("earthworks:pit", "1. Building pit")
+                    .icon("earthworks")
+                    .hint("Digs: draw the pit's outline at its bottom, its sides slope up to the ground. It never fills anything"),
+                Item::new("earthworks:level", "2. Ground levelling")
+                    .icon("terrain")
+                    .hint("After the footings: draw where the ground is set at a height. It cuts what is higher and fills what is lower and the pits, round the house and up to the underside of its floor, each in its own layers and materials. Draw more of them for places at other heights"),
+                Item::Separator,
+                Item::new("earthworks:schedule", "3. Schedule of earthworks")
+                    .icon("table-2")
+                    .hint("The schedule of earthworks: topsoil, the pit, the levelling's cut and fill, trenches, back-fill and haul, with KROS codes, and the fill by layer and material"),
+            ],
             "tab:site.place" => vec![
                 Item::new("site:place", "Place the building")
                     .icon("place-building")
@@ -2421,6 +2433,20 @@ impl CreaBimApp {
                     self.status = crate::i18n::tr(
                         "Utility network: click its bends, Enter or right-click ends it. Its kind (water, sewer, gas, power…), state and text are in Properties.",
                     );
+                }
+            }
+            // the Terrain tool digging or levelling (George 2026-12-31:
+            // which tool is for what)
+            "earthworks" if arg == "pit" || arg == "level" => {
+                if let Some(i) = Tool::ALL.iter().position(|t| *t == Tool::Terrain) {
+                    let kind = if arg == "pit" { 1 } else { 2 };
+                    crate::partstool::toggle_option(&mut self.plan, &format!("earth.{kind}"));
+                    self.run_action(ctx, &format!("tool:{i}"));
+                    self.status = crate::i18n::tr(if kind == 1 {
+                        "Building pit: draw the outline of its bottom. It only digs; its bottom and slopes are in the tool bar and in Properties."
+                    } else {
+                        "Ground levelling: draw the outline of the ground set at one height, the house in it too. Its height is in the tool bar, its layers in Properties."
+                    });
                 }
             }
             // the buildings that stand there already (George 2026-12-30)
