@@ -498,37 +498,6 @@ fn cells(region: &[DVec2], cell: f64, mut f: impl FnMut(DVec2)) {
     }
 }
 
-/// Cut and fill between two surfaces over `region`, and the area summed.
-fn diff_volume(
-    region: &[DVec2],
-    before: &dyn Fn(DVec2) -> Option<f64>,
-    after: &dyn Fn(DVec2) -> Option<f64>,
-) -> (f64, f64, f64) {
-    let (lo, hi) = bounds(region);
-    let (mut cut, mut fill, mut area) = (0.0, 0.0, 0.0);
-    let a = CELL * CELL;
-    let mut x = lo.x + CELL / 2.0;
-    while x < hi.x {
-        let mut y = lo.y + CELL / 2.0;
-        while y < hi.y {
-            let q = DVec2::new(x, y);
-            if contains(region, q) {
-                if let (Some(zo), Some(zn)) = (before(q), after(q)) {
-                    area += a;
-                    if zo > zn {
-                        cut += (zo - zn) * a;
-                    } else {
-                        fill += (zn - zo) * a;
-                    }
-                }
-            }
-            y += CELL;
-        }
-        x += CELL;
-    }
-    (cut, fill, area)
-}
-
 /// One earthwork taken off.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Taken {
@@ -541,6 +510,8 @@ pub struct Taken {
     pub fill: f64,
     pub backfill: f64,
     pub topsoil: f64,
+    /// Of the fill, what takes the stripped topsoil's place.
+    pub regained: f64,
 }
 
 /// A line of the schedule of earthworks.
@@ -617,14 +588,14 @@ pub fn schedule(model: &Model) -> (Vec<Row>, Vec<Taken>) {
     if let Some(g) = &orig {
         let refs: Vec<&Work> = works.iter().map(|w| &w.1.work).collect();
         let order = fill_order(&refs);
-        let dug = |q: DVec2| {
-            refs.iter()
-                .filter(|w| w.pit)
-                .try_fold(g.at(q)?, |z, w| Some(z.min(pit_surface(w, g, q)?)))
-        };
         let mut region = vec![];
-        for (id, f) in &works {
-            let w = &f.work;
+        // the pits first, then the levelling, each from the ground as
+        // those before it left it: no soil is counted twice
+        let mut turn: Vec<usize> = (0..works.len()).filter(|k| refs[*k].pit).collect();
+        turn.extend(&order);
+        let mut found: Vec<(usize, Taken)> = vec![];
+        for (n, &k) in turn.iter().enumerate() {
+            let (id, w) = (works[k].0, refs[k]);
             let ring = slope_ring(w, g);
             let top: Vec<DVec2> = ring.iter().map(|r| r.1).collect();
             let reach = if top.len() > 2 {
@@ -632,38 +603,59 @@ pub fn schedule(model: &Model) -> (Vec<Row>, Vec<Taken>) {
             } else {
                 w.outline.clone()
             };
-            let top_area = crate::polygon::signed_area2(&reach).abs() / 2.0;
-            let ts = top_area * w.topsoil;
-            let area = crate::polygon::signed_area2(&w.outline).abs() / 2.0;
-            let cut = if w.pit {
-                diff_volume(&reach, &|q| g.at(q), &|q| pit_surface(w, g, q)).0
-            } else if w.to_ground {
-                0.0
-            } else {
-                // what a pit already dug is not cut again
-                diff_volume(&reach, &dug, &surf).0
-            };
-            let c = (cut - ts).max(0.0);
-            topsoil += ts;
-            if w.pit {
-                pit_cut += c;
-                pit_ids.push(*id);
-            } else {
-                grade_cut += c;
-                grade_ids.push(*id);
-            }
-            region.extend(reach);
-            taken.push(Taken {
-                id: *id,
+            let mut t = Taken {
+                id,
                 pit: w.pit,
-                area,
-                top_area,
-                cut: c,
+                area: crate::polygon::signed_area2(&w.outline).abs() / 2.0,
+                top_area: crate::polygon::signed_area2(&reach).abs() / 2.0,
+                cut: 0.0,
                 fill: 0.0,
                 backfill: 0.0,
-                topsoil: ts,
-            });
+                topsoil: 0.0,
+                regained: 0.0,
+            };
+            let m2 = CELL * CELL;
+            if !w.to_ground {
+                cells(&reach, CELL, |q| {
+                    let after = if w.pit { pit_surface(w, g, q) } else { surf(q) };
+                    let (Some(zo), Some(zn)) = (g.at(q), after) else {
+                        return;
+                    };
+                    let before = turn[..n]
+                        .iter()
+                        .filter(|p| refs[**p].pit)
+                        .filter_map(|p| pit_surface(refs[*p], g, q))
+                        .fold(zo, f64::min);
+                    let deep = (before - zn).max(0.0);
+                    // topsoil lies only where nothing was dug yet
+                    let whole = before > zo - 1e-9;
+                    let ts = if !whole {
+                        0.0
+                    } else if w.pit {
+                        w.topsoil.min(deep)
+                    } else if (zn - zo).abs() > 1e-6 {
+                        w.topsoil
+                    } else {
+                        0.0
+                    };
+                    t.topsoil += ts * m2;
+                    t.cut += (deep - ts).max(0.0) * m2;
+                    t.regained += (zn - (zo - ts)).clamp(0.0, ts) * m2;
+                });
+            }
+            topsoil += t.topsoil;
+            if w.pit {
+                pit_cut += t.cut;
+                pit_ids.push(id);
+            } else {
+                grade_cut += t.cut;
+                grade_ids.push(id);
+            }
+            region.extend(reach);
+            found.push((k, t));
         }
+        found.sort_by_key(|f| f.0);
+        taken = found.into_iter().map(|f| f.1).collect();
         // the fill: the pits' up to the ground as it was, and above it,
         // less the house's footings and walls in it
         if works
@@ -711,7 +703,7 @@ pub fn schedule(model: &Model) -> (Vec<Row>, Vec<Taken>) {
                 // the pit's stripped topsoil is spread again on its own
                 let own = if t.pit { t.topsoil } else { 0.0 };
                 t.backfill = (t.backfill - own).max(0.0);
-                t.fill = t.fill.max(0.0);
+                t.fill = t.fill.max(0.0) + t.regained;
                 backfill += t.backfill;
                 grade_fill += t.fill;
                 if t.backfill > 0.0 {
@@ -734,18 +726,24 @@ pub fn schedule(model: &Model) -> (Vec<Row>, Vec<Taken>) {
             if o.len() < 3 {
                 continue;
             }
-            let c = o.iter().copied().sum::<DVec2>() / o.len() as f64;
-            let mut z = surf(c)
-                .or_else(|| orig.as_ref().and_then(|g| g.at(c)))
-                .unwrap_or(-0.15);
-            if let Some(g) = &orig {
-                for w in &pits {
-                    if let Some(zz) = pit_surface(w, g, c) {
-                        z = z.min(zz);
-                    }
-                }
-            }
-            let v = crate::polygon::signed_area2(&o).abs() / 2.0 * (z - under_side).max(0.0);
+            // from the ground as it was, a pit's bottom or the ground cut
+            // down, whichever is lowest: what is filled comes after
+            let from = |q: DVec2| {
+                let was = orig.as_ref().and_then(|g| g.at(q));
+                let z = match (was, surf(q)) {
+                    (Some(a), Some(b)) => a.min(b),
+                    (a, b) => a.or(b).unwrap_or(-0.15),
+                };
+                pits.iter()
+                    .filter_map(|w| pit_surface(w, orig.as_ref()?, q))
+                    .fold(z, f64::min)
+            };
+            let (mut n, mut deep) = (0, 0.0);
+            cells(&o, 0.1, |q| {
+                n += 1;
+                deep += (from(q) - under_side).max(0.0);
+            });
+            let v = crate::polygon::signed_area2(&o).abs() / 2.0 * deep / n.max(1) as f64;
             match f.kind {
                 FootingKind::Strip => {
                     strip_v += v;
@@ -991,5 +989,66 @@ mod tests {
         let t = level_at(true);
         assert!((t[1].backfill - hole).abs() < 0.02 * hole, "{t:?}");
         assert!(t[1].fill < 1e-6, "{t:?}");
+    }
+
+    #[test]
+    fn overlapping_works_count_no_soil_twice() {
+        let m0 = crate::sample::sample_house();
+        let l = level(&m0);
+        let soil = |mut s: Site| {
+            if let SiteForm::Earthwork { topsoil, .. } = &mut s.form {
+                *topsoil = 0.2;
+            }
+            s
+        };
+        let ground = Site::terrain(l, square(60.0, 30.0), 0.0, 0.5);
+        let pit = |z: f64| soil(Site::earthwork(l, square(60.0, 5.0), z, 0.0, true));
+        // the same pit twice, and levelled 0,5 m down over it
+        let down = soil(Site::earthwork(l, square(60.0, 10.0), -0.5, 0.0, false));
+        let m = with(&m0, vec![ground.clone(), pit(-1.0), pit(-1.0), down]);
+        let (_, t) = schedule(&m);
+        assert!(
+            (t[0].cut - 80.0).abs() < 0.5 && (t[0].topsoil - 20.0).abs() < 0.2,
+            "{t:?}"
+        );
+        assert_eq!((t[1].cut, t[1].topsoil), (0.0, 0.0), "{t:?}");
+        // 400 − 100 m² round the pit: 0,2 of topsoil, 0,3 of soil
+        assert!((t[2].topsoil - 60.0).abs() < 1.5, "{t:?}");
+        assert!((t[2].cut - 90.0).abs() < 2.5, "{t:?}");
+        // raised 0,3 m: the stripped topsoil's place is filled as well
+        let up = soil(Site::earthwork(l, square(60.0, 10.0), 0.3, 0.0, false));
+        let (_, t) = schedule(&with(&m0, vec![ground, up]));
+        assert!((t[0].fill - 200.0).abs() < 4.0, "{t:?}");
+    }
+
+    #[test]
+    fn a_trench_is_dug_from_the_ground_not_from_the_fill_put_on_later() {
+        let m0 = crate::sample::sample_house();
+        let l = level(&m0);
+        // a strip 6 × 0,5 m, its underside at −1,2
+        let strip: crate::Footing = serde_json::from_value(serde_json::json!({
+            "level": l, "kind": "Strip", "start": [57.0, 60.0], "end": [63.0, 60.0],
+            "rotation": 0.0, "width": 0.5, "length": 0.0, "thickness": 0.5,
+            "below": 0.0, "material": null, "base_offset": -1.2,
+        }))
+        .unwrap();
+        let mut m0 = m0;
+        crate::Transaction::new("t")
+            .insert(Element::new("Pás", ElementKind::Footing(strip)))
+            .apply(&mut m0)
+            .unwrap();
+        let trenches = |sites: Vec<Site>| {
+            let (rows, _) = schedule(&with(&m0, sites));
+            rows.iter()
+                .filter(|r| r.key == "trenches" || r.key == "shafts")
+                .map(|r| r.qty)
+                .sum::<f64>()
+        };
+        let ground = Site::terrain(l, square(60.0, 40.0), -0.3, 0.5);
+        let up = Site::earthwork(l, square(60.0, 30.0), -0.05, 1.0, false);
+        let before = trenches(vec![ground.clone()]);
+        // 3 m² × 0,9 m
+        assert!((before - 2.7).abs() < 1e-3, "{before}");
+        assert!((trenches(vec![ground, up]) - before).abs() < 1e-6);
     }
 }

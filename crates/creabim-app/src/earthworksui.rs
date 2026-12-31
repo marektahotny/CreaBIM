@@ -47,6 +47,13 @@ fn work_out(model: &creabim_core::Model) -> Earthworks {
             None => layers.push((name, v)),
         }
     }
+    let regained: f64 = taken.iter().map(|t| t.regained).sum();
+    if regained > 0.005 {
+        layers.push((
+            crate::i18n::t("Fill in place of the stripped topsoil").to_string(),
+            regained,
+        ));
+    }
     (rows, taken, layers)
 }
 
