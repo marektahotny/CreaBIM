@@ -1063,9 +1063,17 @@ fn site_plan(model: &Model, id: ElementId, s: &Site) -> Vec<PlanItem> {
             }
         }
         SiteForm::Earthwork { boundary, .. } => {
-            // the bottom (a pit's) or the platform's edge, the slopes' top
-            // edge dashed, and hachures down the slopes, long and short
-            loop_lines(&mut out, id, Pen::Projection, boundary);
+            // a pit's bottom thin with its top edge heavy, both seen from
+            // above, and hachures down its slopes, long and short; levelled
+            // ground comes after the digging: its outline a thin dash and
+            // two dots, its slopes only where they cut the ground
+            let is_pit = matches!(&s.form, SiteForm::Earthwork { pit: true, .. });
+            let foot = if is_pit {
+                Pen::Projection
+            } else {
+                Pen::Overhead
+            };
+            loop_lines(&mut out, id, foot, boundary);
             let g = model.iter().find_map(|e| match &e.kind {
                 ElementKind::Site(t)
                     if boundary.iter().any(|p| {
@@ -1083,10 +1091,14 @@ fn site_plan(model: &Model, id: ElementId, s: &Site) -> Vec<PlanItem> {
                 let n = ring.len();
                 for (i, (q, top, _)) in ring.iter().enumerate() {
                     let next = ring[(i + 1) % n].1;
+                    let cuts = |p: DVec2| w.pit || g.at(p).is_some_and(|z| z > w.z);
+                    if !cuts(*q) || !cuts(ring[(i + 1) % n].0) {
+                        continue;
+                    }
                     if top.distance(*q) > 0.05 || next.distance(ring[(i + 1) % n].0) > 0.05 {
                         out.push(PlanItem::Line {
                             id,
-                            pen: Pen::Hidden,
+                            pen: crate::excavplan::EDGE,
                             a: *top,
                             b: next,
                         });
@@ -1096,11 +1108,7 @@ fn site_plan(model: &Model, id: ElementId, s: &Site) -> Vec<PlanItem> {
                         // a pit's slopes fall inwards, a platform's away
                         // from it when it stands above the ground
                         let k = if i % 2 == 0 { 1.0 } else { 0.5 };
-                        let (hi, lo) = if w.pit || w.z < g.at(*top).unwrap_or(w.z) {
-                            (*top, *q)
-                        } else {
-                            (*q, *top)
-                        };
+                        let (hi, lo) = (*top, *q);
                         out.push(PlanItem::Line {
                             id,
                             pen: Pen::Fine,

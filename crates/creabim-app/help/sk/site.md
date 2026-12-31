@@ -58,6 +58,8 @@ Rezy a 3D pohľad ukazujú každú vrstvu v jej materiáli. Jama zo staršieho p
 
 **Výkaz zemných prác** uvádza ornicu, odkop zrovnania, jamu, ryhy pod pásovými základmi a jamy pod pätkami, premiestnenie výkopku, zásyp jám, násyp nad pôvodným terénom a prebytok na skládku, každú položku s orientačným kódom KROS/Cenkros, a násypy podľa vrstiev a materiálov. Jama sa počíta ako zasypaná iba tam, kde je zasypaná vo výkrese. *Kopírovať do tabuľky* ho skopíruje s bodkočiarkami pre Excel alebo Cenkros.
 
+**Výkres výkopov** otvorí pôdorys výkopov a doplní ho. Pôdorys nekreslí stavbu, ale to, čo sa kope: jamu so svahmi, ryhu pod každým pásovým základom a šachtu pod každou pätkou. Ryhy sa berú zo základov, takže sa menia spolu s nimi. Kde je jama hlboká ako základy, tam pre ne už nie je čo kopať. Položka v menu pridá kóty, výšky dna, pôvodný terén (PT), sklon svahov jamy a legendu s objemami; pôdorys a *Legendu výkresu výkopov* si na výkres vložíš sám. Každú značku možno posunúť, zmeniť alebo zmazať. Čo v pôdoryse už je, sa nepridá druhýkrát; ak chceš kóty vytvoriť nanovo, zmaž staré a klikni na položku znova. Ryhy majú zvislé steny podľa základov, bez pracovného priestoru a paženia.
+
 ## Spevnené plochy {#hard-landscape}
 
 **Spevnené plochy** sú vrstvy na teréne podobné doske, každá s vlastným materiálom a vzorom povrchu.

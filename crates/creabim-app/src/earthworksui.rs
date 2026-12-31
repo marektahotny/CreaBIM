@@ -60,11 +60,36 @@ fn work_out(model: &creabim_core::Model) -> Earthworks {
 impl CreaBimApp {
     /// `earthworks:schedule` from the Cadastre tab.
     pub(super) fn earthworks_action(&mut self, head: &str, arg: &str) -> bool {
+        if head == "earthworks" && arg == "drawing" {
+            self.excavation_drawing();
+            return true;
+        }
         if head != "earthworks" || arg != "schedule" {
             return false;
         }
         self.earthworks = Some(work_out(self.doc.model()));
         true
+    }
+
+    /// The excavation plan opened, with the dimensions, levels, tags and
+    /// legend it lacks (George 2026-12-31).
+    fn excavation_drawing(&mut self) {
+        let t = crate::i18n::tr;
+        let Some((tx, plan, n)) = creabim_geom::excavplan::complete(self.doc.model()) else {
+            self.status = t("The project has no level to draw the excavation plan on.");
+            return;
+        };
+        if n > 0 && self.doc.commit(tx).is_err() {
+            self.status = t("The excavation drawing could not be made.");
+            return;
+        }
+        self.active_view = Some(plan);
+        self.status = if n > 0 {
+            t("Excavation drawing: {} elements added (dimensions, levels, legend).")
+                .replace("{}", &n.to_string())
+        } else {
+            t("The excavation drawing has its dimensions, levels and legend already. To make them again, delete the old ones and click here again.")
+        };
     }
 
     /// The schedule's window, while it is open.

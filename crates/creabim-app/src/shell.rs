@@ -766,6 +766,9 @@ impl CreaBimApp {
                 Item::new("earthworks:schedule", "3. Schedule of earthworks")
                     .icon("table-2")
                     .hint("The schedule of earthworks: topsoil, the pit, the levelling's cut and fill, trenches, back-fill and haul, with KROS codes, and the fill by layer and material"),
+                Item::new("earthworks:drawing", "4. Excavation drawing")
+                    .icon("ruler")
+                    .hint("Opens the excavation plan and adds what it lacks: the trenches under the footings come from the footings by themselves, then their dimensions, the levels of the bottoms and of the original ground, the slopes of the pit and the legend with the volumes. Each is then changed, moved or deleted like any other. To have the dimensions made again, delete the old ones and click here again"),
             ],
             "tab:site.place" => vec![
                 Item::new("site:place", "Place the building")

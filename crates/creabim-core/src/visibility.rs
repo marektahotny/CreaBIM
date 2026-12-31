@@ -592,6 +592,16 @@ pub fn without(model: &Model, hidden: &HashSet<ElementId>) -> Model {
         ids.hash(&mut h);
         h.finish()
     };
+    // a footing under a wall or column left out lies where that one put it
+    for e in model.iter() {
+        if let ElementKind::Footing(f) = &e.kind {
+            if f.host.is_some_and(|h| removed.contains(&h)) && !removed.contains(&e.id) {
+                let mut free = e.clone();
+                free.kind = ElementKind::Footing(crate::footing::detached(model, f));
+                m.put(free);
+            }
+        }
+    }
     m.retain_derived(key, |e| match &e.kind {
         ElementKind::Cut(c) => !removed.contains(&c.target) && !removed.contains(&c.cutter),
         _ => !removed.contains(&e.id),
@@ -838,6 +848,34 @@ mod tests {
         assert!(!set.contains(&free.id));
         h.set_category(Category::Grids, true);
         assert!(h.hidden_set(&m).contains(&free.id));
+    }
+
+    #[test]
+    fn a_footing_stays_put_when_its_wall_is_hidden() {
+        let mut m = sample_house();
+        let wall = m
+            .iter()
+            .find(|e| matches!(&e.kind, ElementKind::Wall(w) if !w.is_arc()))
+            .unwrap()
+            .clone();
+        let ElementKind::Wall(w) = &wall.kind else {
+            unreachable!()
+        };
+        // its own line is where the wall once was
+        let mut f = crate::Footing::strip(w.level, glam::DVec2::ZERO, glam::DVec2::X);
+        f.host = Some(wall.id);
+        let e = crate::Element::new("Strip footing", ElementKind::Footing(f.clone()));
+        let id = e.id;
+        crate::Transaction::new("t")
+            .insert(e)
+            .apply(&mut m)
+            .unwrap();
+        let less = without(&m, &HashSet::from([wall.id]));
+        let Some(ElementKind::Footing(g)) = less.get(id).map(|e| &e.kind) else {
+            panic!("the footing is gone");
+        };
+        assert_eq!(g.line(&less), f.line(&m));
+        assert_eq!(g.top(&less), f.top(&m));
     }
 
     #[test]

@@ -58,6 +58,8 @@ Sections and the 3D view show each layer in its material. A pit from an older pr
 
 **Schedule of earthworks** takes off topsoil, the levelling's cut, the pit, trenches under strip footings and shafts under pad footings, moving the spoil, back-fill of the pits, fill above the original ground and the surplus to a tip, each with its KROS/Cenkros code as a guide, and the fills by layer and material. A pit is taken as filled only where it is filled in the drawing. *Copy for a spreadsheet* copies it with semicolons, for Excel or Cenkros.
 
+**Excavation drawing** opens the plan of excavations and completes it. The plan leaves the building out and draws what is dug: the pit with its slopes, and a trench under each strip footing and a shaft under each pad, taken from the footings, so they follow them. Where a pit is as deep as the footings, nothing is left to dig for them. The menu item adds dimensions, the levels of the bottoms, the original ground (PT), the pit's slopes and a legend with the volumes; put the plan and *Legend of excavations* on a sheet yourself. Each mark is moved, changed or deleted like any other. What the plan already has is not added twice; to have the dimensions made again, delete the old ones and pick the item again. Trenches have vertical walls along the footings, without working space or shoring.
+
 ## Hard landscape
 
 **Hard landscape** areas are slab-like layers on the ground, each with its own material and surface pattern.

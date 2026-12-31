@@ -148,6 +148,13 @@ impl Model {
         self.bump(true);
     }
 
+    /// Put `e` in place of the element of its id without checking it, the
+    /// revision left alone: only for read-only copies, before
+    /// [`Model::retain_derived`] gives them their own.
+    pub(crate) fn put(&mut self, e: Element) {
+        self.elements.insert(e.id, Arc::new(e));
+    }
+
     /// [`Model::retain`] for a copy that is always the same for the same
     /// model and `key` (what was left out): its revision is worked out from
     /// both instead of handed out afresh, so caches keyed by revision (the

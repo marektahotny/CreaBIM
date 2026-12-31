@@ -1813,6 +1813,9 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
             if *category == creabim_core::ScheduleCategory::ServicesLegend {
                 return Some(crate::serviceslegend::drawing(view, &e.name, model));
             }
+            if crate::excavplan::is_legend(model, view) {
+                return Some(crate::excavplan::legend(view, &e.name, full));
+            }
             if *category == creabim_core::ScheduleCategory::MaterialLegend {
                 return Some(crate::matlegend::drawing(view, &e.name, model));
             }
@@ -2114,6 +2117,7 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
                 d.items
                     .extend(crate::parts::plan_items(model, e, *cut_height));
             }
+            crate::excavplan::apply(model, full, v, &mut d.items);
         }
     }
     // utility networks and the site's symbols: each network dashed with
@@ -2238,8 +2242,9 @@ fn view_drawing_built(model: &Model, view: ElementId, xray: bool) -> Option<Draw
             } else if v.ceiling_plan {
                 d.items
                     .extend(crate::tradepen::ceiling_plan_items(full, *level, mm));
-            } else {
-                // from the whole model: the view hides the pipes
+            } else if !v.graphics.range.excavation {
+                // from the whole model: the view hides the pipes (the
+                // excavation plan is of the time before them)
                 d.items.extend(crate::tradepen::plan_items(
                     full,
                     view,

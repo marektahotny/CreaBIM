@@ -498,6 +498,104 @@ fn cells(region: &[DVec2], cell: f64, mut f: impl FnMut(DVec2)) {
     }
 }
 
+/// The ground as dug: the terrain as it was, less every pit and what the
+/// levelling cuts. What is filled comes after and is not in it.
+pub struct Dug {
+    ground: Option<Ground>,
+    works: Vec<(ElementId, Work)>,
+}
+
+impl Dug {
+    pub fn of(model: &Model) -> Dug {
+        let ground = model.iter().find_map(|e| match &e.kind {
+            ElementKind::Site(s) => Ground::of(model, s),
+            _ => None,
+        });
+        let works = model
+            .iter()
+            .filter_map(|e| match &e.kind {
+                ElementKind::Site(s) => Some((e.id, Work::of(model, s)?)),
+                _ => None,
+            })
+            .filter(|(_, w)| !w.to_ground)
+            .collect();
+        Dug { ground, works }
+    }
+
+    /// The terrain as it was at `q`; none off it.
+    pub fn before(&self, q: DVec2) -> Option<f64> {
+        self.ground.as_ref()?.at(q)
+    }
+
+    /// The ground as dug at `q`.
+    pub fn at(&self, q: DVec2) -> Option<f64> {
+        let g = self.ground.as_ref()?;
+        self.works
+            .iter()
+            .filter_map(|(_, w)| pit_surface(w, g, q))
+            .fold(g.at(q), |a, z| Some(a.map_or(z, |a| a.min(z))))
+    }
+
+    /// Is the ground dug deeper than it was at `q`?
+    pub fn is_dug(&self, q: DVec2) -> bool {
+        matches!((self.before(q), self.at(q)), (Some(a), Some(b)) if b < a - 1e-3)
+    }
+
+    /// The building pits.
+    pub fn pits(&self) -> impl Iterator<Item = (ElementId, &Work)> {
+        self.works
+            .iter()
+            .filter(|w| w.1.pit)
+            .map(|(id, w)| (*id, w))
+    }
+}
+
+/// A trench or a shaft dug for one piece of a footing: its walls straight
+/// up along the footing, its bottom the footing's underside.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Trench {
+    pub id: ElementId,
+    pub kind: FootingKind,
+    pub outline: Vec<DVec2>,
+    /// Its bottom, absolute.
+    pub bottom: f64,
+    /// Its mean depth from the ground as dug; 0 when nothing is dug.
+    pub depth: f64,
+}
+
+/// What is dug for the footings, from the ground as it was, a pit's bottom
+/// or the ground cut down, whichever is lowest (without a terrain from
+/// 150 below ±0,000).
+pub fn trenches(model: &Model) -> Vec<Trench> {
+    let dug = Dug::of(model);
+    let strips = crate::footing::strip_outlines(model);
+    let mut out = vec![];
+    for e in model.iter() {
+        let ElementKind::Footing(f) = &e.kind else {
+            continue;
+        };
+        let bottom = f.top(model) - f.thickness;
+        for o in crate::footing::outlines(model, e, Some(&strips)) {
+            if o.len() < 3 {
+                continue;
+            }
+            let (mut n, mut deep) = (0, 0.0);
+            cells(&o, 0.1, |q| {
+                n += 1;
+                deep += (dug.at(q).unwrap_or(-0.15) - bottom).max(0.0);
+            });
+            out.push(Trench {
+                id: e.id,
+                kind: f.kind,
+                outline: o,
+                bottom,
+                depth: deep / n.max(1) as f64,
+            });
+        }
+    }
+    out
+}
+
 /// One earthwork taken off.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Taken {
@@ -553,11 +651,6 @@ pub fn schedule(model: &Model) -> (Vec<Row>, Vec<Taken>) {
             }
             _ => None,
         })
-        .collect();
-    let pits: Vec<Work> = works
-        .iter()
-        .filter(|w| w.1.work.pit)
-        .map(|w| w.1.work.clone())
         .collect();
     let orig = terrain.and_then(|t| Ground::of(model, t));
     let fin = terrain.and_then(|t| {
@@ -714,48 +807,21 @@ pub fn schedule(model: &Model) -> (Vec<Row>, Vec<Taken>) {
     }
     // trenches and pits under footings: from the ground (the pit's bottom
     // or the levelled ground; else 150 below ±0,000) to their underside
-    let strips = crate::footing::strip_outlines(model);
     let (mut strip_v, mut pad_v) = (0.0, 0.0);
     let (mut strip_ids, mut pad_ids) = (vec![], vec![]);
-    for e in model.iter() {
-        let ElementKind::Footing(f) = &e.kind else {
-            continue;
-        };
-        let under_side = f.top(model) - f.thickness;
-        for o in crate::footing::outlines(model, e, Some(&strips)) {
-            if o.len() < 3 {
-                continue;
+    for t in trenches(model) {
+        let v = crate::polygon::signed_area2(&t.outline).abs() / 2.0 * t.depth;
+        match t.kind {
+            FootingKind::Strip => {
+                strip_v += v;
+                strip_ids.push(t.id);
             }
-            // from the ground as it was, a pit's bottom or the ground cut
-            // down, whichever is lowest: what is filled comes after
-            let from = |q: DVec2| {
-                let was = orig.as_ref().and_then(|g| g.at(q));
-                let z = match (was, surf(q)) {
-                    (Some(a), Some(b)) => a.min(b),
-                    (a, b) => a.or(b).unwrap_or(-0.15),
-                };
-                pits.iter()
-                    .filter_map(|w| pit_surface(w, orig.as_ref()?, q))
-                    .fold(z, f64::min)
-            };
-            let (mut n, mut deep) = (0, 0.0);
-            cells(&o, 0.1, |q| {
-                n += 1;
-                deep += (from(q) - under_side).max(0.0);
-            });
-            let v = crate::polygon::signed_area2(&o).abs() / 2.0 * deep / n.max(1) as f64;
-            match f.kind {
-                FootingKind::Strip => {
-                    strip_v += v;
-                    strip_ids.push(e.id);
-                }
-                FootingKind::Pad => {
-                    pad_v += v;
-                    pad_ids.push(e.id);
-                }
-                // a pile is bored, not dug out
-                FootingKind::Pile => {}
+            FootingKind::Pad => {
+                pad_v += v;
+                pad_ids.push(t.id);
             }
+            // a pile is bored, not dug out
+            FootingKind::Pile => {}
         }
     }
     strip_ids.dedup();
