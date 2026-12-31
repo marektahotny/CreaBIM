@@ -117,7 +117,7 @@ impl CreaBimApp {
                         let cols = [
                             Col::text("Name"),
                             Col::num("Area", "m²"),
-                            Col::num("Cut", "m³"),
+                            Col::num("Excavated", "m³"),
                             Col::num("Embankment", "m³"),
                             Col::num("Back-fill", "m³"),
                         ];
@@ -149,6 +149,17 @@ impl CreaBimApp {
                             row.text(&layers[i].0);
                             row.text(crate::i18n::num(layers[i].1, 2));
                         }, None);
+                    }
+                    // more fill than soil dug out: the rest is brought
+                    let of = |k: &str| rows.iter().filter(|r| r.key == k).map(|r| r.qty).sum::<f64>();
+                    let short = of("backfill") + of("fill") + of("topsoil") - of("move");
+                    if short > 0.005 {
+                        ui.add_space(6.0);
+                        ui.label(format!(
+                            "{} {} m³",
+                            t("The fill needs more than is dug out; to be brought:"),
+                            crate::i18n::num(short, 1)
+                        ));
                     }
                     let open_pit = taken.iter().any(|w| w.pit && w.cut > 0.0)
                         && taken.iter().all(|w| w.backfill <= 0.0);

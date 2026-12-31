@@ -14904,7 +14904,7 @@
  "Digs a pit down to its bottom; it never fills": "Vykope jámu po dno; nikdy nedosypává",
  "Sets the ground at a height: cuts what is higher, fills what is lower and the pits under it, in layers": "Srovná terén do výšky: vyšší místa odkope, nižší místa a jámy pod ním dosype po vrstvách",
  "Above the level: a pit's bottom, the levelled ground's top": "Nad podlažím: dno jámy, výška srovnaného terénu",
- "down to the ground": "po terén nebo dno jámy",
+ "down to the ground": "po terén",
  "A new layer below; the lowest one runs down to the ground or the pit's bottom": "Nová vrstva naspod; nejnižší sahá po terén nebo dno jámy",
  "The same layers as round the house.": "Stejné vrstvy jako kolem stavby.",
  "Filled with what the ground is of; add a layer for another material.": "Násyp z materiálu terénu; jiný materiál nastavíte přidáním vrstvy.",
@@ -14915,8 +14915,10 @@
  "Fills the pits under it up to the ground as it was; the ground stays.": "Zasype jámy pod ním po původní terén; terén se nemění.",
  "The ground levelled at its height, sloping to the ground round it: cut where it was higher, filled where lower, the pits under it too. The terrain follows it.": "Terén srovnaný v zadané výšce se svahy k okolnímu terénu: odkop tam, kde byl výše, násyp tam, kde byl níže, i v jámách pod ním. Terén se mu přizpůsobí.",
  "Part of the pit's bottom is above the ground and digs nothing there. The lowest ground under it:": "Část dna jámy je nad terénem a tam nic nekope. Nejnižší terén pod ní:",
- "Fill round the house (from the top)": "Násyp kolem stavby (shora dolů)",
- "Fill under the floor (from its underside)": "Násyp pod podlahou (od spodku desky dolů)",
+ "Fill round the house": "Násyp kolem stavby",
+ "Fill under the floor": "Násyp pod podlahou",
+ "From the top down:": "Shora dolů:",
+ "From the underside of the slab down:": "Od spodku desky dolů:",
  "In the order they are done: 1. the building pit, which only digs; 2. levelling the ground, which fills round the house and under its floor in layers; 3. the schedule with the volumes": "V pořadí, jak se dělají: 1. stavební jáma, která pouze kope; 2. srovnání terénu, které dosypává kolem stavby a pod podlahou po vrstvách; 3. výkaz s objemy",
  "1. Building pit": "1. Výkop – stavební jáma",
  "Digs: draw the pit's outline at its bottom, its sides slope up to the ground. It never fills anything": "Kope: nakreslete obrys dna jámy, svahy stoupají k terénu. Nikdy nic nedosypává",
@@ -14933,5 +14935,7 @@
  "Nothing to take off: draw a terrain, then a building pit and ground levelling (Earthworks), or footings.": "Není co vykázat: nakreslete terén a potom stavební jámu a srovnání terénu (Zemní práce), případně základy.",
  "the pits filled again − the building's underground": "zasypané jámy − podzemní část stavby",
  "levelled ground − ground before − the building in it": "upravený − původní terén − stavba v násypu",
- "ground before (as dug) − levelled ground (cells 0.5 m)": "původní terén po výkopu jámy − upravený terén (buňky 0,5 m)"
+ "ground before (as dug) − levelled ground (cells 0.5 m)": "původní terén po výkopu jámy − upravený terén (buňky 0,5 m)",
+ "Excavated": "Výkop",
+ "The fill needs more than is dug out; to be brought:": "Na násyp je třeba více, než se vykope; dovézt je třeba:"
 }

@@ -963,12 +963,13 @@ fn build(model: &Model, items: &[SceneItem]) -> (Vec<SceneItem>, Vec<(usize, Tri
         if !dug || (fill.is_empty() && under.is_empty()) {
             continue;
         }
-        let ground: Option<TriMesh> = below_ground(
-            model,
-            pb.0.truncate() - DVec2::ONE,
-            pb.1.truncate() + DVec2::ONE,
-            z - 2.0,
-        );
+        let (glo, ghi) = (pb.0.truncate() - DVec2::ONE, pb.1.truncate() + DVec2::ONE);
+        // not levelled: the terrain's own triangles, no grid's edges to
+        // draw behind a section
+        let ground: Option<TriMesh> = match grounds_as_were(model, glo, ghi, z - 2.0) {
+            mut g if cutting.is_empty() && g.len() == 1 => g.pop(),
+            _ => below_ground(model, glo, ghi, z - 2.0),
+        };
         let house = house_solids(model, items, pb);
         let house: Vec<&TriMesh> = house.iter().collect();
         // the floors' prisms, each less those before it: floors touching

@@ -764,7 +764,8 @@ pub fn schedule(model: &Model) -> (Vec<Row>, Vec<Taken>) {
     let mut rows = vec![];
     let all: Vec<ElementId> = pit_ids.iter().chain(&grade_ids).copied().collect();
     let mut row = |key, code, text, unit, qty: f64, calc, ids: Vec<ElementId>| {
-        if qty > 1e-6 {
+        // nothing that would read 0,000
+        if qty >= 5e-4 {
             rows.push(Row {
                 key,
                 code,

@@ -1952,6 +1952,16 @@ fn fill_rows(
         .collect();
     let mut changed = false;
     crate::props::section(ui, title);
+    if down && !layers.is_empty() {
+        weak(
+            ui,
+            crate::i18n::tr(if salt == "fill_under" {
+                "From the underside of the slab down:"
+            } else {
+                "From the top down:"
+            }),
+        );
+    }
     let mut remove = None;
     let n = layers.len();
     for (i, l) in layers.iter_mut().enumerate() {
@@ -2587,10 +2597,7 @@ fn site_fields(ui: &mut egui::Ui, model: &Model, s: &mut Site) -> &'static str {
             if !*pit || !fill.is_empty() || !fill_under.is_empty() {
                 let down = !*pit;
                 let (out, under) = if down {
-                    (
-                        "Fill round the house (from the top)",
-                        "Fill under the floor (from its underside)",
-                    )
+                    ("Fill round the house", "Fill under the floor")
                 } else {
                     ("Back-fill outside the house", "Back-fill under the floor")
                 };
