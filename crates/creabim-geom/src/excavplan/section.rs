@@ -33,6 +33,10 @@ pub(super) const COVERED: Pen = Pen::Drafted(LineLook {
     kind: LineType::Dashed,
 });
 
+/// Bottoms at one level behind a section: a footing dug for, the level and
+/// the stretches along the section's line.
+type Behind = (ElementId, f64, Vec<(f64, f64)>);
+
 /// Half the width of an edge's two sides.
 const E: f64 = 1e-5;
 
@@ -202,7 +206,7 @@ pub fn section(model: &Model, id: ElementId, v: &View) -> Vec<PlanItem> {
         let (a, b) = span(o.iter().copied(), d);
         (a - start.dot(d), b - start.dot(d))
     };
-    let mut hidden: Vec<(ElementId, f64, Vec<(f64, f64)>)> = vec![];
+    let mut hidden: Vec<Behind> = vec![];
     for t in &cut.trenches {
         let (n0, n1) = span(t.outline.iter().copied(), look);
         if n1 - start.dot(look) < 0.01 || n0 - start.dot(look) > depth {
